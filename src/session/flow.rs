@@ -258,6 +258,43 @@ impl Session {
         })
     }
 
+    /// For a quit that cannot be cancelled (macOS `terminate:`): block until
+    /// no job runs, then quit. A running command is cancelled and the ones
+    /// not started are dropped; a running move or permanent delete finishes,
+    /// and what it did is booked. Waits for the job to say it is done, never
+    /// for a guessed time.
+    pub fn finish_now(&mut self) {
+        // Commands waiting for a move to finish are never started.
+        if self.job.is_some() {
+            self.pending_commands.clear();
+            self.pending_meta.clear();
+        }
+        if let Some(ctl) = &self.cmd_ctl {
+            ctl.cancel();
+        }
+        while self.job.is_some() || self.cmd_job.is_some() {
+            // Read "ended" before polling: what it sent before ending is then
+            // sure to be picked up.
+            let delete_ended = self.job.as_ref().is_some_and(DeleteJob::thread_ended);
+            let command_ended = self.cmd_job.as_ref().is_some_and(CommandJob::thread_ended);
+            self.poll_job();
+            self.poll_commands();
+            // A thread that ended without saying "finished" never will.
+            if delete_ended {
+                self.job = None;
+            }
+            if command_ended {
+                self.cmd_job = None;
+                self.cmd_ctl = None;
+            }
+            if self.job.is_some() || self.cmd_job.is_some() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+        self.quit_after_job = false;
+        self.should_quit = true;
+    }
+
     /// Quitting while a delete is running would kill it half-way, so wait
     /// for it to finish first.
     pub fn request_quit(&mut self) {
@@ -801,9 +838,14 @@ pub(crate) fn shell_quote(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
     use std::time::Duration;
 
     use super::super::*;
+    use crate::catalog::command::FakeRunner;
+    use crate::safety::Safety;
+    use crate::scan::Row;
+    use crate::targets::{Group, RowKind, SectionKind, TRow};
     use crate::testutil::session;
 
     fn poll_until(s: &mut Session, what: &str, done: impl Fn(&Session, &[Change]) -> bool) {
@@ -860,5 +902,127 @@ mod tests {
         assert!(s.notice.is_some());
         s.ask_delete_forever("123-456");
         assert!(s.dialog.is_none(), "nothing to ask about");
+    }
+
+    /// A list with one command row per name, all marked.
+    fn mark_commands(s: &mut Session, home: &Path, names: &[&str]) {
+        let rows = names
+            .iter()
+            .map(|name| TRow {
+                row: Row {
+                    name: (*name).into(),
+                    path: home.join(name),
+                    is_dir: true,
+                    size: 0,
+                    disk: 0,
+                    files: 0,
+                    scanning: false,
+                    node: None,
+                    space: None,
+                    frees: Some(0),
+                    mtime: 0,
+                },
+                kind: RowKind::Command {
+                    id: (*name).to_string(),
+                    spec: CommandSpec::new("/x/tool", &[name]),
+                    notes: Default::default(),
+                },
+                safety: Safety::Safe,
+                regen: String::new(),
+                note: None,
+                kept: false,
+                locked: None,
+                shared_with: Vec::new(),
+            })
+            .collect();
+        s.targets.groups = vec![Group {
+            title: "tool".to_string(),
+            label: "tool".to_string(),
+            subtitle: String::new(),
+            section: SectionKind::Tools,
+            rows,
+            open: true,
+            bundles: Vec::new(),
+            running: false,
+            apple: false,
+        }];
+        s.tool_marks.extend(names.iter().map(|n| n.to_string()));
+    }
+
+    fn confirm_review(s: &mut Session) {
+        s.open_review();
+        s.report_commands_shown(s.dialog_id);
+        assert!(s.confirm(s.dialog_id, Consent::Explicit));
+    }
+
+    /// Run `finish_now` on a thread, so a hang fails the test instead of it.
+    fn finish_within_five_seconds(mut s: Session) -> Session {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            s.finish_now();
+            let _ = tx.send(s);
+        });
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("finish_now did not return")
+    }
+
+    #[test]
+    fn finish_now_waits_for_the_delete_and_records_it() {
+        let (_dir, home, mut s) = session(&["work/f"]);
+        assert!(s.toggle_path(home.join("work"), Usage::new(4096, 4096), "work"));
+        confirm_review(&mut s);
+        let s = finish_within_five_seconds(s);
+        assert!(!home.join("work").exists());
+        assert_eq!(s.holding.list().unwrap().len(), 1);
+        assert_eq!(s.accounting.pending(), Usage::new(4096, 4096));
+        assert!(s.job.is_none() && s.should_quit);
+    }
+
+    #[test]
+    fn finish_now_cancels_the_command_and_skips_the_rest() {
+        let (_dir, home, mut s) = session(&["a.txt"]);
+        let fake = Arc::new(FakeRunner::new(&[]).waiting_for_cancel());
+        s.runner = fake.clone();
+        mark_commands(&mut s, &home, &["one", "two"]);
+        confirm_review(&mut s);
+        poll_until(&mut s, "the first command", |_, _| !fake.calls().is_empty());
+        let s = finish_within_five_seconds(s);
+        assert_eq!(fake.calls().len(), 1, "the second never started");
+        assert!(s.cmd_job.is_none() && s.should_quit);
+    }
+
+    #[test]
+    fn finish_now_starts_no_command_after_a_move() {
+        let (_dir, home, mut s) = session(&["work/f"]);
+        let fake = Arc::new(FakeRunner::new(&[]));
+        s.runner = fake.clone();
+        mark_commands(&mut s, &home, &["one"]);
+        assert!(s.toggle_path(home.join("work"), Usage::default(), "work"));
+        confirm_review(&mut s);
+        // Nothing has been polled: the move is still the running job.
+        let s = finish_within_five_seconds(s);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(fake.calls().is_empty(), "{:?}", fake.calls().len());
+        assert!(!home.join("work").exists(), "the move itself finished");
+        assert!(s.job.is_none() && s.cmd_job.is_none() && s.should_quit);
+        assert!(s.tool_marks.contains("one"), "it did not run");
+    }
+
+    #[test]
+    fn finish_now_when_idle_returns_at_once() {
+        let (_dir, _home, s) = session(&["a.txt"]);
+        let s = finish_within_five_seconds(s);
+        assert!(s.should_quit);
+    }
+
+    #[test]
+    fn finish_now_returns_when_a_job_thread_dies() {
+        let (_dir, home, mut s) = session(&["a.txt"]);
+        // The command thread panics, so it never reports that it finished.
+        s.runner = Arc::new(FakeRunner::new(&[]).probing(|_| panic!("job thread dies")));
+        mark_commands(&mut s, &home, &["one"]);
+        confirm_review(&mut s);
+        let s = finish_within_five_seconds(s);
+        assert!(s.cmd_job.is_none() && s.should_quit);
     }
 }

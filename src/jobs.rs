@@ -59,6 +59,7 @@ pub enum DeleteEvent {
 /// A delete running on its own thread; the UI polls it without blocking.
 pub struct DeleteJob {
     rx: mpsc::Receiver<DeleteEvent>,
+    thread: thread::JoinHandle<()>,
 }
 
 impl DeleteJob {
@@ -82,20 +83,27 @@ impl DeleteJob {
         elevator: Arc<dyn Elevator>,
     ) -> DeleteJob {
         let (tx, rx) = mpsc::channel();
-        thread::spawn(move || run_move(&holding, &policy, items, mode, elevator.as_ref(), &tx));
-        DeleteJob { rx }
+        let thread =
+            thread::spawn(move || run_move(&holding, &policy, items, mode, elevator.as_ref(), &tx));
+        DeleteJob { rx, thread }
     }
 
     /// Permanently delete items that are already in ToBeDeleted.
     pub fn empty_held(holding: Arc<Holding>, items: Vec<HeldItem>) -> DeleteJob {
         let (tx, rx) = mpsc::channel();
-        thread::spawn(move || run_empty(&holding, items, &tx));
-        DeleteJob { rx }
+        let thread = thread::spawn(move || run_empty(&holding, items, &tx));
+        DeleteJob { rx, thread }
     }
 
     /// Everything that happened since the last poll (never blocks).
     pub fn poll(&self) -> Vec<DeleteEvent> {
         self.rx.try_iter().collect()
+    }
+
+    /// Has the job's thread ended? After it has, one more `poll` returns all
+    /// it will ever report (a thread that panicked reports no `Finished`).
+    pub fn thread_ended(&self) -> bool {
+        self.thread.is_finished()
     }
 }
 
@@ -734,6 +742,7 @@ pub enum CommandEvent {
 /// running one and skips the rest.
 pub struct CommandJob {
     rx: mpsc::Receiver<CommandEvent>,
+    thread: thread::JoinHandle<()>,
 }
 
 impl CommandJob {
@@ -743,7 +752,7 @@ impl CommandJob {
         ctl: Arc<RunControl>,
     ) -> CommandJob {
         let (tx, rx) = mpsc::channel();
-        thread::spawn(move || {
+        let thread = thread::spawn(move || {
             let total = specs.len();
             for (index, spec) in specs.iter().enumerate() {
                 let line = spec.display();
@@ -771,12 +780,18 @@ impl CommandJob {
             }
             let _ = tx.send(CommandEvent::Finished);
         });
-        CommandJob { rx }
+        CommandJob { rx, thread }
     }
 
     /// Everything that happened since the last poll (never blocks).
     pub fn poll(&self) -> Vec<CommandEvent> {
         self.rx.try_iter().collect()
+    }
+
+    /// Has the job's thread ended? After it has, one more `poll` returns all
+    /// it will ever report (a thread that panicked reports no `Finished`).
+    pub fn thread_ended(&self) -> bool {
+        self.thread.is_finished()
     }
 }
 
