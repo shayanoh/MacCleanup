@@ -72,10 +72,16 @@ It answers:
 1. Does the installed binary show the embedded page? (`gui` must enable
    `tauri/custom-protocol`, or Tauri is in development mode.)
 2. Are the built web files in the `.crate`? Cargo skips git-ignored files
-   unless `include` lists them. (proposal: keep `dist/` ignored, use
-   `include`; fall back to committing `dist/`.)
-3. Does `cargo package` accept what `tauri-build` generates? A build script
-   that changes the source folder fails verification.
+   unless `include` lists them. `include` replaces `exclude` and the git-ignore
+   rules, so it must name everything the crate needs: `src/`, `build.rs`,
+   `Cargo.toml`'s companions (`README.md`, `LICENSE`), `tauri.conf.json`,
+   `capabilities/`, icons and `gui-web/dist/`. Check with
+   `cargo package --list`. (proposal: keep `dist/` ignored, use `include`;
+   fall back to committing `dist/`.)
+3. Does `cargo package` accept the result from a clean checkout with `dist/`
+   built, without `--allow-dirty` (what CI's `cargo publish` does)? This covers
+   ignored-but-included files and whatever `tauri-build` generates; a build
+   script that changes the source folder fails verification.
 4. Do Cmd+Q, the menu's Quit, closing the window and Ctrl-C in the terminal
    all reach our code, so that a quit can be deferred?
 5. Does a TUI-only build stay free of Tauri crates (`cargo tree`)?
@@ -140,11 +146,18 @@ Add a file lock around each manifest read-modify-write.
 - `gui-web/`: the front end. (proposal: Svelte, TypeScript, Vite, pnpm;
   Svelte has transitions built in.) No `Cargo.toml` inside it, or Cargo would
   leave it out of the crate.
-- `tauri.conf.json`, `capabilities/`, icons at the package root; `build.rs`
-  calls `tauri_build` only with the `gui` feature.
-- `Cargo.toml`: feature `gui = ["dep:tauri", "tauri/custom-protocol"]`, a
+- `tauri.conf.json`, `capabilities/`, icons at the package root.
+- `Cargo.toml`: `tauri` and the build-dependency `tauri-build` are both
+  optional; feature
+  `gui = ["dep:tauri", "dep:tauri-build", "tauri/custom-protocol"]`, a
   `[[bin]]` with `required-features = ["gui"]`, and
   `default-run = "maccleanup"`. Dependencies are added with `cargo add`.
+- `build.rs` does its work only under `#[cfg(feature = "gui")]`. If
+  `gui-web/dist/index.html` is missing (fresh clone, `cargo install --git`),
+  it fails with "build gui-web first" instead of a macro error.
+- Developer loop: `gui` always means production mode, so there is no dev
+  server or hot reload in the real window. Iterate in a browser against the
+  fake transport (section 8), then rebuild `dist/`.
 
 ### The bridge
 
