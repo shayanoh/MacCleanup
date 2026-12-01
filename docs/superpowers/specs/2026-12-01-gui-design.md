@@ -277,7 +277,7 @@ Where this section differs from sections 5, 7 or 9, this section is right.
 | 1. Installed binary shows the embedded page | Yes: it reported `tauri://localhost/`, and the command call worked under the strict CSP. |
 | 2. Web files in the `.crate` | Yes, but only when **committed**. Ignored files listed in `include` stop `cargo package` as uncommitted. |
 | 3. `cargo package` without `--allow-dirty` | Yes, after also **committing `gen/schemas/`**. Otherwise verification fails: "Source directory was modified by build.rs" (`tauri-build` 2.8.0 has no switch for it). |
-| 4. Every quit can be deferred | **No**, see below. |
+| 4. Every quit can be deferred | **Not through Tauri's or tao's API**, see below. Other routes are untested. |
 | 5. TUI-only build free of GUI crates | Yes: no tauri/wry/tao compiled, only `maccleanup` installed. `signal-hook` 0.3 was already there through `crossterm`. |
 
 Crate 406576 bytes (88 files). `cargo install --features gui --locked` with no
@@ -328,9 +328,48 @@ deferred. The reason for the two failures: the predefined item sends
 
 Consequences:
 
-- The menu must use a custom Quit item.
+- The menu uses a custom Quit item, and **keeps the predefined Edit and Window
+  items** (the spike's menu dropped them; Cmd+C/V/A in the web view need Edit).
 - After `terminate:`, the code after `run_return` never runs. The session
-  summary and any last work must happen inside `RunEvent::Exit`.
+  summary and accounting must be finished inside `RunEvent::Exit`. That event
+  also fires on a normal exit, so nothing may be printed twice.
+- When the `RunEvent::Exit` handler returns, every other thread dies at once:
+  in the Dock-wait log the job thread was cut off in the middle of a write.
+  A hold must wait for the job to **report** it is finished (join or condition
+  variable), not sleep for an estimate. `Holding::write_manifest` is safe
+  (temp file, then rename); other writes may not be.
+- Running commands have their own process group, so a `terminate:` quit would
+  leave `docker`, `uv`, ... running unwatched. "A running command is cancelled"
+  (section 7) is true only if that path sends `killpg` itself.
+- No `println!`/`eprintln!` on any quit path: they panic when the terminal is
+  gone, and a panic inside the app's event callback aborts. The spike tested
+  only `writeln!` with the error ignored; the TUI's summary code is not reused
+  as it is.
+- Quit-pending and job state need one lock or one thread (the spike's version
+  has a harmless race that phase 2 must not copy).
+- The CSP result is narrow: the test page had no inline `<style>`. Tauri adds
+  nonces or hashes to `style-src` when it finds styles, which makes browsers
+  ignore `'unsafe-inline'`. Check this with the treemap and tooltips.
 - Not tested: logout and shutdown; a hold longer than 15 s; how the frozen
   window looks to macOS over minutes. Force Quit cannot be held by anyone.
 
+### If a quit does interrupt work
+
+- **A move:** the manifest entry is written before the rename, so at worst a
+  stale entry is left, which can be deleted. No untracked data.
+- **A permanent delete:** the entry is removed only after the tree is gone, so
+  a half-emptied item stays listed with its old size. Deleting it again
+  finishes the job; restoring it brings back only what is left.
+- **A tool command:** it keeps running unwatched, and the commands after it do
+  not start.
+- **The password batch:** not analysed. `osascript` is a separate program that
+  moves and then changes the owner; treat its state after a kill as unknown.
+
+### Open: how to handle Dock Quit
+
+Waiting for the owner. (a) Hold in `RunEvent::Exit` (tested for 15 s; the
+window is frozen meanwhile). (b) A second short spike that adds
+`applicationShouldTerminate:` to tao's app delegate, returning "terminate
+later", which could defer Dock Quit, the predefined Quit and logout with a
+live window. This is a lead from reading the tao and objc2 sources (unsafe
+Objective-C, **untested**); (a) is the fallback. (c) Accept the interruption.
