@@ -82,6 +82,13 @@ pub struct Holding {
     lock: Mutex<()>,
 }
 
+/// Exclusive access to the manifest, against other threads and other
+/// processes. Fields drop in this order: the file lock goes first.
+struct ManifestGuard<'a> {
+    _file: fs::File,
+    _thread: std::sync::MutexGuard<'a, ()>,
+}
+
 /// Live totals for a permanent delete in progress, readable from another
 /// thread while the delete runs.
 #[derive(Default)]
@@ -139,7 +146,12 @@ fn new_id() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    format!("{nanos}-{}", COUNTER.fetch_add(1, Ordering::Relaxed))
+    // The process id keeps two copies of the app from making the same id.
+    format!(
+        "{nanos}-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 fn map_rename_error(e: io::Error, path: &Path) -> HoldError {
@@ -157,8 +169,11 @@ impl Holding {
             dir,
             lock: Mutex::new(()),
         };
-        if !holding.manifest_path().exists() {
-            holding.write_manifest(&[])?;
+        {
+            let _g = holding.guard()?;
+            if !holding.manifest_path().exists() {
+                holding.write_manifest(&[])?;
+            }
         }
         Ok(holding)
     }
@@ -167,8 +182,21 @@ impl Holding {
         &self.dir
     }
 
-    fn guard(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.lock.lock().unwrap_or_else(|e| e.into_inner())
+    /// Hold this around every read-modify-write of the manifest.
+    // shortcut: waits without a time limit; another copy stopped (Ctrl-Z) in
+    // the middle of a write would stall this one. Use `try_lock` if seen.
+    fn guard(&self) -> io::Result<ManifestGuard<'_>> {
+        let thread = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.dir.join("manifest.lock"))?;
+        file.lock()?;
+        Ok(ManifestGuard {
+            _file: file,
+            _thread: thread,
+        })
     }
 
     fn manifest_path(&self) -> PathBuf {
@@ -263,16 +291,14 @@ impl Holding {
         // Record the item BEFORE moving it: if the process dies in between,
         // the leftover is a stale entry the user can delete, never an
         // untracked payload nobody can see or empty.
-        {
-            let _g = self.guard();
-            let result = self.read_manifest().and_then(|mut items| {
-                items.push(item.clone());
-                self.write_manifest(&items)
-            });
-            if let Err(e) = result {
-                let _ = fs::remove_dir(&item_dir);
-                return Err(HoldError::Io(e));
-            }
+        let recorded = self.guard().and_then(|_g| {
+            let mut items = self.read_manifest()?;
+            items.push(item.clone());
+            self.write_manifest(&items)
+        });
+        if let Err(e) = recorded {
+            let _ = fs::remove_dir(&item_dir);
+            return Err(HoldError::Io(e));
         }
         Ok(Reserved {
             payload: item_dir.join("payload"),
@@ -283,8 +309,10 @@ impl Holding {
 
     /// Undo a [`reserve`](Self::reserve) whose move did not happen.
     pub fn unreserve(&self, r: &Reserved) {
-        let _g = self.guard();
-        if let Ok(mut items) = self.read_manifest() {
+        // If the list cannot be locked, a stale entry stays: it can be deleted.
+        if let Ok(_g) = self.guard()
+            && let Ok(mut items) = self.read_manifest()
+        {
             items.retain(|i| i.id != r.item.id);
             let _ = self.write_manifest(&items);
         }
@@ -292,7 +320,7 @@ impl Holding {
     }
 
     pub fn list(&self) -> io::Result<Vec<HeldItem>> {
-        let _g = self.guard();
+        let _g = self.guard()?;
         self.read_manifest()
     }
 
@@ -303,7 +331,7 @@ impl Holding {
     /// Put an item back where it came from.
     pub fn restore(&self, id: &str) -> Result<PathBuf, HoldError> {
         let item_dir = self.item_dir(id)?;
-        let _g = self.guard();
+        let _g = self.guard()?;
         let mut items = self.read_manifest()?;
         let pos = items
             .iter()
@@ -339,7 +367,7 @@ impl Holding {
     ) -> Result<Usage, HoldError> {
         let item_dir = self.item_dir(id)?;
         let usage = {
-            let _g = self.guard();
+            let _g = self.guard()?;
             self.read_manifest()?
                 .iter()
                 .find(|i| i.id == id)
@@ -351,7 +379,7 @@ impl Holding {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(HoldError::Io(e)),
         }
-        let _g = self.guard();
+        let _g = self.guard()?;
         let mut items = self.read_manifest()?;
         items.retain(|i| i.id != id);
         self.write_manifest(&items)?;
@@ -403,6 +431,72 @@ mod tests {
     fn write(path: &Path, content: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, content).unwrap();
+    }
+
+    #[test]
+    fn new_ids_carry_the_process_id() {
+        let id = new_id();
+        let pid = std::process::id().to_string();
+        assert_eq!(id.split('-').nth(1), Some(pid.as_str()), "{id}");
+    }
+
+    #[test]
+    fn two_holdings_on_one_folder_lose_no_entries() {
+        // Two `Holding`s have separate mutexes, like two processes.
+        let s = sandbox();
+        let other = Holding::open(s.holding.dir().to_path_buf()).unwrap();
+        let files: Vec<PathBuf> = (0..200).map(|i| s.home.join(format!("f{i}"))).collect();
+        files.iter().for_each(|f| write(f, "x"));
+        std::thread::scope(|scope| {
+            for (holding, half) in [(&s.holding, &files[..100]), (&other, &files[100..])] {
+                let policy = &s.policy;
+                scope.spawn(move || {
+                    for f in half {
+                        holding.move_in(policy, f, Usage::default()).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(s.holding.list().unwrap().len(), 200);
+    }
+
+    #[test]
+    fn unlockable_list_refuses_the_move() {
+        let s = sandbox();
+        let lock = s.holding.dir().join("manifest.lock");
+        let _ = fs::remove_file(&lock);
+        fs::create_dir(&lock).unwrap();
+        let file = s.home.join("keep");
+        write(&file, "x");
+        let got = s.holding.move_in(&s.policy, &file, Usage::default());
+        assert!(matches!(got, Err(HoldError::Io(_))), "{got:?}");
+        assert!(file.exists(), "nothing may move without the list");
+        assert_eq!(
+            fs::read_dir(s.holding.dir().join("items")).unwrap().count(),
+            0
+        );
+    }
+
+    #[test]
+    fn acting_on_an_item_the_other_holding_deleted_is_an_error() {
+        let s = sandbox();
+        let other = Holding::open(s.holding.dir().to_path_buf()).unwrap();
+        let file = s.home.join("gone");
+        write(&file, "x");
+        s.holding
+            .move_in(&s.policy, &file, Usage::default())
+            .unwrap();
+        let id = s.holding.list().unwrap()[0].id.clone();
+        other.delete_forever(&id).unwrap();
+        assert!(matches!(
+            s.holding.restore(&id),
+            Err(HoldError::NotFound(_))
+        ));
+        assert!(matches!(
+            s.holding.delete_forever(&id),
+            Err(HoldError::NotFound(_))
+        ));
+        assert!(!file.exists(), "nothing may be restored");
     }
 
     #[test]

@@ -4,6 +4,10 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+### Fixed
+
+- Two copies of MacCleanup running at the same time can no longer lose entries from the ToBeDeleted list.
+
 ## [0.10.0] - 2026-11-10
 
 ### Added
