@@ -82,8 +82,10 @@ It answers:
    built, without `--allow-dirty` (what CI's `cargo publish` does)? This covers
    ignored-but-included files and whatever `tauri-build` generates; a build
    script that changes the source folder fails verification.
-4. Do Cmd+Q, the menu's Quit, closing the window and Ctrl-C in the terminal
-   all reach our code, so that a quit can be deferred?
+4. Do Cmd+Q, the menu's Quit, Dock → Quit, closing the window, Ctrl-C and
+   closing the terminal all reach our code, so that a quit can be deferred?
+   (Third-party reports, e.g. tauri-apps/tauri#13778, say macOS Cmd+Q and Dock
+   Quit can skip `ExitRequested`.)
 5. Does a TUI-only build stay free of Tauri crates (`cargo tree`)?
 
 If 1-3 cannot be made to work, come back to this design.
