@@ -1,6 +1,6 @@
 # MacCleanup GUI: design
 
-Status: draft, waiting for approval. Date: 2026-12-01.
+Status: approved by the owner on 2026-12-01, including every (proposal).
 
 Marking: **(decided)** is the owner's decision; **(proposal)** is the author's
 call, open to correction.
@@ -134,7 +134,7 @@ filter text, sort, folds, graph mode and size, hover, layout, animations.
 `too_small` stays a TUI input rule. (proposal: the GUI enforces a minimum
 window size instead.)
 
-**Two processes (proposal, new work).** `Holding` guards its manifest with an
+**Two processes (decided, new work).** `Holding` guards its manifest with an
 in-process mutex only, so a TUI and a GUI running together can lose entries.
 Add a file lock around each manifest read-modify-write.
 
@@ -203,11 +203,13 @@ Not designed yet. Before any real page is built, the owner approves clickable
 mockups (Explorer with graph, one list page, the review dialog, light and/or
 dark). This is a gate.
 
-### Parity (proposal)
+### Parity (decided)
 
-Once the GUI has all pages, a change to a page lands in both front ends in the
-same commit, like the Explorer-parity rule. GUI-only helper features are the
-stated exception.
+The TUI and GUI always match. Once the GUI has all pages, a change to a page
+lands in both front ends in the same commit, like the Explorer-parity rule.
+GUI-only helper features are the one exception (section 1). While the GUI is
+being built on its branch, TUI changes made on `main` are brought into the GUI
+before it is merged.
 
 ## 8. Testing
 

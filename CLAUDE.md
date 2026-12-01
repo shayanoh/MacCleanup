@@ -113,6 +113,8 @@ Add dependencies only with `cargo add`. Rust 2024 edition; ratatui 0.30 (use its
 
 ## Design
 
+GUI (`maccleanup-gui`, `--features gui`; approved, not built): `docs/superpowers/specs/2026-12-01-gui-design.md`. A UI-free session core shared by the TUI and a Tauri front end; the two must always match.
+
 Uninstaller and Leftovers pages: `docs/superpowers/specs/2026-11-07-uninstaller-leftovers-design.md` (built in 0.9.0; what is left is in `docs/known-limits.md`).
 
 Time Machine snapshots page: `docs/superpowers/specs/2026-11-07-timemachine-design.md` (built; plan in `docs/superpowers/plans/2026-11-07-timemachine.md`). Packages & runtimes page (in progress): `docs/superpowers/specs/2026-11-07-packages-runtimes-design.md`.
