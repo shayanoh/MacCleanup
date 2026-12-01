@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
@@ -11,50 +11,38 @@ use crate::catalog::appsdata::{AppsInput, discover_apps};
 use crate::catalog::resolve::Places;
 use crate::catalog::runtimes::{RuntimeEntry, discover_slow};
 use crate::catalog::{
-    CommandRunner, CommandSpec, RunControl, SystemRunner, ToolEntry, discover_tools, is_lock_wait,
+    CommandRunner, CommandSpec, RunControl, ToolEntry, discover_tools, is_lock_wait,
 };
 use crate::filter;
 use crate::fmt::both_usage;
 use crate::glyphs::Glyphs;
 use crate::jobs::{CommandEvent, CommandJob, DeleteEvent, DeleteJob, DeleteMode, Phase};
-use crate::safety::{Policy, Safety};
+use crate::safety::Policy;
 use crate::scan::{Node, Row, Scanner, Space, file_space, locate};
 use crate::softdelete::{HeldItem, Holding};
-use crate::targets::{BuildSource, Line, SectionKind, TRow, Targets};
+use crate::targets::{BuildSource, Line, TRow, Targets};
 use crate::usage::Usage;
 use crate::volume;
 
 mod dockerpage;
-pub mod snappage;
+pub use crate::session::*;
+pub use crate::targets::LineKey;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Screen {
-    Home,
-    Explorer,
-    Targets,
-    /// Packages & runtimes: the same list as `Targets`, showing the other sections.
-    Runtimes,
-    /// Installed apps with their folders: the same list as `Targets`.
-    Uninstall,
-    /// Folders of apps that are gone: the same list as `Targets`.
-    Leftovers,
-    Docker,
-    /// Local Time Machine snapshots.
-    Snapshots,
-    /// Looking inside a Docker image or volume (opened from the Docker page).
-    DockerFiles,
-    Holding,
-}
+impl std::ops::Deref for App {
+    type Target = Session;
 
-impl Screen {
-    /// The screens that show the shared Caches & Projects style list.
-    pub fn is_list(self) -> bool {
-        matches!(
-            self,
-            Screen::Targets | Screen::Runtimes | Screen::Uninstall | Screen::Leftovers
-        )
+    fn deref(&self) -> &Session {
+        &self.session
     }
 }
+
+impl std::ops::DerefMut for App {
+    fn deref_mut(&mut self) -> &mut Session {
+        &mut self.session
+    }
+}
+
+pub mod snappage;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Focus {
@@ -78,19 +66,6 @@ pub enum GraphMode {
     Bars,
     Treemap,
     Hidden,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SortBy {
-    /// Allocated bytes on disk (the default; this is what a delete frees).
-    Disk,
-    /// What deleting the entry frees right now (clone- and snapshot-aware).
-    Frees,
-    /// Logical size.
-    Size,
-    /// Newest modification time inside (most recent first).
-    Modified,
-    Name,
 }
 
 /// One entry in the left sidebar. Entries without a screen are planned for
@@ -243,147 +218,6 @@ pub enum Action {
     EmptyAll,
 }
 
-#[derive(Clone, Debug)]
-pub struct ReviewItem {
-    pub path: PathBuf,
-    pub usage: Usage,
-    pub safety: Safety,
-    /// Outside home in a folder we cannot write to: moving it will ask for
-    /// the password (through the system's own prompt).
-    pub needs_admin: bool,
-}
-
-/// A tool's own cleanup command in the review.
-#[derive(Clone, Debug)]
-pub struct ReviewCommand {
-    pub id: String,
-    pub tool: String,
-    /// `pnpm store prune`
-    pub line: String,
-    pub spec: CommandSpec,
-    /// The most it might free (what deleting its folder alone would).
-    pub up_to: u64,
-    /// The folder this command cleans (its numbers are refreshed afterwards).
-    pub path: PathBuf,
-    /// The command has a `--force` variant (uv's in-use check can be skipped).
-    pub can_force: bool,
-    /// The user chose the forced form for this run.
-    pub force: bool,
-    /// More commands of the same kind that run right after this one and are
-    /// shown as part of this row (`(id, spec)`): a bulk mark of fifty build
-    /// cache records is one reviewable row, not fifty.
-    pub group: Vec<(String, CommandSpec)>,
-    /// What running it may disturb (the default Node, a pinned version).
-    pub warn: Option<String>,
-}
-
-impl ReviewCommand {
-    /// What will really run: the forced form if the user chose it.
-    pub fn effective_spec(&self) -> CommandSpec {
-        if self.force {
-            self.spec.forced()
-        } else {
-            self.spec.clone()
-        }
-    }
-
-    fn refresh_line(&mut self) {
-        self.line = self.effective_spec().display();
-    }
-}
-
-/// How one cleanup command ended.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CommandOutcome {
-    pub line: String,
-    pub ok: bool,
-    /// Stopped by the user, or never started because of that.
-    pub cancelled: bool,
-    /// The last line the command printed.
-    pub note: String,
-    /// It failed (or stalled) waiting for a lock another process holds.
-    pub lock_wait: bool,
-}
-
-#[derive(Clone, Debug)]
-pub struct Review {
-    pub items: Vec<ReviewItem>,
-    /// Tool commands to run after the folders are moved.
-    pub commands: Vec<ReviewCommand>,
-    pub total: Usage,
-    /// False while the set-wise numbers are still being worked out.
-    pub space_ready: bool,
-    /// Where the marked items' disk space would go: freed now, held by
-    /// snapshots, or shared with clones and hard links that stay.
-    pub space: Space,
-    /// Things that stop it from running (Docker would refuse part of it);
-    /// while there are any, confirming only explains them.
-    pub problems: Vec<String>,
-}
-
-impl Review {
-    /// Does confirming need an explicit `y` (Enter never confirms)? Tool
-    /// commands cannot be undone, and a password prompt must not come as a
-    /// surprise.
-    pub fn needs_y(&self) -> bool {
-        !self.commands.is_empty() || self.items.iter().any(|i| i.needs_admin)
-    }
-
-    /// Lines of the review's scrolling list: one per folder, then the
-    /// commands block (a blank line, a heading, and per command its line, its
-    /// "via" line, and one more each for a warning and for a force hint).
-    pub fn body_len(&self) -> usize {
-        let commands = if self.commands.is_empty() {
-            0
-        } else {
-            2 + self
-                .commands
-                .iter()
-                .map(|c| 2 + usize::from(c.warn.is_some()) + usize::from(c.can_force))
-                .sum::<usize>()
-        };
-        self.items.len() + commands
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct DeleteProgress {
-    pub done: usize,
-    pub total: usize,
-    /// Bytes processed so far, and the expected grand total.
-    pub usage: Usage,
-    pub of: Usage,
-    pub phase: Phase,
-    pub current: PathBuf,
-}
-
-#[derive(Clone, Debug)]
-pub struct FinishInfo {
-    pub moved: Usage,
-    pub emptied: Usage,
-    pub free_before: u64,
-    pub free_after: u64,
-    pub failures: usize,
-    /// Why the first item failed, if any did.
-    pub first_failure: Option<String>,
-    /// How each tool command ended (empty when none ran).
-    pub commands: Vec<CommandOutcome>,
-    /// Commands that failed on a lock and can be run again with `--force`.
-    pub retry: Vec<ReviewCommand>,
-    /// App tick when the finish screen opened (drives the count-up).
-    pub started_tick: u64,
-    /// What the Docker VM disk file took on the Mac before and after the
-    /// Docker commands (allocated bytes); `None` when none ran.
-    pub vm_disk: Option<(u64, u64)>,
-}
-
-/// What the quit warning tells the user is still waiting in ToBeDeleted.
-#[derive(Clone, Debug)]
-pub struct QuitWarning {
-    pub count: usize,
-    pub usage: Usage,
-}
-
 /// The explorer's filter box.
 #[derive(Clone, Debug, Default)]
 pub struct FilterState {
@@ -404,59 +238,6 @@ impl FilterState {
     pub fn visible(&self) -> bool {
         self.active() || self.editing
     }
-}
-
-/// What a "delete for good" confirmation applies to.
-#[derive(Clone, Debug)]
-pub enum ForeverTarget {
-    Item {
-        id: String,
-        name: String,
-        usage: Usage,
-    },
-    All {
-        count: usize,
-        usage: Usage,
-    },
-}
-
-/// How a confirmation was given.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Consent {
-    /// The default key (Enter) or button.
-    DefaultKey,
-    /// An act that only means "yes" (`y`).
-    Explicit,
-}
-
-/// Names one dialog that was shown, so a late confirmation cannot reach
-/// whatever replaced it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DialogId(u64);
-
-#[derive(Clone, Debug)]
-pub enum Dialog {
-    /// Quit was requested while ToBeDeleted still holds something.
-    QuitWarning(QuitWarning),
-    Review(Review),
-    Irreversible(Review),
-    ConfirmForever(ForeverTarget),
-    Deleting(DeleteProgress),
-    Finish(FinishInfo),
-    Notice(String),
-    /// The password prompt did not work out: the exact commands to run by hand.
-    Manual(Manual),
-}
-
-/// The "run it yourself" dialog for items that need administrator rights.
-#[derive(Clone, Debug)]
-pub struct Manual {
-    /// Why the automatic way did not work.
-    pub reason: String,
-    /// The commands, one per line.
-    pub lines: Vec<String>,
-    pub copied: bool,
-    slots: Vec<crate::softdelete::Reserved>,
 }
 
 /// The places the Uninstall and Leftovers pages may offer: the parts of apps
@@ -505,56 +286,9 @@ enum Refresh {
     Changed(PathBuf),
 }
 
-/// A running tool command as the Working dialog shows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CommandStatus {
-    /// How long the current command has run.
-    pub elapsed: Option<std::time::Duration>,
-    /// The last line it printed (uv says it is waiting for a lock there).
-    pub last_line: String,
-    /// The user asked it to stop.
-    pub cancelling: bool,
-}
-
-/// Whether a path is in the selection.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum MarkState {
-    Unmarked,
-    Marked,
-    /// A folder above it is marked, so it goes with that one.
-    Covered(PathBuf),
-}
-
-/// Another folder that shares data with the selected row.
-#[derive(Clone, Debug)]
-pub struct Holder {
-    pub path: PathBuf,
-    pub usage: Usage,
-    pub state: MarkState,
-}
-
-/// Where the space of everything marked would go, as a set.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct JointSpace {
-    /// The marked folders and files only.
-    pub base: Space,
-    /// The same plus the folders behind marked tool commands.
-    pub with_tools: Space,
-    /// Just the marked folders that belong to the Projects section.
-    pub projects: Space,
-    /// Just the marked folders that belong to the Tools & Caches section.
-    pub tools: Space,
-}
-
-/// What a Caches & Projects line stands for (survives a rebuild of the list).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LineKey {
-    Section(SectionKind),
-    Group(String),
-    Row(PathBuf),
-}
-
 pub struct App {
+    /// What is true whichever front end looks; reached through `Deref` too.
+    pub session: Session,
     pub screen: Screen,
     pub focus: Focus,
     pub graph: GraphMode,
@@ -570,29 +304,17 @@ pub struct App {
     pub current_space: Option<Space>,
     pub cursor: usize,
     pub offset: usize,
-    /// Marked paths with their size and on-disk size (kept live while scanning).
-    pub marks: BTreeMap<PathBuf, Usage>,
-    pub dialog: Option<Dialog>,
     /// The tick the current dialog appeared on (drives its grow-in animation).
     pub dialog_since: u64,
     dialog_kind: Option<std::mem::Discriminant<Dialog>>,
-    /// The id of the dialog last opened.
-    pub dialog_id: DialogId,
-    /// The view reported that this dialog's last command was on screen.
-    commands_shown: bool,
-    pub should_quit: bool,
     /// Directories entered so far; the last one is the one being shown.
     pub stack: Vec<Arc<Node>>,
     pub held: Vec<HeldItem>,
     pub held_cursor: usize,
     pub held_offset: usize,
-    pub accounting: Accounting,
-    pub free_now: u64,
     /// `free_now` glided toward, for the animated gauge.
     pub free_shown: Smooth,
     pub total_space: u64,
-    pub tick: u64,
-    pub notice: Option<String>,
     pub layout: UiLayout,
     /// First item of the review list that is shown (the list scrolls).
     pub review_scroll: usize,
@@ -614,13 +336,8 @@ pub struct App {
     /// Set by `ui::draw`: the terminal is below the minimum size, so input
     /// is limited to quitting (the user cannot see what a key would do).
     pub too_small: bool,
-    pub scanner: Scanner,
-    pub policy: Arc<Policy>,
-    pub holding: Arc<Holding>,
     rows_synced_done: bool,
     pending_select: Option<PathBuf>,
-    /// The Caches & Projects list: built groups, the visible lines and the cursor.
-    pub targets: Targets,
     pub tlines: Vec<Line>,
     pub tcursor: usize,
     pub toffset: usize,
@@ -658,18 +375,9 @@ pub struct App {
     /// What the list build and the tool lookup are doing (for progress bars).
     pub build_work: Arc<Work>,
     pub tools_work: Arc<Work>,
-    /// Tool commands marked for the review (the second kind of selection).
-    pub tool_marks: BTreeSet<String>,
     /// The Docker page: what was read from Docker and the list shown.
     pub docker: crate::docker::state::DockerState,
     pub snaps: snappage::SnapState,
-    /// Set-wise space of the whole selection, worked out on a thread.
-    pub set_space: Latest<JointSpace>,
-    set_exact: bool,
-    /// Folders sharing data with the selected row, worked out on a thread.
-    pub holders: Latest<(PathBuf, Vec<PathBuf>)>,
-    holders_key: Option<PathBuf>,
-    pub runner: Arc<dyn CommandRunner>,
     job: Option<DeleteJob>,
     cmd_job: Option<CommandJob>,
     /// The running command's output and cancel switch.
@@ -694,35 +402,6 @@ pub struct App {
     docker_check_gone: Vec<String>,
 }
 
-/// The order the explorer (and every screen like it) puts rows in: biggest
-/// first for the size columns, A to Z for names; ties fall back to the rest.
-pub fn cmp_rows(by: SortBy, a: &Row, b: &Row) -> std::cmp::Ordering {
-    match by {
-        SortBy::Disk => b
-            .disk
-            .cmp(&a.disk)
-            .then_with(|| b.size.cmp(&a.size))
-            .then_with(|| a.name.cmp(&b.name)),
-        SortBy::Frees => b
-            .frees
-            .unwrap_or(0)
-            .cmp(&a.frees.unwrap_or(0))
-            .then_with(|| b.disk.cmp(&a.disk))
-            .then_with(|| a.name.cmp(&b.name)),
-        SortBy::Modified => b
-            .mtime
-            .cmp(&a.mtime)
-            .then_with(|| b.disk.cmp(&a.disk))
-            .then_with(|| a.name.cmp(&b.name)),
-        SortBy::Size => b.size.cmp(&a.size).then_with(|| a.name.cmp(&b.name)),
-        SortBy::Name => a
-            .name
-            .to_string_lossy()
-            .to_lowercase()
-            .cmp(&b.name.to_string_lossy().to_lowercase()),
-    }
-}
-
 fn sort_rows(rows: &mut [Row], by: SortBy) {
     rows.sort_by(|a, b| cmp_rows(by, a, b));
 }
@@ -745,16 +424,16 @@ impl App {
         root: Arc<Node>,
         policy: Policy,
         holding: Holding,
-        mut accounting: Accounting,
+        accounting: Accounting,
         glyphs: Glyphs,
         animations: bool,
     ) -> App {
-        // Items left in ToBeDeleted by earlier sessions are pending too.
-        accounting.set_pending(holding.total().unwrap_or_default());
-        let free_now = volume::free_space(&root.path).unwrap_or(0);
+        let session = Session::new(scanner, Arc::clone(&root), policy, holding, accounting);
+        let free_now = session.free_now;
         let total_space = volume::total_space(&root.path).unwrap_or(0);
-        let apps_roots_default = crate::catalog::appsdata::default_roots(policy.home());
+        let apps_roots_default = crate::catalog::appsdata::default_roots(session.policy.home());
         let mut app = App {
+            session,
             screen: Screen::Home,
             // The menu starts focused so j/k and Enter work straight away.
             focus: Focus::Sidebar,
@@ -768,23 +447,14 @@ impl App {
             current_space: None,
             cursor: 0,
             offset: 0,
-            marks: BTreeMap::new(),
-            dialog: None,
             dialog_since: 0,
             dialog_kind: None,
-            dialog_id: DialogId::default(),
-            commands_shown: false,
-            should_quit: false,
             stack: vec![root],
             held: Vec::new(),
             held_cursor: 0,
             held_offset: 0,
-            accounting,
-            free_now,
             free_shown: Smooth::new(free_now as f64),
             total_space,
-            tick: 0,
-            notice: None,
             layout: UiLayout::default(),
             graph_hits: Vec::new(),
             graph_tips: Vec::new(),
@@ -797,12 +467,8 @@ impl App {
             transition_start: 0,
             fda_missing: false,
             too_small: false,
-            scanner,
-            policy: Arc::new(policy),
-            holding: Arc::new(holding),
             rows_synced_done: false,
             pending_select: None,
-            targets: Targets::default(),
             tlines: Vec::new(),
             tcursor: 0,
             toffset: 0,
@@ -827,17 +493,11 @@ impl App {
             targets_stale: false,
             build_work: Work::new(),
             tools_work: Work::new(),
-            tool_marks: BTreeSet::new(),
             docker: crate::docker::state::DockerState::new(),
             snaps: snappage::SnapState::new(),
             docker_vm_before: None,
             docker_expect_gone: Vec::new(),
             docker_check_gone: Vec::new(),
-            set_space: Latest::new(),
-            set_exact: true,
-            holders: Latest::new(),
-            holders_key: None,
-            runner: Arc::new(SystemRunner),
             job: None,
             cmd_job: None,
             cmd_ctl: None,
@@ -851,7 +511,6 @@ impl App {
             job_failure: None,
             quit_after_job: false,
         };
-        app.set_space.set_now(JointSpace::default());
         app.refresh_rows();
         app.refresh_held();
         app
@@ -908,11 +567,6 @@ impl App {
                 .current_space
                 .map_or_else(|| self.current().disk(), |s| s.footprint),
         }
-    }
-
-    /// Total of everything marked, logical and on disk.
-    pub fn marked(&self) -> Usage {
-        self.marks.values().copied().sum()
     }
 
     fn visible_rows(&self) -> usize {
@@ -1109,12 +763,6 @@ impl App {
         self.ensure_visible();
     }
 
-    fn refresh_free(&mut self) {
-        if let Ok(free) = volume::free_space(&self.current().path) {
-            self.free_now = free;
-        }
-    }
-
     pub fn update(&mut self, action: Action) {
         self.apply(action);
         // A new kind of dialog starts its own grow-in animation.
@@ -1264,7 +912,7 @@ impl App {
                 if self.on_targets() {
                     // Only the order changes: no need to build the list again.
                     let keep = self.sel_of(self.tcursor);
-                    self.targets.sort(self.sort);
+                    self.session.targets.sort(self.sort);
                     self.rebuild_tlines(keep);
                 } else {
                     self.refresh_rows();
@@ -1408,10 +1056,11 @@ impl App {
             // Nothing waiting in ToBeDeleted, or the user asked twice.
             self.should_quit = true;
         } else {
-            self.open_dialog(Dialog::QuitWarning(QuitWarning {
+            let warning = QuitWarning {
                 count: self.held.len(),
                 usage: self.held.iter().map(HeldItem::usage).sum(),
-            }));
+            };
+            self.open_dialog(Dialog::QuitWarning(warning));
         }
     }
 
@@ -1436,9 +1085,10 @@ impl App {
         self.poll_browse();
         if self.set_space.poll() || !self.set_space.pending {
             // A review opened while the numbers were being worked out.
-            if let (Some(Dialog::Review(r)), Some(j)) = (&mut self.dialog, self.set_space.value)
+            if let (Some(Dialog::Review(r)), Some(j)) =
+                (&mut self.session.dialog, self.session.set_space.value)
                 && !r.space_ready
-                && !self.set_space.pending
+                && !self.session.set_space.pending
             {
                 r.space = j.base;
                 r.space_ready = true;
@@ -1483,22 +1133,6 @@ impl App {
                 self.notice = Some("Cancelling the command...".to_string());
             }
             self.dialog = Some(Dialog::Deleting(p));
-        }
-    }
-
-    /// Show a new dialog. The only way to do so: it gets a fresh id and
-    /// nothing of it counts as shown yet.
-    fn open_dialog(&mut self, dialog: Dialog) -> DialogId {
-        self.dialog_id = DialogId(self.dialog_id.0 + 1);
-        self.commands_shown = false;
-        self.dialog = Some(dialog);
-        self.dialog_id
-    }
-
-    /// The view has drawn dialog `id` with its last command on screen.
-    pub fn report_commands_shown(&mut self, id: DialogId) {
-        if id == self.dialog_id {
-            self.commands_shown = true;
         }
     }
 
@@ -1556,12 +1190,12 @@ impl App {
 
     /// `c` in the "run it yourself" dialog: put the commands on the clipboard.
     fn manual_copy(&mut self) {
-        let Some(Dialog::Manual(m)) = &mut self.dialog else {
+        let Some(Dialog::Manual(m)) = &mut self.session.dialog else {
             return;
         };
         let text = m.lines.join("\n");
         let spec = CommandSpec::new("/usr/bin/pbcopy", &[]).with_stdin(&text);
-        let ok = self.runner.run(&spec, &RunControl::new()).ok;
+        let ok = self.session.runner.run(&spec, &RunControl::new()).ok;
         m.copied = ok;
         self.notice = Some(if ok {
             "Copied the commands".to_string()
@@ -1759,6 +1393,7 @@ impl App {
             if self.stack.len() > 1 {
                 self.reset_filter();
             }
+            self.session.root = Arc::clone(&root);
             self.stack = vec![root];
             self.cursor = 0;
             self.offset = 0;
@@ -1844,7 +1479,7 @@ impl App {
                 };
                 let (path, usage) = (row.path.clone(), Usage::new(row.size, row.disk));
                 let name = row.name.to_string_lossy().into_owned();
-                self.mark_path(path, usage, &name);
+                self.toggle_path(path, usage, &name);
             }
             Screen::Targets | Screen::Runtimes | Screen::Uninstall | Screen::Leftovers => {
                 self.toggle_target_mark()
@@ -1855,58 +1490,43 @@ impl App {
         }
     }
 
-    /// Toggle one path in the shared selection, with the reasons it may be
-    /// refused. Returns true if the selection changed.
-    fn mark_path(&mut self, path: PathBuf, usage: Usage, name: &str) -> bool {
-        if self.marks.remove(&path).is_some() {
-            self.marks_changed();
-            return true;
-        }
-        if !self.policy.can_mark(&path) {
-            self.notice = Some(format!("{name} is protected and cannot be deleted"));
-            return false;
-        }
-        if self.marks.keys().any(|m| path.starts_with(m)) {
-            self.notice = Some(format!("{name} is already covered by a marked folder"));
-            return false;
-        }
-        self.insert_mark(path, usage);
-        self.marks_changed();
-        true
+    /// The row under the cursor, as the session names it.
+    fn cursor_key(&self) -> Option<LineKey> {
+        self.sel_of(self.tcursor)
     }
 
-    /// Put a path in the selection (a marked folder swallows marks inside it).
-    fn insert_mark(&mut self, path: PathBuf, usage: Usage) {
-        self.marks.retain(|m, _| !m.starts_with(&path));
-        self.marks.insert(path, usage);
-    }
-
-    /// Is this path in the selection, covered by it, or not?
-    pub fn mark_state(&self, path: &Path) -> MarkState {
-        if self.marks.contains_key(path) {
-            return MarkState::Marked;
-        }
-        match self.marks.keys().find(|m| path.starts_with(m)) {
-            Some(parent) => MarkState::Covered(parent.clone()),
-            None => MarkState::Unmarked,
+    /// `space` on a list line.
+    fn toggle_target_mark(&mut self) {
+        if let Some(key) = self.cursor_key() {
+            let page = self.page();
+            self.session.toggle_target(&key, page);
         }
     }
 
-    /// The same for a Caches & Projects row (command rows are marked by id).
-    pub fn row_mark(&self, t: &TRow) -> MarkState {
-        match &t.kind {
-            crate::targets::RowKind::Folder => self.mark_state(&t.row.path),
-            crate::targets::RowKind::Command { id, .. } => {
-                if self.tool_marks.contains(id) {
-                    MarkState::Marked
-                } else {
-                    match self.mark_state(&t.row.path) {
-                        MarkState::Covered(p) => MarkState::Covered(p),
-                        _ => MarkState::Unmarked,
-                    }
+    /// `m`: related folders (Caches & Projects), or what Docker needs.
+    fn mark_related(&mut self) {
+        match self.screen {
+            Screen::Docker => self.docker_mark_needed(),
+            Screen::Targets => {
+                if let Some(key) = self.cursor_key() {
+                    self.session.mark_related(&key);
                 }
             }
+            _ => {}
         }
+    }
+
+    /// Look up which other folders share data with the selected row.
+    pub fn request_holders(&mut self) {
+        if let Some(path) = self.selected_target().map(|t| t.row.path.clone()) {
+            self.session.request_holders(&path);
+        }
+    }
+
+    /// The related folders of the selected row, with their sizes and marks.
+    pub fn holders_view(&self) -> Vec<Holder> {
+        self.selected_target()
+            .map_or_else(Vec::new, |t| self.session.holders_view(&t.row.path))
     }
 
     /// Is this the Caches & Projects list or the Packages & runtimes one?
@@ -1921,499 +1541,6 @@ impl App {
             Screen::Uninstall => crate::targets::Page::Uninstall,
             Screen::Leftovers => crate::targets::Page::Leftovers,
             _ => crate::targets::Page::Caches,
-        }
-    }
-
-    /// A Node version that is marked removes its global packages too, and a
-    /// marked Rust toolchain its targets, so the marks of those are dropped:
-    /// nothing runs twice.
-    fn drop_globals_of_marked_versions(&mut self) {
-        let versions: Vec<String> = self
-            .tool_marks
-            .iter()
-            .filter_map(|id| {
-                id.strip_prefix("node:")
-                    .map(|r| format!("node-global:{r}:"))
-                    .or_else(|| {
-                        id.strip_prefix("rustup:")
-                            .map(|t| format!("rustup-target:{t}:"))
-                    })
-            })
-            .collect();
-        self.tool_marks
-            .retain(|id| !versions.iter().any(|p| id.starts_with(p.as_str())));
-    }
-
-    /// The marked Node version (or Rust toolchain) a global package (or a
-    /// target) would be removed with.
-    fn version_covering(&self, id: &str) -> Option<String> {
-        let key = if let Some(rest) = id.strip_prefix("node-global:") {
-            let mut parts = rest.splitn(3, ':');
-            let (manager, version) = (parts.next()?, parts.next()?);
-            format!("node:{manager}:{version}")
-        } else {
-            let rest = id.strip_prefix("rustup-target:")?;
-            format!("rustup:{}", rest.split(':').next()?)
-        };
-        self.tool_marks.contains(&key).then_some(key)
-    }
-
-    /// On the Runtimes page a group or section header marks every command row
-    /// beneath it that can be marked (an iOS version selects all its
-    /// simulators); again unmarks them. Left out: rows that refuse (a running
-    /// simulator), rows under a marked folder, and packages of a marked Node
-    /// version (they go with it). Caches & Projects never marks commands in
-    /// bulk: there each command is a cleanup the user picks on purpose.
-    fn mark_bulk_commands(&mut self, keep: impl Fn(usize, &crate::targets::Group) -> bool) {
-        if !matches!(
-            self.page(),
-            crate::targets::Page::Runtimes | crate::targets::Page::Uninstall
-        ) {
-            return;
-        }
-        let (mut ids, mut refused) = (Vec::new(), 0);
-        for (_, g) in self
-            .targets
-            .groups
-            .iter()
-            .enumerate()
-            .filter(|(i, g)| keep(*i, g))
-        {
-            for r in &g.rows {
-                let crate::targets::RowKind::Command { id, notes, .. } = &r.kind else {
-                    continue;
-                };
-                if notes.refuse.is_some() || r.locked.is_some() {
-                    refused += 1;
-                } else if !matches!(self.mark_state(&r.row.path), MarkState::Covered(_))
-                    && self.version_covering(id).is_none()
-                {
-                    ids.push(id.clone());
-                }
-            }
-        }
-        if ids.is_empty() {
-            if refused > 0 {
-                self.notice = Some(format!("{refused} item(s) here cannot be marked right now"));
-            }
-            return;
-        }
-        if ids.iter().all(|id| self.tool_marks.contains(id)) {
-            for id in &ids {
-                self.tool_marks.remove(id);
-            }
-        } else {
-            self.tool_marks.extend(ids);
-        }
-        self.drop_globals_of_marked_versions();
-        self.marks_changed();
-    }
-
-    /// A locked row, or a folder other installed apps still use, cannot be
-    /// marked; say why. Unmarking is always allowed.
-    fn row_blocked(&mut self, t: &TRow, name: &str) -> bool {
-        if self.marks.contains_key(&t.row.path) {
-            return false;
-        }
-        if let Some(why) = &t.locked {
-            self.notice = Some(why.clone());
-            return true;
-        }
-        if !t.shared_with.is_empty()
-            && !t
-                .shared_with
-                .iter()
-                .all(|b| self.mark_state(b) != MarkState::Unmarked)
-        {
-            self.notice = Some(format!(
-                "{name} is used by other installed apps of the same vendor: mark all of them first"
-            ));
-            return true;
-        }
-        false
-    }
-
-    /// When the review opens: unmark what became unsafe since it was marked
-    /// (an app that started running, a shared folder whose other apps are no
-    /// longer marked). Returns how many marks were dropped.
-    fn recheck_app_marks(&mut self) -> usize {
-        let apps = self
-            .targets
-            .groups
-            .iter()
-            .any(|g| g.section == SectionKind::Apps);
-        if !apps || self.marks.is_empty() {
-            return 0;
-        }
-        let running = crate::catalog::apps::running_executables(self.runner.as_ref());
-        let mut drop: Vec<(PathBuf, String)> = Vec::new();
-        for g in self
-            .targets
-            .groups
-            .iter()
-            .filter(|g| g.section == SectionKind::Apps)
-        {
-            let is_running = running
-                .iter()
-                .any(|r| g.bundles.iter().any(|b| r.starts_with(b)));
-            for r in &g.rows {
-                if !self.marks.contains_key(&r.row.path) {
-                    continue;
-                }
-                if is_running {
-                    drop.push((r.row.path.clone(), format!("{} is running", g.title)));
-                } else if !r.shared_with.is_empty()
-                    && !r
-                        .shared_with
-                        .iter()
-                        .all(|b| self.mark_state(b) != MarkState::Unmarked)
-                {
-                    drop.push((
-                        r.row.path.clone(),
-                        "a shared folder is used by an app that is not marked".to_string(),
-                    ));
-                }
-            }
-        }
-        for (p, _) in &drop {
-            self.marks.remove(p);
-        }
-        if let Some((_, why)) = drop.first() {
-            self.notice = Some(format!("Unmarked {} item(s): {why}", drop.len()));
-            self.marks_changed();
-        }
-        drop.len()
-    }
-
-    fn toggle_target_mark(&mut self) {
-        match self.tlines.get(self.tcursor).copied() {
-            Some(Line::Row { group, row }) => {
-                let t = self.targets.row(group, row).clone();
-                let name = t.row.name.to_string_lossy().into_owned();
-                match &t.kind {
-                    crate::targets::RowKind::Folder => {
-                        if self.row_blocked(&t, &name) {
-                            return;
-                        }
-                        self.mark_path(
-                            t.row.path.clone(),
-                            Usage::new(t.row.size, t.row.disk),
-                            &name,
-                        );
-                    }
-                    crate::targets::RowKind::Command { id, notes, .. } => {
-                        if !self.tool_marks.contains(id)
-                            && let Some(why) = notes.refuse.as_ref().or(t.locked.as_ref())
-                        {
-                            self.notice = Some(why.clone());
-                            return;
-                        }
-                        if !self.tool_marks.remove(id) {
-                            if let MarkState::Covered(_) = self.mark_state(&t.row.path) {
-                                self.notice =
-                                    Some(format!("{name} is already covered by a marked folder"));
-                                return;
-                            }
-                            if self.version_covering(id).is_some() {
-                                let with = if id.starts_with("rustup-target:") {
-                                    "toolchain"
-                                } else {
-                                    "Node version"
-                                };
-                                self.notice = Some(format!("{name} is removed with its {with}"));
-                                return;
-                            }
-                            self.tool_marks.insert(id.clone());
-                            self.drop_globals_of_marked_versions();
-                        }
-                        self.marks_changed();
-                    }
-                }
-            }
-            Some(Line::Group(g)) => {
-                let items = self.folder_rows_of(|gi, _| gi == g);
-                self.mark_many(items);
-                self.mark_bulk_commands(|gi, _| gi == g);
-                self.note_left_out(|gi, _| gi == g);
-            }
-            Some(Line::Section(kind)) => {
-                let items = self.folder_rows_of(|_, grp| grp.section == kind);
-                self.mark_many(items);
-                self.mark_bulk_commands(|_, grp| grp.section == kind);
-                self.note_left_out(|_, grp| grp.section == kind);
-            }
-            None => {}
-        }
-    }
-
-    /// After a header mark on the Uninstall or Leftovers page: say what the
-    /// mark left out and why (a running or Apple app, folders outside home or
-    /// shared with other apps), so a header never seems to do nothing.
-    fn note_left_out(&mut self, keep: impl Fn(usize, &crate::targets::Group) -> bool) {
-        let (mut locked, mut apps, mut left) = (Vec::new(), 0usize, 0usize);
-        for (_, g) in self.targets.groups.iter().enumerate().filter(|(i, g)| {
-            matches!(g.section, SectionKind::Apps | SectionKind::Leftovers) && keep(*i, g)
-        }) {
-            apps += 1;
-            if let Some(why) = g.rows.iter().find_map(|r| r.locked.clone()) {
-                locked.push(why);
-            } else {
-                left += g.rows.iter().filter(|r| r.kept && !r.is_command()).count();
-            }
-        }
-        let mut parts: Vec<String> = Vec::new();
-        match locked.len() {
-            0 => {}
-            1 if apps == 1 => parts.push(locked[0].clone()),
-            n => parts.push(format!(
-                "{n} app(s) are running or Apple's own and cannot be marked"
-            )),
-        }
-        if left > 0 {
-            parts.push(format!(
-                "{left} folder(s) outside your home or shared with other apps were left out: mark them one by one"
-            ));
-        }
-        if !parts.is_empty() {
-            self.notice = Some(parts.join(". "));
-        }
-    }
-
-    /// The folder rows (never command rows) of the groups `keep` accepts.
-    fn folder_rows_of(
-        &self,
-        keep: impl Fn(usize, &crate::targets::Group) -> bool,
-    ) -> Vec<(PathBuf, Usage)> {
-        self.targets
-            .groups
-            .iter()
-            .enumerate()
-            .filter(|(i, g)| keep(*i, g))
-            .flat_map(|(_, g)| g.rows.iter())
-            // Commands and finished products are never swept up by a bulk mark.
-            .filter(|r| !r.is_command() && !r.kept && r.locked.is_none())
-            .map(|r| (r.row.path.clone(), Usage::new(r.row.size, r.row.disk)))
-            .collect()
-    }
-
-    /// Bulk toggle: if everything is already in, take it out; otherwise put
-    /// in whatever is allowed and not yet covered.
-    fn mark_many(&mut self, items: Vec<(PathBuf, Usage)>) {
-        if items.is_empty() {
-            return;
-        }
-        let all_in = items
-            .iter()
-            .all(|(p, _)| self.mark_state(p) != MarkState::Unmarked);
-        if all_in {
-            for (p, _) in &items {
-                self.marks.remove(p);
-            }
-        } else {
-            for (p, u) in items {
-                if self.mark_state(&p) == MarkState::Unmarked && self.policy.can_mark(&p) {
-                    self.insert_mark(p, u);
-                }
-            }
-        }
-        self.marks_changed();
-    }
-
-    /// Ask for fresh set-wise numbers after the selection changed.
-    pub fn marks_changed(&mut self) {
-        if self.marks.is_empty() && self.tool_marks.is_empty() {
-            self.set_space.set_now(JointSpace::default());
-            self.set_exact = true;
-            return;
-        }
-        let inputs = self.joint_inputs();
-        let view = self.scanner.view();
-        self.set_exact = self.scanner.is_idle();
-        self.set_space.spawn(move || joint_of(&view, inputs));
-    }
-
-    /// What the set-wise calculation needs, copied so a thread can use it.
-    fn joint_inputs(&self) -> JointInputs {
-        let root = &self.stack[0];
-        let (mut nodes, mut files) = (Vec::new(), Vec::new());
-        for (p, u) in &self.marks {
-            match locate(root, p) {
-                Some(n) => nodes.push(n),
-                None => files.push((p.clone(), *u)),
-            }
-        }
-        // Folders behind marked tool commands (unless a marked folder covers them).
-        let tool_nodes = self
-            .targets
-            .groups
-            .iter()
-            .flat_map(|g| g.rows.iter())
-            .filter(|r| match &r.kind {
-                crate::targets::RowKind::Command { id, .. } => {
-                    self.tool_marks.contains(id)
-                        && !self.marks.keys().any(|m| r.row.path.starts_with(m))
-                }
-                _ => false,
-            })
-            .filter_map(|r| r.row.node.clone())
-            .collect();
-        // Which section each marked folder belongs to (by the rows it covers).
-        let (mut projects, mut tools) = (Vec::new(), Vec::new());
-        for n in &nodes {
-            let section = self
-                .targets
-                .groups
-                .iter()
-                .find(|g| {
-                    g.rows
-                        .iter()
-                        .any(|r| r.row.path.starts_with(&n.path) || n.path.starts_with(&r.row.path))
-                })
-                .map(|g| g.section);
-            match section {
-                Some(SectionKind::Projects) => projects.push(Arc::clone(n)),
-                Some(_) => tools.push(Arc::clone(n)),
-                None => {}
-            }
-        }
-        JointInputs {
-            projects,
-            tools,
-            nodes,
-            files,
-            tool_nodes,
-        }
-    }
-
-    /// What deleting everything marked frees, as a set; `None` while it is
-    /// being worked out.
-    pub fn joint_frees(&self) -> Option<u64> {
-        if self.set_space.pending {
-            return None;
-        }
-        self.set_space.value.map(|j| j.base.frees_all())
-    }
-
-    /// The joint figure for the marked folders of one section.
-    pub fn section_frees(&self, section: SectionKind) -> Option<u64> {
-        if self.set_space.pending {
-            return None;
-        }
-        self.set_space.value.map(|j| match section {
-            SectionKind::Projects => j.projects.frees_all(),
-            _ => j.tools.frees_all(),
-        })
-    }
-
-    /// What the marked tool commands might add on top (an upper bound).
-    pub fn tools_up_to(&self) -> u64 {
-        if self.tool_marks.is_empty() {
-            return 0;
-        }
-        self.set_space.value.map_or(0, |j| {
-            j.with_tools.frees_all().saturating_sub(j.base.frees_all())
-        })
-    }
-
-    /// Look up which other folders share data with the selected row.
-    pub fn request_holders(&mut self) {
-        let Some(t) = self.selected_target() else {
-            return;
-        };
-        let path = t.row.path.clone();
-        if self.holders_key.as_ref() == Some(&path) {
-            return;
-        }
-        let Some(node) = t.row.node.clone() else {
-            return;
-        };
-        self.holders_key = Some(path.clone());
-        let candidates: Vec<PathBuf> = self
-            .targets
-            .groups
-            .iter()
-            .flat_map(|g| g.rows.iter().map(|r| r.row.path.clone()))
-            .filter(|p| *p != path)
-            .collect();
-        let view = self.scanner.view();
-        self.holders.spawn(move || {
-            let mut out: BTreeSet<PathBuf> = BTreeSet::new();
-            for dir in view.sharers(&node) {
-                // Name the listed row that holds it, or the folder itself.
-                let owner = candidates.iter().find(|c| dir.starts_with(c));
-                out.insert(owner.cloned().unwrap_or(dir));
-            }
-            out.remove(&path);
-            (path, out.into_iter().take(50).collect())
-        });
-    }
-
-    /// The related folders of the selected row, with their sizes and marks.
-    pub fn holders_view(&self) -> Vec<Holder> {
-        let (Some(t), Some((key, paths))) = (self.selected_target(), &self.holders.value) else {
-            return Vec::new();
-        };
-        if *key != t.row.path {
-            return Vec::new();
-        }
-        paths
-            .iter()
-            .map(|p| {
-                let usage = match self.targets.find(p) {
-                    Some((g, r)) => {
-                        let row = &self.targets.row(g, r).row;
-                        Usage::new(row.size, row.disk)
-                    }
-                    None => locate(&self.stack[0], p)
-                        .map_or_else(Usage::default, |n| Usage::new(n.size(), n.disk())),
-                };
-                Holder {
-                    path: p.clone(),
-                    usage,
-                    state: self.mark_state(p),
-                }
-            })
-            .collect()
-    }
-
-    /// `m`: mark the selected folder and every folder that shares its data.
-    fn mark_related(&mut self) {
-        if self.screen == Screen::Docker {
-            self.docker_mark_needed();
-            return;
-        }
-        if self.screen != Screen::Targets {
-            return;
-        }
-        let mut changed = 0;
-        let mut todo: Vec<(PathBuf, Usage)> = Vec::new();
-        if let Some(t) = self.selected_target()
-            && !t.is_command()
-        {
-            todo.push((t.row.path.clone(), Usage::new(t.row.size, t.row.disk)));
-        }
-        todo.extend(self.holders_view().into_iter().map(|h| (h.path, h.usage)));
-        for (p, u) in &todo {
-            if self.mark_state(p) == MarkState::Unmarked && self.policy.can_mark(p) {
-                self.insert_mark(p.clone(), *u);
-                changed += 1;
-            }
-        }
-        if changed > 0 {
-            self.marks_changed();
-            self.notice = Some(format!("Marked {changed} related folder(s)"));
-            return;
-        }
-        // Everything related is already marked: pressing `m` again undoes it.
-        let undone = todo
-            .iter()
-            .filter(|(p, _)| self.marks.remove(p).is_some())
-            .count();
-        if undone > 0 {
-            self.marks_changed();
-            self.notice = Some(format!("Unmarked {undone} related folder(s)"));
-        } else {
-            self.notice = Some("Nothing more to mark here".to_string());
         }
     }
 
@@ -2790,35 +1917,19 @@ impl App {
 
     /// What a line stands for, so the cursor can follow it across rebuilds.
     fn sel_of(&self, idx: usize) -> Option<LineKey> {
-        Some(match *self.tlines.get(idx)? {
-            Line::Section(k) => LineKey::Section(k),
-            Line::Group(g) => LineKey::Group(self.targets.groups.get(g)?.key()),
-            Line::Row { group, row } => LineKey::Row(
-                self.targets
-                    .groups
-                    .get(group)?
-                    .rows
-                    .get(row)?
-                    .row
-                    .path
-                    .clone(),
-            ),
-        })
+        self.targets.key_of(*self.tlines.get(idx)?)
     }
 
     fn index_of(&self, key: &LineKey) -> Option<usize> {
-        self.tlines.iter().position(|l| match (*l, key) {
-            (Line::Section(a), LineKey::Section(b)) => a == *b,
-            (Line::Group(g), LineKey::Group(k)) => {
-                self.targets.groups.get(g).is_some_and(|x| x.key() == *k)
-            }
-            (Line::Row { group, row }, LineKey::Row(p)) => self
-                .targets
-                .groups
-                .get(group)
-                .and_then(|g| g.rows.get(row))
-                .is_some_and(|r| r.row.path == *p),
-            _ => false,
+        let is = |l: &Line| self.targets.key_of(*l).as_ref() == Some(key);
+        // The very same line; else (it moved to another group) the same folder.
+        self.tlines.iter().position(is).or_else(|| {
+            match key {
+            LineKey::Row { path, .. } => self.tlines.iter().position(|l| {
+                matches!(self.targets.key_of(*l), Some(LineKey::Row { path: p, .. }) if p == *path)
+            }),
+            _ => None,
+        }
         })
     }
 
@@ -2865,7 +1976,7 @@ impl App {
                         .map(|g| LineKey::Group(g.key())),
                     _ => self.sel_of(self.tcursor),
                 };
-                for g in &mut self.targets.groups {
+                for g in &mut self.session.targets.groups {
                     g.open = open;
                     if open {
                         self.closed_groups.remove(&g.key());
@@ -3107,17 +2218,18 @@ impl App {
     ) {
         self.moves_done(moved, emptied);
         let reason = self.job_failure.take();
-        self.open_dialog(match mode {
+        let (free_now, tick) = (self.free_now, self.tick);
+        let dialog = match mode {
             DeleteMode::SoftThenEmpty | DeleteMode::EmptyHeld => Dialog::Finish(FinishInfo {
                 moved,
                 emptied,
                 free_before,
-                free_after: self.free_now,
+                free_after: free_now,
                 failures,
                 first_failure: reason,
                 commands: Vec::new(),
                 retry: Vec::new(),
-                started_tick: self.tick,
+                started_tick: tick,
                 vm_disk: None,
             }),
             DeleteMode::SoftOnly => {
@@ -3133,7 +2245,8 @@ impl App {
                 }
                 Dialog::Notice(msg)
             }
-        });
+        };
+        self.open_dialog(dialog);
     }
 
     /// Book what a move job did and refresh everything that shows it.
@@ -3220,7 +2333,7 @@ impl App {
                         note,
                         lock_wait: !ok && !cancelled && is_lock_wait(&output_tail),
                     });
-                    if let Some(Dialog::Deleting(p)) = &mut self.dialog {
+                    if let Some(Dialog::Deleting(p)) = &mut self.session.dialog {
                         p.done = self.cmd_outcomes.len();
                     }
                 }
@@ -3325,13 +2438,17 @@ impl App {
         if self.screen != Screen::Holding {
             return;
         }
-        match self.held.get(self.held_cursor) {
-            Some(item) => {
-                self.open_dialog(Dialog::ConfirmForever(ForeverTarget::Item {
-                    id: item.id.clone(),
-                    name: item.held_name.clone(),
-                    usage: item.usage(),
-                }));
+        let target = self
+            .held
+            .get(self.held_cursor)
+            .map(|item| ForeverTarget::Item {
+                id: item.id.clone(),
+                name: item.held_name.clone(),
+                usage: item.usage(),
+            });
+        match target {
+            Some(target) => {
+                self.open_dialog(Dialog::ConfirmForever(target));
             }
             None => self.notice = Some("ToBeDeleted is empty".to_string()),
         }
@@ -3345,10 +2462,11 @@ impl App {
             self.notice = Some("ToBeDeleted is empty".to_string());
             return;
         }
-        self.open_dialog(Dialog::ConfirmForever(ForeverTarget::All {
+        let all = ForeverTarget::All {
             count: self.held.len(),
             usage: self.held.iter().map(HeldItem::usage).sum(),
-        }));
+        };
+        self.open_dialog(Dialog::ConfirmForever(all));
     }
 
     /// Permanently delete held items on a background thread, with progress.
@@ -3376,55 +2494,6 @@ impl App {
         }));
         self.job = Some(DeleteJob::empty_held(Arc::clone(&self.holding), items));
     }
-}
-
-/// Move `pos` by `delta` within `0..len` (len 0 stays 0), without overflow.
-/// The folders and files whose space is worked out together.
-struct JointInputs {
-    /// The marked folders in each section (other marks belong to neither).
-    projects: Vec<Arc<Node>>,
-    tools: Vec<Arc<Node>>,
-    nodes: Vec<Arc<Node>>,
-    files: Vec<(PathBuf, Usage)>,
-    tool_nodes: Vec<Arc<Node>>,
-}
-
-fn joint_of(view: &crate::scan::SpaceView, inputs: JointInputs) -> JointSpace {
-    let add_files = |mut sp: Space| {
-        for (f, usage) in &inputs.files {
-            sp = sp
-                + file_space(f).unwrap_or(Space {
-                    footprint: usage.disk,
-                    frees_now: usage.disk,
-                    ..Space::default()
-                });
-        }
-        sp
-    };
-    let base = add_files(view.space_of_set(&inputs.nodes));
-    let projects = view.space_of_set(&inputs.projects);
-    let tools = view.space_of_set(&inputs.tools);
-    let mut all = inputs.nodes.clone();
-    all.extend(inputs.tool_nodes.iter().cloned());
-    let with_tools = add_files(view.space_of_set(&outermost(all)));
-    JointSpace {
-        base,
-        with_tools,
-        projects,
-        tools,
-    }
-}
-
-/// Keep only the outermost of a set of folders (drop any inside another).
-fn outermost(mut nodes: Vec<Arc<Node>>) -> Vec<Arc<Node>> {
-    nodes.sort_by_key(|n| n.path.components().count());
-    let mut kept: Vec<Arc<Node>> = Vec::new();
-    for n in nodes {
-        if !kept.iter().any(|k| n.path.starts_with(&k.path)) {
-            kept.push(n);
-        }
-    }
-    kept
 }
 
 fn step(pos: usize, delta: i64, len: usize) -> usize {

@@ -116,7 +116,7 @@ impl App {
                     self.docker_check_removals();
                     // Things that no longer exist cannot stay marked.
                     let analysis = &self.docker.analysis;
-                    self.tool_marks.retain(|id| {
+                    self.session.tool_marks.retain(|id| {
                         !is_docker_id(id)
                             || analysis.items.contains_key(id)
                             || id == crate::docker::analysis::TRIM_ITEM
@@ -158,7 +158,7 @@ impl App {
             let names: Vec<String> = still
                 .iter()
                 .take(3)
-                .map(|n| crate::ui::docker::tidy_command(n))
+                .map(|n| crate::docker::model::tidy_command(n))
                 .collect();
             self.docker.warning = Some(format!(
                 "Docker still lists {} item(s) it was asked to remove: {}{}",
@@ -480,7 +480,7 @@ impl App {
                 ItemKind::CacheRecord => {
                     c.line = format!(
                         "docker builder prune: {} ({short})",
-                        crate::ui::docker::tidy_command(&facts.name)
+                        crate::docker::model::tidy_command(&facts.name)
                     );
                 }
                 _ => {}

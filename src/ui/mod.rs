@@ -234,7 +234,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     render_footer(frame, footer, app);
     dialogs::render(frame, area, app);
     if dialogs::review_end_drawn(app) {
-        app.report_commands_shown(app.dialog_id);
+        let id = app.dialog_id;
+        app.report_commands_shown(id);
     }
     if app.dialog.is_none() {
         graph::tooltip(frame, app);

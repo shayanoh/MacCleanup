@@ -100,3 +100,15 @@ impl DockerData {
             + self.cache.iter().map(|c| c.size).sum::<u64>()
     }
 }
+
+/// A build step as Docker words it, without the noise: "mount / from exec
+/// /bin/sh -c apt-get update" becomes "apt-get update". Display only; the
+/// details pane shows the original.
+pub fn tidy_command(text: &str) -> String {
+    let t = text
+        .replace("mount / from exec ", "")
+        .replace("/bin/sh -c ", "")
+        .replace("#(nop) ", "")
+        .replace(" # buildkit", "");
+    t.split_whitespace().collect::<Vec<_>>().join(" ")
+}

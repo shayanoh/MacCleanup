@@ -199,6 +199,20 @@ pub enum Line {
     Row { group: usize, row: usize },
 }
 
+/// Names a line across rebuilds of the list (indices do not survive one).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LineKey {
+    Section(SectionKind),
+    Group(String),
+    /// A folder can be listed in several groups, and a command row can share
+    /// its folder with a folder row, so the path alone does not name a row.
+    Row {
+        group: String,
+        path: PathBuf,
+        command: Option<String>,
+    },
+}
+
 #[derive(Clone, Default)]
 pub struct Targets {
     pub groups: Vec<Group>,
@@ -908,6 +922,48 @@ impl Targets {
                 .cmp(&section(b))
                 .then_with(|| cmp_rows(by, &a.as_row(), &b.as_row()))
         });
+    }
+
+    /// The name of `line`, if it is in this list.
+    pub fn key_of(&self, line: Line) -> Option<LineKey> {
+        Some(match line {
+            Line::Section(k) => LineKey::Section(k),
+            Line::Group(g) => LineKey::Group(self.groups.get(g)?.key()),
+            Line::Row { group, row } => {
+                let g = self.groups.get(group)?;
+                let r = g.rows.get(row)?;
+                LineKey::Row {
+                    group: g.key(),
+                    path: r.row.path.clone(),
+                    command: match &r.kind {
+                        RowKind::Command { id, .. } => Some(id.clone()),
+                        RowKind::Folder => None,
+                    },
+                }
+            }
+        })
+    }
+
+    /// Where `key` is now; `None` if nothing has exactly that name any more.
+    pub fn resolve(&self, key: &LineKey) -> Option<Line> {
+        match key {
+            LineKey::Section(k) => self
+                .groups
+                .iter()
+                .any(|g| g.section == *k)
+                .then_some(Line::Section(*k)),
+            LineKey::Group(name) => self
+                .groups
+                .iter()
+                .position(|g| g.key() == *name)
+                .map(Line::Group),
+            LineKey::Row { group, .. } => {
+                let g = self.groups.iter().position(|g| g.key() == *group)?;
+                (0..self.groups[g].rows.len())
+                    .map(|row| Line::Row { group: g, row })
+                    .find(|l| self.key_of(*l).as_ref() == Some(key))
+            }
+        }
     }
 
     pub fn row(&self, group: usize, row: usize) -> &TRow {

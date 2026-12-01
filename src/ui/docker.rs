@@ -3,6 +3,7 @@
 //! graph over a Details pane. One list, no tabs: what holds what is shown
 //! by indentation.
 
+use crate::docker::model::tidy_command;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -504,18 +505,6 @@ fn safety_of(f: &ItemFacts) -> Safety {
         ItemKind::Image if f.dangling => Safety::Safe,
         _ => Safety::Caution,
     }
-}
-
-/// A build step as Docker words it, without the noise: "mount / from exec
-/// /bin/sh -c apt-get update" becomes "apt-get update". Display only; the
-/// details pane shows the original.
-pub fn tidy_command(text: &str) -> String {
-    let t = text
-        .replace("mount / from exec ", "")
-        .replace("/bin/sh -c ", "")
-        .replace("#(nop) ", "")
-        .replace(" # buildkit", "");
-    t.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The other images that hold the same layer as `image`'s layer `diff`.

@@ -1,0 +1,761 @@
+//! The one selection (`marks`, `tool_marks`): the rules for putting things
+//! in it, and what it would free as a set.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use super::*;
+use crate::scan::{Node, Space, file_space, locate};
+use crate::targets::{Line, LineKey, Page, SectionKind, TRow};
+use crate::usage::Usage;
+
+impl Session {
+    /// Total of everything marked, logical and on disk.
+    pub fn marked(&self) -> Usage {
+        self.marks.values().copied().sum()
+    }
+
+    /// Toggle one path in the shared selection, with the reasons it may be
+    /// refused. Returns true if the selection changed.
+    pub fn toggle_path(&mut self, path: PathBuf, usage: Usage, name: &str) -> bool {
+        if self.marks.remove(&path).is_some() {
+            self.marks_changed();
+            return true;
+        }
+        if !self.policy.can_mark(&path) {
+            self.notice = Some(format!("{name} is protected and cannot be deleted"));
+            return false;
+        }
+        if self.marks.keys().any(|m| path.starts_with(m)) {
+            self.notice = Some(format!("{name} is already covered by a marked folder"));
+            return false;
+        }
+        self.insert_mark(path, usage);
+        self.marks_changed();
+        true
+    }
+
+    /// Put a path in the selection (a marked folder swallows marks inside it).
+    pub(crate) fn insert_mark(&mut self, path: PathBuf, usage: Usage) {
+        self.marks.retain(|m, _| !m.starts_with(&path));
+        self.marks.insert(path, usage);
+    }
+
+    /// Is this path in the selection, covered by it, or not?
+    pub fn mark_state(&self, path: &Path) -> MarkState {
+        if self.marks.contains_key(path) {
+            return MarkState::Marked;
+        }
+        match self.marks.keys().find(|m| path.starts_with(m)) {
+            Some(parent) => MarkState::Covered(parent.clone()),
+            None => MarkState::Unmarked,
+        }
+    }
+
+    /// The same for a Caches & Projects row (command rows are marked by id).
+    pub fn row_mark(&self, t: &TRow) -> MarkState {
+        match &t.kind {
+            crate::targets::RowKind::Folder => self.mark_state(&t.row.path),
+            crate::targets::RowKind::Command { id, .. } => {
+                if self.tool_marks.contains(id) {
+                    MarkState::Marked
+                } else {
+                    match self.mark_state(&t.row.path) {
+                        MarkState::Covered(p) => MarkState::Covered(p),
+                        _ => MarkState::Unmarked,
+                    }
+                }
+            }
+        }
+    }
+
+    /// A Node version that is marked removes its global packages too, and a
+    /// marked Rust toolchain its targets, so the marks of those are dropped:
+    /// nothing runs twice.
+    pub(crate) fn drop_globals_of_marked_versions(&mut self) {
+        let versions: Vec<String> = self
+            .tool_marks
+            .iter()
+            .filter_map(|id| {
+                id.strip_prefix("node:")
+                    .map(|r| format!("node-global:{r}:"))
+                    .or_else(|| {
+                        id.strip_prefix("rustup:")
+                            .map(|t| format!("rustup-target:{t}:"))
+                    })
+            })
+            .collect();
+        self.tool_marks
+            .retain(|id| !versions.iter().any(|p| id.starts_with(p.as_str())));
+    }
+
+    /// The marked Node version (or Rust toolchain) a global package (or a
+    /// target) would be removed with.
+    pub(crate) fn version_covering(&self, id: &str) -> Option<String> {
+        let key = if let Some(rest) = id.strip_prefix("node-global:") {
+            let mut parts = rest.splitn(3, ':');
+            let (manager, version) = (parts.next()?, parts.next()?);
+            format!("node:{manager}:{version}")
+        } else {
+            let rest = id.strip_prefix("rustup-target:")?;
+            format!("rustup:{}", rest.split(':').next()?)
+        };
+        self.tool_marks.contains(&key).then_some(key)
+    }
+
+    /// On the Runtimes page a group or section header marks every command row
+    /// beneath it that can be marked (an iOS version selects all its
+    /// simulators); again unmarks them. Left out: rows that refuse (a running
+    /// simulator), rows under a marked folder, and packages of a marked Node
+    /// version (they go with it). Caches & Projects never marks commands in
+    /// bulk: there each command is a cleanup the user picks on purpose.
+    pub(crate) fn mark_bulk_commands(
+        &mut self,
+        page: Page,
+        keep: impl Fn(usize, &crate::targets::Group) -> bool,
+    ) {
+        if !matches!(
+            page,
+            crate::targets::Page::Runtimes | crate::targets::Page::Uninstall
+        ) {
+            return;
+        }
+        let (mut ids, mut refused) = (Vec::new(), 0);
+        for (_, g) in self
+            .targets
+            .groups
+            .iter()
+            .enumerate()
+            .filter(|(i, g)| keep(*i, g))
+        {
+            for r in &g.rows {
+                let crate::targets::RowKind::Command { id, notes, .. } = &r.kind else {
+                    continue;
+                };
+                if notes.refuse.is_some() || r.locked.is_some() {
+                    refused += 1;
+                } else if !matches!(self.mark_state(&r.row.path), MarkState::Covered(_))
+                    && self.version_covering(id).is_none()
+                {
+                    ids.push(id.clone());
+                }
+            }
+        }
+        if ids.is_empty() {
+            if refused > 0 {
+                self.notice = Some(format!("{refused} item(s) here cannot be marked right now"));
+            }
+            return;
+        }
+        if ids.iter().all(|id| self.tool_marks.contains(id)) {
+            for id in &ids {
+                self.tool_marks.remove(id);
+            }
+        } else {
+            self.tool_marks.extend(ids);
+        }
+        self.drop_globals_of_marked_versions();
+        self.marks_changed();
+    }
+
+    /// A locked row, or a folder other installed apps still use, cannot be
+    /// marked; say why. Unmarking is always allowed.
+    pub(crate) fn row_blocked(&mut self, t: &TRow, name: &str) -> bool {
+        if self.marks.contains_key(&t.row.path) {
+            return false;
+        }
+        if let Some(why) = &t.locked {
+            self.notice = Some(why.clone());
+            return true;
+        }
+        if !t.shared_with.is_empty()
+            && !t
+                .shared_with
+                .iter()
+                .all(|b| self.mark_state(b) != MarkState::Unmarked)
+        {
+            self.notice = Some(format!(
+                "{name} is used by other installed apps of the same vendor: mark all of them first"
+            ));
+            return true;
+        }
+        false
+    }
+
+    /// When the review opens: unmark what became unsafe since it was marked
+    /// (an app that started running, a shared folder whose other apps are no
+    /// longer marked). Returns how many marks were dropped.
+    pub(crate) fn recheck_app_marks(&mut self) -> usize {
+        let apps = self
+            .targets
+            .groups
+            .iter()
+            .any(|g| g.section == SectionKind::Apps);
+        if !apps || self.marks.is_empty() {
+            return 0;
+        }
+        let running = crate::catalog::apps::running_executables(self.runner.as_ref());
+        let mut drop: Vec<(PathBuf, String)> = Vec::new();
+        for g in self
+            .targets
+            .groups
+            .iter()
+            .filter(|g| g.section == SectionKind::Apps)
+        {
+            let is_running = running
+                .iter()
+                .any(|r| g.bundles.iter().any(|b| r.starts_with(b)));
+            for r in &g.rows {
+                if !self.marks.contains_key(&r.row.path) {
+                    continue;
+                }
+                if is_running {
+                    drop.push((r.row.path.clone(), format!("{} is running", g.title)));
+                } else if !r.shared_with.is_empty()
+                    && !r
+                        .shared_with
+                        .iter()
+                        .all(|b| self.mark_state(b) != MarkState::Unmarked)
+                {
+                    drop.push((
+                        r.row.path.clone(),
+                        "a shared folder is used by an app that is not marked".to_string(),
+                    ));
+                }
+            }
+        }
+        for (p, _) in &drop {
+            self.marks.remove(p);
+        }
+        if let Some((_, why)) = drop.first() {
+            self.notice = Some(format!("Unmarked {} item(s): {why}", drop.len()));
+            self.marks_changed();
+        }
+        drop.len()
+    }
+
+    /// Mark or unmark what `key` names on `page`: a row, or every row under
+    /// a header. A key that no longer names anything does nothing.
+    pub fn toggle_target(&mut self, key: &LineKey, page: Page) {
+        match self.targets.resolve(key) {
+            Some(Line::Row { group, row }) => {
+                let t = self.targets.row(group, row).clone();
+                let name = t.row.name.to_string_lossy().into_owned();
+                match &t.kind {
+                    crate::targets::RowKind::Folder => {
+                        if self.row_blocked(&t, &name) {
+                            return;
+                        }
+                        self.toggle_path(
+                            t.row.path.clone(),
+                            Usage::new(t.row.size, t.row.disk),
+                            &name,
+                        );
+                    }
+                    crate::targets::RowKind::Command { id, notes, .. } => {
+                        if !self.tool_marks.contains(id)
+                            && let Some(why) = notes.refuse.as_ref().or(t.locked.as_ref())
+                        {
+                            self.notice = Some(why.clone());
+                            return;
+                        }
+                        if !self.tool_marks.remove(id) {
+                            if let MarkState::Covered(_) = self.mark_state(&t.row.path) {
+                                self.notice =
+                                    Some(format!("{name} is already covered by a marked folder"));
+                                return;
+                            }
+                            if self.version_covering(id).is_some() {
+                                let with = if id.starts_with("rustup-target:") {
+                                    "toolchain"
+                                } else {
+                                    "Node version"
+                                };
+                                self.notice = Some(format!("{name} is removed with its {with}"));
+                                return;
+                            }
+                            self.tool_marks.insert(id.clone());
+                            self.drop_globals_of_marked_versions();
+                        }
+                        self.marks_changed();
+                    }
+                }
+            }
+            Some(Line::Group(g)) => {
+                let items = self.folder_rows_of(|gi, _| gi == g);
+                self.mark_many(items);
+                self.mark_bulk_commands(page, |gi, _| gi == g);
+                self.note_left_out(|gi, _| gi == g);
+            }
+            Some(Line::Section(kind)) => {
+                let items = self.folder_rows_of(|_, grp| grp.section == kind);
+                self.mark_many(items);
+                self.mark_bulk_commands(page, |_, grp| grp.section == kind);
+                self.note_left_out(|_, grp| grp.section == kind);
+            }
+            None => {}
+        }
+    }
+
+    /// After a header mark on the Uninstall or Leftovers page: say what the
+    /// mark left out and why (a running or Apple app, folders outside home or
+    /// shared with other apps), so a header never seems to do nothing.
+    pub(crate) fn note_left_out(&mut self, keep: impl Fn(usize, &crate::targets::Group) -> bool) {
+        let (mut locked, mut apps, mut left) = (Vec::new(), 0usize, 0usize);
+        for (_, g) in self.targets.groups.iter().enumerate().filter(|(i, g)| {
+            matches!(g.section, SectionKind::Apps | SectionKind::Leftovers) && keep(*i, g)
+        }) {
+            apps += 1;
+            if let Some(why) = g.rows.iter().find_map(|r| r.locked.clone()) {
+                locked.push(why);
+            } else {
+                left += g.rows.iter().filter(|r| r.kept && !r.is_command()).count();
+            }
+        }
+        let mut parts: Vec<String> = Vec::new();
+        match locked.len() {
+            0 => {}
+            1 if apps == 1 => parts.push(locked[0].clone()),
+            n => parts.push(format!(
+                "{n} app(s) are running or Apple's own and cannot be marked"
+            )),
+        }
+        if left > 0 {
+            parts.push(format!(
+                "{left} folder(s) outside your home or shared with other apps were left out: mark them one by one"
+            ));
+        }
+        if !parts.is_empty() {
+            self.notice = Some(parts.join(". "));
+        }
+    }
+
+    /// The folder rows (never command rows) of the groups `keep` accepts.
+    pub(crate) fn folder_rows_of(
+        &self,
+        keep: impl Fn(usize, &crate::targets::Group) -> bool,
+    ) -> Vec<(PathBuf, Usage)> {
+        self.targets
+            .groups
+            .iter()
+            .enumerate()
+            .filter(|(i, g)| keep(*i, g))
+            .flat_map(|(_, g)| g.rows.iter())
+            // Commands and finished products are never swept up by a bulk mark.
+            .filter(|r| !r.is_command() && !r.kept && r.locked.is_none())
+            .map(|r| (r.row.path.clone(), Usage::new(r.row.size, r.row.disk)))
+            .collect()
+    }
+
+    /// Bulk toggle: if everything is already in, take it out; otherwise put
+    /// in whatever is allowed and not yet covered.
+    pub(crate) fn mark_many(&mut self, items: Vec<(PathBuf, Usage)>) {
+        if items.is_empty() {
+            return;
+        }
+        let all_in = items
+            .iter()
+            .all(|(p, _)| self.mark_state(p) != MarkState::Unmarked);
+        if all_in {
+            for (p, _) in &items {
+                self.marks.remove(p);
+            }
+        } else {
+            for (p, u) in items {
+                if self.mark_state(&p) == MarkState::Unmarked && self.policy.can_mark(&p) {
+                    self.insert_mark(p, u);
+                }
+            }
+        }
+        self.marks_changed();
+    }
+
+    /// Ask for fresh set-wise numbers after the selection changed.
+    pub fn marks_changed(&mut self) {
+        if self.marks.is_empty() && self.tool_marks.is_empty() {
+            self.set_space.set_now(JointSpace::default());
+            self.set_exact = true;
+            return;
+        }
+        let inputs = self.joint_inputs();
+        let view = self.scanner.view();
+        self.set_exact = self.scanner.is_idle();
+        self.set_space.spawn(move || joint_of(&view, inputs));
+    }
+
+    /// What the set-wise calculation needs, copied so a thread can use it.
+    fn joint_inputs(&self) -> JointInputs {
+        let root = &self.root;
+        let (mut nodes, mut files) = (Vec::new(), Vec::new());
+        for (p, u) in &self.marks {
+            match locate(root, p) {
+                Some(n) => nodes.push(n),
+                None => files.push((p.clone(), *u)),
+            }
+        }
+        // Folders behind marked tool commands (unless a marked folder covers them).
+        let tool_nodes = self
+            .targets
+            .groups
+            .iter()
+            .flat_map(|g| g.rows.iter())
+            .filter(|r| match &r.kind {
+                crate::targets::RowKind::Command { id, .. } => {
+                    self.tool_marks.contains(id)
+                        && !self.marks.keys().any(|m| r.row.path.starts_with(m))
+                }
+                _ => false,
+            })
+            .filter_map(|r| r.row.node.clone())
+            .collect();
+        // Which section each marked folder belongs to (by the rows it covers).
+        let (mut projects, mut tools) = (Vec::new(), Vec::new());
+        for n in &nodes {
+            let section = self
+                .targets
+                .groups
+                .iter()
+                .find(|g| {
+                    g.rows
+                        .iter()
+                        .any(|r| r.row.path.starts_with(&n.path) || n.path.starts_with(&r.row.path))
+                })
+                .map(|g| g.section);
+            match section {
+                Some(SectionKind::Projects) => projects.push(Arc::clone(n)),
+                Some(_) => tools.push(Arc::clone(n)),
+                None => {}
+            }
+        }
+        JointInputs {
+            projects,
+            tools,
+            nodes,
+            files,
+            tool_nodes,
+        }
+    }
+
+    /// What deleting everything marked frees, as a set; `None` while it is
+    /// being worked out.
+    pub fn joint_frees(&self) -> Option<u64> {
+        if self.set_space.pending {
+            return None;
+        }
+        self.set_space.value.map(|j| j.base.frees_all())
+    }
+
+    /// The joint figure for the marked folders of one section.
+    pub fn section_frees(&self, section: SectionKind) -> Option<u64> {
+        if self.set_space.pending {
+            return None;
+        }
+        self.set_space.value.map(|j| match section {
+            SectionKind::Projects => j.projects.frees_all(),
+            _ => j.tools.frees_all(),
+        })
+    }
+
+    /// What the marked tool commands might add on top (an upper bound).
+    pub fn tools_up_to(&self) -> u64 {
+        if self.tool_marks.is_empty() {
+            return 0;
+        }
+        self.set_space.value.map_or(0, |j| {
+            j.with_tools.frees_all().saturating_sub(j.base.frees_all())
+        })
+    }
+
+    /// Look up which other folders share data with the selected row.
+    pub fn request_holders(&mut self, path: &Path) {
+        let Some((g, r)) = self.targets.find(path) else {
+            return;
+        };
+        let t = self.targets.row(g, r);
+        let path = path.to_path_buf();
+        if self.holders_key.as_ref() == Some(&path) {
+            return;
+        }
+        let Some(node) = t.row.node.clone() else {
+            return;
+        };
+        self.holders_key = Some(path.clone());
+        let candidates: Vec<PathBuf> = self
+            .targets
+            .groups
+            .iter()
+            .flat_map(|g| g.rows.iter().map(|r| r.row.path.clone()))
+            .filter(|p| *p != path)
+            .collect();
+        let view = self.scanner.view();
+        self.holders.spawn(move || {
+            let mut out: BTreeSet<PathBuf> = BTreeSet::new();
+            for dir in view.sharers(&node) {
+                // Name the listed row that holds it, or the folder itself.
+                let owner = candidates.iter().find(|c| dir.starts_with(c));
+                out.insert(owner.cloned().unwrap_or(dir));
+            }
+            out.remove(&path);
+            (path, out.into_iter().take(50).collect())
+        });
+    }
+
+    /// The related folders of the selected row, with their sizes and marks.
+    pub fn holders_view(&self, of: &Path) -> Vec<Holder> {
+        let Some((key, paths)) = &self.holders.value else {
+            return Vec::new();
+        };
+        if key != of {
+            return Vec::new();
+        }
+        paths
+            .iter()
+            .map(|p| {
+                let usage = match self.targets.find(p) {
+                    Some((g, r)) => {
+                        let row = &self.targets.row(g, r).row;
+                        Usage::new(row.size, row.disk)
+                    }
+                    None => locate(&self.root, p)
+                        .map_or_else(Usage::default, |n| Usage::new(n.size(), n.disk())),
+                };
+                Holder {
+                    path: p.clone(),
+                    usage,
+                    state: self.mark_state(p),
+                }
+            })
+            .collect()
+    }
+
+    /// `m`: mark the folder `key` names and every folder that shares its data.
+    pub fn mark_related(&mut self, key: &LineKey) {
+        let mut changed = 0;
+        let mut todo: Vec<(PathBuf, Usage)> = Vec::new();
+        let Some(Line::Row { group, row }) = self.targets.resolve(key) else {
+            return;
+        };
+        let t = self.targets.row(group, row);
+        let of = t.row.path.clone();
+        if !t.is_command() {
+            todo.push((of.clone(), Usage::new(t.row.size, t.row.disk)));
+        }
+        todo.extend(
+            self.holders_view(&of)
+                .into_iter()
+                .map(|h| (h.path, h.usage)),
+        );
+        for (p, u) in &todo {
+            if self.mark_state(p) == MarkState::Unmarked && self.policy.can_mark(p) {
+                self.insert_mark(p.clone(), *u);
+                changed += 1;
+            }
+        }
+        if changed > 0 {
+            self.marks_changed();
+            self.notice = Some(format!("Marked {changed} related folder(s)"));
+            return;
+        }
+        // Everything related is already marked: pressing `m` again undoes it.
+        let undone = todo
+            .iter()
+            .filter(|(p, _)| self.marks.remove(p).is_some())
+            .count();
+        if undone > 0 {
+            self.marks_changed();
+            self.notice = Some(format!("Unmarked {undone} related folder(s)"));
+        } else {
+            self.notice = Some("Nothing more to mark here".to_string());
+        }
+    }
+}
+
+/// Move `pos` by `delta` within `0..len` (len 0 stays 0), without overflow.
+/// The folders and files whose space is worked out together.
+struct JointInputs {
+    /// The marked folders in each section (other marks belong to neither).
+    projects: Vec<Arc<Node>>,
+    tools: Vec<Arc<Node>>,
+    nodes: Vec<Arc<Node>>,
+    files: Vec<(PathBuf, Usage)>,
+    tool_nodes: Vec<Arc<Node>>,
+}
+
+fn joint_of(view: &crate::scan::SpaceView, inputs: JointInputs) -> JointSpace {
+    let add_files = |mut sp: Space| {
+        for (f, usage) in &inputs.files {
+            sp = sp
+                + file_space(f).unwrap_or(Space {
+                    footprint: usage.disk,
+                    frees_now: usage.disk,
+                    ..Space::default()
+                });
+        }
+        sp
+    };
+    let base = add_files(view.space_of_set(&inputs.nodes));
+    let projects = view.space_of_set(&inputs.projects);
+    let tools = view.space_of_set(&inputs.tools);
+    let mut all = inputs.nodes.clone();
+    all.extend(inputs.tool_nodes.iter().cloned());
+    let with_tools = add_files(view.space_of_set(&outermost(all)));
+    JointSpace {
+        base,
+        with_tools,
+        projects,
+        tools,
+    }
+}
+
+/// Keep only the outermost of a set of folders (drop any inside another).
+fn outermost(mut nodes: Vec<Arc<Node>>) -> Vec<Arc<Node>> {
+    nodes.sort_by_key(|n| n.path.components().count());
+    let mut kept: Vec<Arc<Node>> = Vec::new();
+    for n in nodes {
+        if !kept.iter().any(|k| n.path.starts_with(&k.path)) {
+            kept.push(n);
+        }
+    }
+    kept
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::accounting::Accounting;
+    use crate::safety::{Policy, Safety};
+    use crate::scan::{Row, Scanner};
+    use crate::softdelete::Holding;
+    use crate::targets::{Group, RowKind};
+
+    /// A scanned sandbox home and a session over it, with no front end.
+    fn session(files: &[&str]) -> (TempDir, PathBuf, Session) {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let home = base.join("home");
+        for f in files {
+            crate::testutil::write(&home.join(f), 4096);
+        }
+        let hold = base.join("hold");
+        let scanner = Scanner::new(2);
+        let root = scanner.scan_root(&home);
+        assert!(scanner.wait_idle(Duration::from_secs(20)));
+        let policy = Policy::new(&home, &hold);
+        let holding = Holding::open(hold).unwrap();
+        let session = Session::new(scanner, root, policy, holding, Accounting::new(0));
+        (dir, home, session)
+    }
+
+    fn folder_row(path: &Path) -> TRow {
+        TRow {
+            row: Row {
+                name: path.file_name().unwrap().to_os_string(),
+                path: path.to_path_buf(),
+                is_dir: true,
+                size: 4096,
+                disk: 4096,
+                files: 1,
+                scanning: false,
+                node: None,
+                space: None,
+                frees: Some(4096),
+                mtime: 0,
+            },
+            kind: RowKind::Folder,
+            safety: Safety::Safe,
+            regen: String::new(),
+            note: None,
+            kept: false,
+            locked: None,
+            shared_with: Vec::new(),
+        }
+    }
+
+    fn group(title: &str, rows: Vec<TRow>) -> Group {
+        Group {
+            title: title.to_string(),
+            label: title.to_string(),
+            subtitle: String::new(),
+            section: SectionKind::Tools,
+            rows,
+            open: true,
+            bundles: Vec::new(),
+            running: false,
+            apple: false,
+        }
+    }
+
+    fn row_key(s: &Session, group: usize, row: usize) -> LineKey {
+        s.targets.key_of(Line::Row { group, row }).unwrap()
+    }
+
+    /// The owner's rule: a mark belongs to the folder, not to the line it was
+    /// made on.
+    #[test]
+    fn a_folder_listed_in_two_groups_is_marked_in_both() {
+        let (_dir, home, mut s) = session(&["Vendor/f"]);
+        let shared = home.join("Vendor");
+        s.targets.groups = vec![
+            group("App A", vec![folder_row(&shared)]),
+            group("App B", vec![folder_row(&shared)]),
+        ];
+        let (a, b) = (row_key(&s, 0, 0), row_key(&s, 1, 0));
+        assert!(a != b, "the two lines have their own names");
+        s.toggle_target(&a, Page::Caches);
+        for g in 0..2 {
+            let state = s.row_mark(s.targets.row(g, 0));
+            assert_eq!(state, MarkState::Marked, "group {g}");
+        }
+        assert_eq!(s.marks.len(), 1, "deleted once, so listed once in a review");
+        // Reached through the other group, the same key press takes it off.
+        s.toggle_target(&b, Page::Caches);
+        for g in 0..2 {
+            let state = s.row_mark(s.targets.row(g, 0));
+            assert_eq!(state, MarkState::Unmarked, "group {g}");
+        }
+        assert!(s.marks.is_empty());
+    }
+
+    #[test]
+    fn a_key_picks_the_line_it_names_not_the_first_with_that_path() {
+        let (_dir, home, mut s) = session(&["Vendor/f"]);
+        let shared = home.join("Vendor");
+        let mut locked = folder_row(&shared);
+        locked.locked = Some("in use".to_string());
+        s.targets.groups = vec![
+            group("App A", vec![locked]),
+            group("App B", vec![folder_row(&shared)]),
+        ];
+        let (a, b) = (row_key(&s, 0, 0), row_key(&s, 1, 0));
+        s.toggle_target(&a, Page::Caches);
+        assert!(s.marks.is_empty(), "the locked line refuses");
+        assert_eq!(s.notice.as_deref(), Some("in use"));
+        s.toggle_target(&b, Page::Caches);
+        assert!(s.marks.contains_key(&shared));
+    }
+
+    #[test]
+    fn a_key_that_names_nothing_any_more_changes_nothing() {
+        let (_dir, home, mut s) = session(&["Vendor/f"]);
+        s.targets.groups = vec![group("App A", vec![folder_row(&home.join("Vendor"))])];
+        let key = row_key(&s, 0, 0);
+        s.targets.groups = vec![group("App B", vec![folder_row(&home.join("Vendor"))])];
+        s.toggle_target(&key, Page::Caches);
+        assert!(s.marks.is_empty() && s.tool_marks.is_empty());
+    }
+
+    #[test]
+    fn a_protected_path_is_refused_and_a_parent_swallows_its_children() {
+        let (_dir, home, mut s) = session(&["Documents/x", "work/a/f"]);
+        assert!(!s.toggle_path(home.join("Documents"), Usage::default(), "Documents"));
+        assert!(s.marks.is_empty() && s.notice.is_some());
+        assert!(s.toggle_path(home.join("work/a"), Usage::default(), "a"));
+        assert!(s.toggle_path(home.join("work"), Usage::default(), "work"));
+        assert_eq!(s.marks.keys().collect::<Vec<_>>(), [&home.join("work")]);
+    }
+}
