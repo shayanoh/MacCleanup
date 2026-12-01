@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, gui]
   pull_request:
     branches: [main]
 
@@ -22,3 +22,16 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       - run: cargo build && python3 -I scripts/smoke_pty.py target/debug/maccleanup
+      - run: cargo clippy --all-targets --features gui -- -D warnings
+      - run: cargo test --features gui
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: gui-web/package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: pnpm -C gui-web install --frozen-lockfile
+      - run: pnpm -C gui-web build
+      - run: pnpm -C gui-web check
+      # the committed web files and schemas must match a fresh build
+      - run: git diff --exit-code gui-web/dist gen/schemas

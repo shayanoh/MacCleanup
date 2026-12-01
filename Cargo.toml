@@ -10,7 +10,13 @@ repository = "https://github.com/shayanoh/MacCleanup"
 homepage = "https://github.com/shayanoh/MacCleanup"
 keywords = ["macos", "disk-usage", "cleanup", "tui", "cache"]
 categories = ["command-line-utilities", "filesystem"]
-exclude = [".github/", "docs/", "scripts/", "CLAUDE.md", "makefile"]
+default-run = "maccleanup"
+# `include` rather than `exclude`: the committed web files must be in the crate.
+include = [
+    "/src", "/tests", "/build.rs", "/tauri.conf.json", "/capabilities",
+    "/icons", "/gen/schemas", "/gui-web/dist", "/README.md", "/CHANGELOG.md",
+    "/LICENSE",
+]
 
 [package.metadata.docs.rs]
 # the code uses macOS system calls, so docs.rs must build for a Mac
@@ -25,8 +31,25 @@ ratatui = "0.30.2"
 rayon = "1.12.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+tauri = { version = "2", default-features = false, features = ["wry", "compression"], optional = true }
 thiserror = "2.0.21"
 unicode-width = "0.2.3"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+[features]
+# The desktop front end; `cargo install maccleanup --features gui` installs both programs.
+gui = ["dep:tauri", "dep:tauri-build", "tauri/custom-protocol"]
+
+[[bin]]
+name = "maccleanup"
+path = "src/main.rs"
+
+[[bin]]
+name = "maccleanup-gui"
+path = "src/bin/maccleanup-gui/main.rs"
+required-features = ["gui"]
+
+[build-dependencies]
+tauri-build = { version = "2", optional = true }

@@ -4,3 +4,8 @@
 # Added by cargo
 
 /target
+
+# front end
+gui-web/node_modules/
+gui-web/test-results/
+gui-web/playwright-report/
