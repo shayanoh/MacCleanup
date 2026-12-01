@@ -110,7 +110,8 @@ pub struct Session {
     pub(crate) commands_shown: bool,
     pub(crate) set_exact: bool,
     pub(crate) holders_key: Option<PathBuf>,
-    // Read by tests/ (and main.rs); front ends reach the session through methods.
+    // Read directly by tests/ and main.rs, so they stay `pub`. The GUI binary
+    // never holds a `Session`: it uses `bridge::Bridge`.
     /// Tool caches found by asking the installed tools (empty until looked up).
     pub tool_entries: Vec<ToolEntry>,
     /// The local Time Machine snapshots and what is known about them.
