@@ -75,12 +75,18 @@ impl From<&MarkState> for MarkView {
     }
 }
 
-/// A file name that is safe to show: control characters and bytes that are not
+/// A file name that is safe to show: control characters, text-direction
+/// overrides (which can make a name read backwards) and bytes that are not
 /// UTF-8 become U+FFFD. (The page also never inserts names as markup.)
+// shortcut: the terminal app's `ui::clean` is a second copy with another
+// replacement character; merge them if the rules must change again.
 pub fn clean_name(name: &OsStr) -> String {
     name.to_string_lossy()
         .chars()
-        .map(|c| if c.is_control() { '\u{fffd}' } else { c })
+        .map(|c| {
+            let bidi = matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+            if c.is_control() || bidi { '\u{fffd}' } else { c }
+        })
         .collect()
 }
 

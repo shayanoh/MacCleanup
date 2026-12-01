@@ -178,6 +178,12 @@ Add a file lock around each manifest read-modify-write.
   acted on. No shell or filesystem plugins; only our own commands are allowed.
   No remote content and a strict content security policy. File names are
   untrusted text: never inserted as HTML (no `{@html}`).
+- **A page can claim consent** (review finding, 2026-12-02). `explicit` and
+  "the last command was shown" are the page's own statements, and the bridge
+  cannot tell a click from a script. While no command opens a review (phase
+  2a) a page can only confirm a quit warning. Before 2b adds one, decide
+  whether irreversible steps (`x`, delete forever) must be confirmed from Rust
+  with a native dialog, so that a compromised page cannot delete for good.
 
 ### Behaviour
 

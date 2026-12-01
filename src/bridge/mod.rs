@@ -7,6 +7,7 @@ mod snapshot;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use thiserror::Error;
@@ -23,6 +24,10 @@ pub const ROW_CAP: usize = 500;
 
 /// The one page a snapshot shows so far.
 const PAGE: &str = "explorer";
+
+/// While the scan runs the listing is read again this often (the terminal app
+/// does the same, every 10 ticks); once it is idle, only when something changed.
+const RELIST_WHILE_SCANNING: Duration = Duration::from_millis(500);
 
 /// What the page may ask for.
 #[derive(Clone, Debug, Deserialize)]
@@ -73,6 +78,12 @@ pub struct Bridge {
     epoch: u64,
     seq: u64,
     last_json: Option<String>,
+    /// The folder shown, listed and sorted, and when and how it was read.
+    rows: Vec<Row>,
+    listed_at: Option<Instant>,
+    listed_idle: bool,
+    /// Something happened that makes `rows` out of date.
+    dirty: bool,
 }
 
 impl Bridge {
@@ -87,6 +98,10 @@ impl Bridge {
             epoch: 0,
             seq: 0,
             last_json: None,
+            rows: Vec::new(),
+            listed_at: None,
+            listed_idle: false,
+            dirty: true,
         }
     }
 
@@ -98,7 +113,8 @@ impl Bridge {
     pub fn snapshot(&mut self) -> Snapshot {
         let changes = self.session.poll();
         self.apply(changes);
-        let rows = self.rows();
+        self.refresh_rows();
+        let rows = &self.rows;
         let table: Vec<PathBuf> = rows.iter().take(ROW_CAP).map(|r| r.path.clone()).collect();
         // Ids stay valid while the listing does not change.
         if table != self.table {
@@ -160,6 +176,8 @@ impl Bridge {
 
     /// Run a command from the page. Nothing changes when it is refused.
     pub fn handle(&mut self, command: Command) -> Result<(), CommandError> {
+        // Like the terminal app: an old notice goes away with the next act.
+        self.session.notice = None;
         match command {
             Command::OpenFolder { id } => {
                 let path = self.resolve(&id)?;
@@ -168,11 +186,13 @@ impl Bridge {
                     .subdir(&path)
                     .ok_or_else(|| CommandError::Refused("that is not a folder".into()))?;
                 self.stack.push(node);
+                self.dirty = true;
                 Ok(())
             }
             Command::Up => {
                 if self.stack.len() > 1 {
                     self.stack.pop();
+                    self.dirty = true;
                 }
                 Ok(())
             }
@@ -182,9 +202,10 @@ impl Bridge {
                 }
                 let path = self.resolve(&id)?;
                 let row = self
-                    .rows()
-                    .into_iter()
+                    .rows
+                    .iter()
                     .find(|r| r.path == path)
+                    .cloned()
                     .ok_or(CommandError::UnknownRow)?;
                 let name = clean_name(&row.name);
                 let usage = Usage::new(row.size, row.disk);
@@ -202,11 +223,13 @@ impl Bridge {
             Command::ToIrreversible { dialog } => {
                 let id = self.dialog_named(dialog)?;
                 self.session.to_irreversible(id);
-                // Still the review: the session said no (commands not seen).
-                if matches!(self.session.dialog, Some(Dialog::Review(_))) {
-                    return Err(self.refused("that needs the commands to be seen first"));
+                // Anything but the new question means the session said no
+                // (the review's commands were not seen, or it was no review).
+                if matches!(self.session.dialog, Some(Dialog::Irreversible(_))) {
+                    Ok(())
+                } else {
+                    Err(self.refused("that needs the commands to be seen first"))
                 }
-                Ok(())
             }
             Command::Confirm { dialog, explicit } => {
                 let id = self.dialog_named(dialog)?;
@@ -258,17 +281,33 @@ impl Bridge {
         )
     }
 
-    /// The folder shown, listed and sorted.
-    fn rows(&mut self) -> Vec<Row> {
+    /// Read the folder shown again when it can have changed. Listing stats
+    /// every entry, so it is not done on every snapshot (the lock is held).
+    fn refresh_rows(&mut self) {
+        let idle = self.session.scanner.is_idle();
+        let due = self.dirty
+            || self.listed_at.is_none()
+            // The scan just finished: sizes and "frees" are exact now.
+            || (idle && !self.listed_idle)
+            || (!idle && self.listed_at.is_some_and(|t| t.elapsed() >= RELIST_WHILE_SCANNING));
+        if !due {
+            return;
+        }
         let node = Arc::clone(self.current());
         let mut rows = self.session.scanner.list_children(&node);
         rows.sort_by(|a, b| cmp_rows(self.sort, a, b));
         self.session.update_marked_sizes(&rows);
-        rows
+        self.rows = rows;
+        self.listed_at = Some(Instant::now());
+        self.listed_idle = idle;
+        self.dirty = false;
     }
 
     /// Keep the folder shown real when the tree under it changes.
     fn apply(&mut self, changes: Vec<Change>) {
+        if !changes.is_empty() {
+            self.dirty = true;
+        }
         for change in changes {
             match change {
                 // The folder (or one above it) was moved away.
@@ -502,5 +541,43 @@ mod tests {
         assert!(matches!(r, Err(CommandError::Refused(_))));
         b.handle(Command::Up).unwrap();
         assert_eq!(b.stack.len(), 1);
+    }
+    #[test]
+    fn commands_shown_reaches_the_session_only_for_the_dialog_showing() {
+        let (_d, _home, mut b) = bridge(&["a.txt"]);
+        mark(&mut b, "a.txt");
+        b.session.open_review();
+        let id = b.snapshot().dialog.unwrap().id;
+        assert_eq!(
+            b.handle(Command::CommandsShown { dialog: id + 1 }),
+            Err(CommandError::StaleDialog)
+        );
+        assert!(!b.session.commands_shown);
+        b.handle(Command::CommandsShown { dialog: id }).unwrap();
+        assert!(b.session.commands_shown);
+    }
+
+    #[test]
+    fn to_irreversible_on_something_that_is_no_review_is_refused() {
+        let (_d, _home, mut b) = bridge(&["a.txt"]);
+        let id = b.session.open_dialog(Dialog::Notice("hello".into()));
+        let r = b.handle(Command::ToIrreversible { dialog: id.raw() });
+        assert!(matches!(r, Err(CommandError::Refused(_))), "{r:?}");
+        assert_eq!(b.snapshot().dialog.unwrap().kind, "notice");
+    }
+
+    #[test]
+    fn an_old_notice_does_not_outlive_the_next_command() {
+        let (_d, _home, mut b) = bridge(&["a.txt"]);
+        b.session.notice = Some("old".into());
+        assert_eq!(b.snapshot().notice.as_deref(), Some("old"));
+        b.handle(Command::Up).unwrap();
+        assert_eq!(b.snapshot().notice, None);
+    }
+
+    #[test]
+    fn text_direction_overrides_are_cleaned_from_names() {
+        let name = std::ffi::OsStr::new("a\u{202e}txt.exe");
+        assert_eq!(clean_name(name), "a\u{fffd}txt.exe");
     }
 }
