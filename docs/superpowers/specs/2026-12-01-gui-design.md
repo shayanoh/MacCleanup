@@ -76,8 +76,8 @@ It answers:
    rules, so it must name everything the crate needs: `src/`, `build.rs`,
    `Cargo.toml`'s companions (`README.md`, `LICENSE`), `tauri.conf.json`,
    `capabilities/`, icons and `gui-web/dist/`. Check with
-   `cargo package --list`. (proposal: keep `dist/` ignored, use `include`;
-   fall back to committing `dist/`.)
+   `cargo package --list`. (Answered in section
+   12: they must be committed.)
 3. Does `cargo package` accept the result from a clean checkout with `dist/`
    built, without `--allow-dirty` (what CI's `cargo publish` does)? This covers
    ignored-but-included files and whatever `tauri-build` generates; a build
@@ -153,11 +153,12 @@ Add a file lock around each manifest read-modify-write.
   `gen/schemas/`. `Cargo.toml`'s `include` list replaces `exclude`.
 - `Cargo.toml`: `tauri` and the build-dependency `tauri-build` are both
   optional; feature
-  `gui = ["dep:tauri", "dep:tauri-build", "tauri/custom-protocol"]`, a
+  `gui = ["dep:tauri", "dep:tauri-build", "tauri/custom-protocol",
+  "dep:signal-hook"]`, a
   `[[bin]]` with `required-features = ["gui"]`, and
   `default-run = "maccleanup"`. Dependencies are added with `cargo add`.
 - `build.rs` does its work only under `#[cfg(feature = "gui")]`. If
-  `gui-web/dist/index.html` is missing (fresh clone, `cargo install --git`),
+  `gui-web/dist/index.html` is missing (it is committed, so only if deleted),
   it fails with "build gui-web first" instead of a macro error.
 - Developer loop: `gui` always means production mode, so there is no dev
   server or hot reload in the real window. Iterate in a browser against the
@@ -271,7 +272,8 @@ reach the page (reusing `treemap.rs`).
 
 ## 12. Spike results (2026-12-01)
 
-Code: branch `spike/gui-packaging` (throwaway). Versions: tauri 2.13.0,
+Code: branch `spike/gui-packaging` (throwaway; removed after the spike, last
+commit `31f7934`). Versions: tauri 2.13.0,
 tauri-build 2.8.0, signal-hook 0.4.6, Svelte 5.59.2, Vite 8.4.0,
 @tauri-apps/api 2.13.0, rustc 1.100.1 (the 1.95 minimum was not built).
 Where this section differs from sections 5, 7 or 9, this section is right.
