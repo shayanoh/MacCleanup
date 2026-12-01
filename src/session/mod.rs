@@ -36,6 +36,8 @@ use crate::usage::Usage;
 use crate::volume;
 
 pub struct Session {
+    /// `finish_now` is running: the app is on its way out.
+    pub(crate) finishing: bool,
     /// What changed since a front end last asked.
     pub(crate) changes: Vec<Change>,
     pub held: Vec<HeldItem>,
@@ -146,6 +148,7 @@ impl Session {
         let free_now = volume::free_space(&root.path).unwrap_or(0);
         let apps_roots = crate::catalog::appsdata::default_roots(policy.home());
         let mut session = Session {
+            finishing: false,
             changes: Vec::new(),
             held: Vec::new(),
             job: None,

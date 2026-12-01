@@ -743,4 +743,21 @@ mod tests {
         assert!(s.toggle_path(home.join("work"), Usage::default(), "work"));
         assert_eq!(s.marks.keys().collect::<Vec<_>>(), [&home.join("work")]);
     }
+
+    /// Two copies of one app give two groups with the same name.
+    #[test]
+    fn groups_with_one_name_are_still_told_apart() {
+        let (_dir, home, mut s) = session(&["A/f", "B/f"]);
+        let mut first = group("App", vec![folder_row(&home.join("A"))]);
+        first.bundles = vec![PathBuf::from("/Applications/App.app")];
+        let mut second = group("App", vec![folder_row(&home.join("B"))]);
+        second.bundles = vec![home.join("Applications/App.app")];
+        s.targets.groups = vec![first, second];
+        let header = s.targets.key_of(Line::Group(1)).unwrap();
+        s.toggle_target(&header, Page::Caches);
+        assert_eq!(s.marks.keys().collect::<Vec<_>>(), [&home.join("B")]);
+        s.marks.clear();
+        s.toggle_target(&row_key(&s, 1, 0), Page::Caches);
+        assert_eq!(s.marks.keys().collect::<Vec<_>>(), [&home.join("B")]);
+    }
 }

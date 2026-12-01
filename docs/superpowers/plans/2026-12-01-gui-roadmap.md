@@ -14,9 +14,27 @@ interfaces that do not exist yet. This file fixes order, content and gates.
 
 Results in spec section 12. Branch `spike/gui-packaging`.
 
-## Phase 1: session core (planned)
+## Phase 1: session core (done)
 
 `2026-12-01-gui-phase1-session-core.md`. On `main`, releasable at every commit.
+
+Left from its review and build, to handle in phase 2 or later:
+
+- `Session` fields are still `pub` (tests and drawing read them). The GUI
+  bridge changes state only through methods.
+- The bridge captures `dialog_id` when the click happens, not when it is
+  handled (the TUI passes the current id, so its stale-id check does nothing).
+- `toggle_target` trusts the `Page` it is given; the bridge passes the page it
+  shows.
+- `f` (force) keeps "commands shown", so forced lines can be off screen when
+  `y` is pressed (as before this phase).
+- `manifest.lock` is opened for writing even to read: a read-only
+  ToBeDeleted, or a lock file left by a `sudo` run, now stops the app from
+  starting, and a later failure shows ToBeDeleted as empty.
+- A marked file whose size a command changed is re-sized after the set-wise
+  figure was recalculated; the figure can lag until the next mark change.
+- `BrowseState` keeps its sort and cursor in the session; list sort and folds
+  are in the session too (one front end per session).
 
 ## Phase 2: window, Explorer and the delete flow (on branch `gui`)
 

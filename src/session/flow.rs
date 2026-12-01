@@ -20,6 +20,9 @@ pub(crate) enum Refresh {
     Changed(PathBuf),
 }
 
+const SCROLL_TO_COMMANDS: &str =
+    "Scroll to the end of the list first: the commands are there (End).";
+
 impl Session {
     /// Read ToBeDeleted again.
     pub fn refresh_held(&mut self) {
@@ -49,8 +52,22 @@ impl Session {
         open
     }
 
+    /// Is something running or being asked? Then nothing else may start: a
+    /// second job would drop the first one's results, and a new dialog would
+    /// hide what is on screen. Checked here so no front end has to remember.
+    fn busy(&mut self) -> bool {
+        let busy = self.job.is_some() || self.cmd_job.is_some() || self.dialog.is_some();
+        if busy {
+            self.notice = Some("Finish what is open first".to_string());
+        }
+        busy
+    }
+
     /// Open the review of everything marked, if there is anything.
     pub fn open_review(&mut self) {
+        if self.busy() {
+            return;
+        }
         let dropped = self.recheck_app_marks();
         let commands = self.review_commands();
         if self.marks.is_empty() && commands.is_empty() {
@@ -101,8 +118,16 @@ impl Session {
             return;
         }
         match self.dialog.take() {
+            // The next question does not show the commands, so they must
+            // have been seen here.
+            Some(Dialog::Review(r)) if !r.commands.is_empty() && !self.commands_shown => {
+                self.notice = Some(SCROLL_TO_COMMANDS.to_string());
+                self.dialog = Some(Dialog::Review(r));
+            }
             Some(Dialog::Review(r)) => {
+                let shown = self.commands_shown;
                 self.open_dialog(Dialog::Irreversible(r));
+                self.commands_shown = shown;
             }
             other => self.dialog = other,
         }
@@ -159,6 +184,9 @@ impl Session {
 
     /// Put the held item `id` back where it came from.
     pub fn restore(&mut self, id: &str) {
+        if self.busy() {
+            return;
+        }
         match self.held.iter().find(|i| i.id == id).cloned() {
             Some(item) => match self.holding.restore(&item.id) {
                 Ok(_) => {
@@ -175,6 +203,9 @@ impl Session {
 
     /// Ask whether to delete the held item `id` for good.
     pub fn ask_delete_forever(&mut self, id: &str) {
+        if self.busy() {
+            return;
+        }
         let target = self
             .held
             .iter()
@@ -194,6 +225,9 @@ impl Session {
 
     /// Ask whether to delete everything held for good.
     pub fn ask_empty_all(&mut self) {
+        if self.busy() {
+            return;
+        }
         if self.held.is_empty() {
             self.notice = Some("ToBeDeleted is empty".to_string());
             return;
@@ -281,6 +315,17 @@ impl Session {
     /// and what it did is booked. Waits for the job to say it is done, never
     /// for a guessed time.
     pub fn finish_now(&mut self) {
+        // Nobody will be there to run commands by hand: book no slots for
+        // them, and give back booked ones that nothing was moved into.
+        self.finishing = true;
+        if let Some(Dialog::Manual(m)) = &self.dialog {
+            for slot in &m.slots {
+                if std::fs::symlink_metadata(&slot.payload).is_err() {
+                    self.holding.unreserve(slot);
+                }
+            }
+            self.dialog = None;
+        }
         // Commands waiting for a move to finish are never started.
         if self.job.is_some() {
             self.pending_commands.clear();
@@ -385,10 +430,7 @@ impl Session {
             Some(Dialog::Review(r)) if !r.commands.is_empty() && !self.commands_shown => {
                 // Never run a command that was not on screen: they are at
                 // the end of the list.
-                self.notice = Some(
-                    "Scroll to the end of the list first: the commands are there (End)."
-                        .to_string(),
-                );
+                self.notice = Some(SCROLL_TO_COMMANDS.to_string());
                 self.dialog = Some(Dialog::Review(r));
                 return false;
             }
@@ -602,7 +644,7 @@ impl Session {
             let (mode, free_before) = (self.job_mode, self.job_free_before);
             let reason = self.job_failure.clone().unwrap_or_default();
             self.after_delete(mode, moved, emptied, failures, free_before);
-            if mode == DeleteMode::SoftOnly && !self.job_failed.is_empty() {
+            if mode == DeleteMode::SoftOnly && !self.job_failed.is_empty() && !self.finishing {
                 self.open_manual(reason);
             }
             if self.quit_after_job {
@@ -1041,5 +1083,93 @@ mod tests {
         confirm_review(&mut s);
         let s = finish_within_five_seconds(s);
         assert!(s.cmd_job.is_none() && s.should_quit);
+    }
+
+    /// `x` must not be a way round "a command that was never on screen".
+    #[test]
+    fn x_cannot_carry_unshown_commands_to_the_delete_for_good_question() {
+        let (_dir, home, mut s) = session(&["work/f"]);
+        let fake = Arc::new(FakeRunner::new(&[]));
+        s.runner = fake.clone();
+        mark_commands(&mut s, &home, &["one"]);
+        assert!(s.toggle_path(home.join("work"), Usage::default(), "work"));
+        s.open_review();
+        s.to_irreversible(s.dialog_id);
+        assert!(matches!(s.dialog, Some(Dialog::Review(_))));
+        assert!(s.notice.is_some());
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(fake.calls().is_empty() && home.join("work").exists());
+        // Once shown, `x` works and the question can be answered.
+        s.report_commands_shown(s.dialog_id);
+        s.to_irreversible(s.dialog_id);
+        assert!(matches!(s.dialog, Some(Dialog::Irreversible(_))));
+        assert!(s.confirm(s.dialog_id, Consent::Explicit));
+        poll_until(&mut s, "the command", |_, _| fake.calls().len() == 1);
+    }
+
+    /// The session itself refuses; a front end need not remember to.
+    #[test]
+    fn nothing_replaces_a_running_job_or_an_open_dialog() {
+        let (_dir, home, mut s) = session(&["a/f", "b/f", "c/f"]);
+        let held = s
+            .holding
+            .move_in(&s.policy, &home.join("c"), Usage::new(1, 1))
+            .unwrap();
+        s.refresh_held();
+        assert!(s.toggle_path(home.join("a"), Usage::new(4096, 4096), "a"));
+        confirm_review(&mut s);
+        let running = s.dialog_id;
+        assert!(s.toggle_path(home.join("b"), Usage::new(4096, 4096), "b"));
+        // Nothing has been polled: the first move is still the running job.
+        s.open_review();
+        s.ask_empty_all();
+        s.ask_delete_forever(&held.id);
+        s.restore(&held.id);
+        assert!(!s.retry_forced());
+        assert_eq!(s.dialog_id, running);
+        assert!(matches!(s.dialog, Some(Dialog::Deleting(_))));
+        assert!(!home.join("c").exists(), "nothing was restored");
+        poll_until(&mut s, "the first delete", |s, _| s.job.is_none());
+        // Only `a` was deleted by this session; `c` was put there directly.
+        assert_eq!(s.accounting.pending().disk, 4096);
+        assert!(home.join("b").exists());
+        // With a dialog open, the same entry points leave it alone.
+        s.dialog = None;
+        s.open_review();
+        let review = s.dialog_id;
+        s.open_review();
+        s.ask_empty_all();
+        s.ask_delete_forever(&held.id);
+        s.restore(&held.id);
+        assert_eq!(s.dialog_id, review);
+        assert!(!home.join("c").exists());
+    }
+
+    #[test]
+    fn finish_now_books_no_slot_nobody_will_fill() {
+        // A move that failed outside home would open "run it yourself".
+        let (_dir, home, mut s) = session(&["work/f", "stuck/f"]);
+        assert!(s.toggle_path(home.join("work"), Usage::default(), "work"));
+        confirm_review(&mut s);
+        s.job_failed.push(home.join("stuck"));
+        let s = finish_within_five_seconds(s);
+        assert_eq!(s.holding.list().unwrap().len(), 1, "only what moved");
+    }
+
+    #[test]
+    fn finish_now_gives_back_the_slots_of_an_open_manual_dialog() {
+        let (_dir, home, mut s) = session(&["stuck/f"]);
+        let slot = s
+            .holding
+            .reserve(&s.policy, &home.join("stuck"), Usage::new(9, 9))
+            .unwrap();
+        s.open_dialog(Dialog::Manual(Manual {
+            reason: String::new(),
+            lines: Vec::new(),
+            copied: false,
+            slots: vec![slot],
+        }));
+        let s = finish_within_five_seconds(s);
+        assert!(s.holding.list().unwrap().is_empty());
     }
 }

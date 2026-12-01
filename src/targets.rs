@@ -142,10 +142,19 @@ pub struct Group {
     pub apple: bool,
 }
 
+/// Titles are unique except for apps: two copies of one app share a name,
+/// so an app group is also named by its first bundle.
+fn group_key(section: SectionKind, title: &str, bundles: &[PathBuf]) -> String {
+    match bundles.first() {
+        Some(bundle) => format!("{section:?}:{title}:{}", bundle.display()),
+        None => format!("{section:?}:{title}"),
+    }
+}
+
 impl Group {
-    /// Stable key for remembering a fold across rebuilds.
+    /// Stable key naming the group across rebuilds (its fold, its lines).
     pub fn key(&self) -> String {
-        format!("{:?}:{}", self.section, self.title)
+        group_key(self.section, &self.title, &self.bundles)
     }
 
     /// The rows that are not inside another row of the group: a folder and
@@ -511,7 +520,7 @@ fn add_app_groups(
         if trows.is_empty() {
             continue;
         }
-        let key = format!("{:?}:{}", spec.section, spec.title);
+        let key = group_key(spec.section, &spec.title, &spec.bundles);
         groups.push(Group {
             open: !closed.contains(&key),
             label: spec.title.clone(),
@@ -868,7 +877,7 @@ impl Targets {
             {
                 Some(g) => g.rows.push(trow),
                 None => groups.push(Group {
-                    open: !closed.contains(&format!("{:?}:{}", c.section, c.group)),
+                    open: !closed.contains(&group_key(c.section, &c.group, &[])),
                     title: c.group,
                     label: c.label,
                     subtitle: c.subtitle,

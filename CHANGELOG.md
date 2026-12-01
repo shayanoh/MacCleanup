@@ -6,7 +6,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Changed
 
-- `y` on a review that runs commands now waits until the window has finished opening and the end of the list has actually been drawn.
+- `y` on a review that runs commands now waits until the window has finished opening and the end of the list has actually been drawn. `x` (move, then delete for good) waits for the same, so it can no longer run commands you have not seen.
 
 ### Fixed
 

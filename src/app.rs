@@ -3848,6 +3848,7 @@ mod tests {
         mark_target(&mut e.app, &nm);
         mark_target(&mut e.app, &e.home.join("Library/Caches/Store"));
         e.app.update(Action::OpenReview);
+        crate::testutil::show_review(&mut e.app);
         e.app.update(Action::ConfirmIrreversible);
         assert!(matches!(e.app.dialog, Some(Dialog::Irreversible(_))));
         e.app.update(Action::Confirm);
