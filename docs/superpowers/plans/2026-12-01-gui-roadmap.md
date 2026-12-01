@@ -45,6 +45,13 @@ Split in two plans, because the mockup gate decides what 2b builds:
   `manifest.lock`). Ends at the owner's mockup approval.
 - **2b** (written after the gate): items 4 to 6.
 
+2a status (2026-12-02): tasks 1 to 8 are built. Tasks 1 to 3 are on `main`; 4 to 8
+are on branch `gui` (not pushed). The mockups are in `gui-web/mockups/`
+(`open gui-web/mockups/index.html`; `?theme=day`, `#caches-marked`, `#review`
+show other states). **Waiting for the owner's approval of the look.** Layout
+differs from the TUI on purpose: treemap above the list, an inspector on the
+right, and a selection tray that shows the space you would get back.
+
 1. Skeleton from spec section 12: feature, `[[bin]]`, `include`, `build.rs`,
    Tauri config, capabilities, committed `gui-web/dist` and `gen/schemas`.
    CI on this branch builds with `--features gui` from here on, so the first

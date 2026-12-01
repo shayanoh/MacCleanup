@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MacCleanup mockups</title>
+    <link rel="stylesheet" href="mock.css" />
+  </head>
+  <body>
+    <div class="app" id="app">
+      <aside class="side">
+        <div class="drag"></div>
+        <div class="brand"><i></i>MacCleanup</div>
+        <nav class="nav" id="nav" aria-label="Pages"></nav>
+        <div class="gauge" aria-label="Free space">
+          <div class="big">
+            <span id="free">77.8</span><small>GB free</small>
+          </div>
+          <div class="sub" id="free-sub">
+            of 494 GB, 8.2 GB waiting in ToBeDeleted
+          </div>
+          <div class="bar" id="bar" role="img" aria-label="Disk use">
+            <div class="used" id="bar-used"></div>
+            <div class="held" id="bar-held"></div>
+            <div class="would" id="bar-would" style="width: 0"></div>
+          </div>
+          <div class="legend">
+            <span id="legend-l"></span><b id="legend-r"></b>
+          </div>
+        </div>
+        <div class="theme" role="group" aria-label="Appearance">
+          <button id="t-night" aria-pressed="true">Night</button>
+          <button id="t-day" aria-pressed="false">Day</button>
+        </div>
+      </aside>
+
+      <section class="main" id="main">
+        <div class="top">
+          <div class="crumbs" id="crumbs"></div>
+          <div class="tools" id="tools"></div>
+        </div>
+        <div class="scroll" id="scroll"></div>
+        <div class="tray" id="tray" role="region" aria-label="Selection">
+          <div class="eq">
+            <span class="gain" id="tray-gain"></span>
+            <span class="from" id="tray-from"></span>
+          </div>
+          <span class="what" id="tray-what"></span>
+          <button class="btn" id="tray-clear">Clear</button>
+          <button class="btn primary" id="tray-review">Review</button>
+        </div>
+      </section>
+
+      <aside class="inspector" id="inspector" aria-label="Details"></aside>
+    </div>
+
+    <div class="scrim" id="scrim">
+      <div class="sheet" id="sheet" role="dialog" aria-modal="true"></div>
+    </div>
+    <div class="tip" id="tip"></div>
+    <div class="toast" id="toast" role="status"></div>
+    <script src="mock.js"></script>
+  </body>
+</html>
