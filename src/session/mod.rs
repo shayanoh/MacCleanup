@@ -3,6 +3,7 @@
 //! code belongs here (`tests/session_is_ui_free.rs` checks).
 
 mod docker;
+mod lists;
 mod marks;
 mod snapshots;
 mod types;
@@ -11,12 +12,15 @@ pub use docker::{display_line, is_docker_id};
 pub use snapshots::{Measured, SnapState, is_snapshot_id};
 pub use types::*;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 
 use crate::accounting::Accounting;
-use crate::bg::Latest;
+use crate::bg::{Latest, Work};
+use crate::catalog::ToolEntry;
+use crate::catalog::appsdata::AppsInput;
+use crate::catalog::runtimes::RuntimeEntry;
 use crate::catalog::{CommandRunner, SystemRunner};
 use crate::safety::Policy;
 use crate::scan::{Node, Scanner};
@@ -26,6 +30,41 @@ use crate::usage::Usage;
 use crate::volume;
 
 pub struct Session {
+    /// The screen a front end last showed.
+    pub screen_shown: Screen,
+    /// The order a new list build is put in (set by the front end).
+    pub list_sort: SortBy,
+    /// Tool caches found by asking the installed tools (empty until looked up).
+    pub tool_entries: Vec<ToolEntry>,
+    pub(crate) tools_rx: Option<mpsc::Receiver<(Vec<ToolEntry>, Vec<RuntimeEntry>)>>,
+    /// Runtime rows that need a slow command, found once (simulators).
+    pub(crate) runtime_extra: Vec<RuntimeEntry>,
+    /// Ids of commands that ran this session (see `BuildSource::ran`).
+    pub(crate) ran_commands: HashSet<String>,
+    pub(crate) tools_started: bool,
+    /// Apps and leftovers for the Uninstall and Leftovers pages (read once).
+    pub(crate) apps_input: Option<Arc<AppsInput>>,
+    pub(crate) apps_rx: Option<mpsc::Receiver<AppsInput>>,
+    pub(crate) apps_started: bool,
+    /// What the apps lookup is doing right now (shown while it runs).
+    pub apps_work: Arc<Work>,
+    /// Where installed apps are looked for, and the system `/Library`.
+    pub(crate) apps_roots: Vec<std::path::PathBuf>,
+    pub(crate) apps_lib: std::path::PathBuf,
+    pub(crate) apps_managers: crate::catalog::appmgr::Managers,
+    /// Keys of the groups the user folded (kept across rebuilds).
+    pub(crate) closed_groups: HashSet<String>,
+    pub(crate) targets_synced: bool,
+    /// The list being built on a thread (a full walk of the scan tree).
+    pub(crate) targets_job: Latest<(Targets, bool, u64)>,
+    /// Bumped whenever the scan data changes under the list (a cleanup was
+    /// reflected in the tree); a build from before that is not up to date.
+    pub(crate) scan_epoch: u64,
+    /// Something changed while a build ran: build once more when it lands.
+    pub(crate) targets_stale: bool,
+    /// What the list build and the tool lookup are doing (for progress bars).
+    pub build_work: Arc<Work>,
+    pub tools_work: Arc<Work>,
     /// The local Time Machine snapshots and what is known about them.
     pub snaps: SnapState,
     /// What Docker holds, as last read.
@@ -77,7 +116,29 @@ impl Session {
         // Items left in ToBeDeleted by earlier sessions are pending too.
         accounting.set_pending(holding.total().unwrap_or_default());
         let free_now = volume::free_space(&root.path).unwrap_or(0);
+        let apps_roots = crate::catalog::appsdata::default_roots(policy.home());
         let mut session = Session {
+            screen_shown: Screen::Home,
+            list_sort: SortBy::Disk,
+            tool_entries: Vec::new(),
+            tools_rx: None,
+            runtime_extra: Vec::new(),
+            ran_commands: HashSet::new(),
+            tools_started: false,
+            apps_input: None,
+            apps_rx: None,
+            apps_started: false,
+            apps_work: Work::new(),
+            apps_roots,
+            apps_lib: std::path::PathBuf::from("/Library"),
+            apps_managers: crate::catalog::appmgr::Managers::system(),
+            closed_groups: HashSet::new(),
+            targets_synced: false,
+            targets_job: Latest::new(),
+            scan_epoch: 0,
+            targets_stale: false,
+            build_work: Work::new(),
+            tools_work: Work::new(),
             snaps: SnapState::new(),
             dock: crate::docker::state::DockerState::new(),
             docker_vm_before: None,

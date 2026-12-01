@@ -1,18 +1,11 @@
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
 
 use ratatui::layout::Rect;
 
 use crate::accounting::Accounting;
 use crate::anim::Smooth;
-use crate::bg::{Latest, Work};
-use crate::catalog::appsdata::{AppsInput, discover_apps};
-use crate::catalog::resolve::Places;
-use crate::catalog::runtimes::{RuntimeEntry, discover_slow};
-use crate::catalog::{
-    CommandRunner, CommandSpec, RunControl, ToolEntry, discover_tools, is_lock_wait,
-};
+use crate::catalog::{CommandRunner, CommandSpec, RunControl, is_lock_wait};
 use crate::filter;
 use crate::fmt::both_usage;
 use crate::glyphs::Glyphs;
@@ -20,7 +13,7 @@ use crate::jobs::{CommandEvent, CommandJob, DeleteEvent, DeleteJob, DeleteMode, 
 use crate::safety::Policy;
 use crate::scan::{Node, Row, Scanner, Space, file_space, locate};
 use crate::softdelete::{HeldItem, Holding};
-use crate::targets::{BuildSource, Line, TRow, Targets};
+use crate::targets::{Line, TRow};
 use crate::usage::Usage;
 use crate::volume;
 
@@ -240,29 +233,6 @@ impl FilterState {
     }
 }
 
-/// The places the Uninstall and Leftovers pages may offer: the parts of apps
-/// that are not Apple's, and of leftover groups. Outside the home folder this
-/// is the only way anything is offered; inside it, it also lets an app's own
-/// preferences file through the otherwise protected `~/Library/Preferences`.
-fn outside_parts(input: &AppsInput, _home: &Path) -> Vec<PathBuf> {
-    use crate::catalog::apppolicy::is_apple_id;
-    use crate::catalog::leftovers::LeftoversState;
-    let mut out: Vec<PathBuf> = input
-        .installed
-        .iter()
-        .filter(|g| !is_apple_id(&g.app.id))
-        .flat_map(|g| g.parts.iter().map(|p| p.path.clone()))
-        .collect();
-    if let LeftoversState::Ready(found) = &input.leftovers {
-        out.extend(
-            found
-                .iter()
-                .flat_map(|g| g.parts.iter().map(|p| p.path.clone())),
-        );
-    }
-    out
-}
-
 /// `'text'` for a POSIX shell, whatever the text holds.
 fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
@@ -341,40 +311,9 @@ pub struct App {
     pub tlines: Vec<Line>,
     pub tcursor: usize,
     pub toffset: usize,
-    /// Tool caches found by asking the installed tools (empty until looked up).
-    pub tool_entries: Vec<ToolEntry>,
-    tools_rx: Option<mpsc::Receiver<(Vec<ToolEntry>, Vec<RuntimeEntry>)>>,
-    /// Runtime rows that need a slow command, found once (simulators).
-    runtime_extra: Vec<RuntimeEntry>,
-    /// Ids of commands that ran this session (see `BuildSource::ran`).
-    ran_commands: HashSet<String>,
-    tools_started: bool,
-    /// Apps and leftovers for the Uninstall and Leftovers pages (read once).
-    apps_input: Option<Arc<AppsInput>>,
-    apps_rx: Option<mpsc::Receiver<AppsInput>>,
-    apps_started: bool,
-    /// What the apps lookup is doing right now (shown while it runs).
-    pub apps_work: Arc<Work>,
     /// Items outside home that the last job could not move, and their sizes.
     job_failed: Vec<PathBuf>,
     job_usage: std::collections::HashMap<PathBuf, Usage>,
-    /// Where installed apps are looked for, and the system `/Library`.
-    apps_roots: Vec<std::path::PathBuf>,
-    apps_lib: std::path::PathBuf,
-    apps_managers: crate::catalog::appmgr::Managers,
-    /// Keys of the groups the user folded (kept across rebuilds).
-    closed_groups: HashSet<String>,
-    targets_synced: bool,
-    /// The list being built on a thread (a full walk of the scan tree).
-    targets_job: Latest<(Targets, bool, u64)>,
-    /// Bumped whenever the scan data changes under the list (a cleanup was
-    /// reflected in the tree); a build from before that is not up to date.
-    scan_epoch: u64,
-    /// Something changed while a build ran: build once more when it lands.
-    targets_stale: bool,
-    /// What the list build and the tool lookup are doing (for progress bars).
-    pub build_work: Arc<Work>,
-    pub tools_work: Arc<Work>,
     /// The Docker list as this front end shows it (the data is `Session::dock`).
     pub docker: crate::docker::state::DockerPane,
     /// The selected row and scroll of the Time Machine list.
@@ -427,7 +366,6 @@ impl App {
         let session = Session::new(scanner, Arc::clone(&root), policy, holding, accounting);
         let free_now = session.free_now;
         let total_space = volume::total_space(&root.path).unwrap_or(0);
-        let apps_roots_default = crate::catalog::appsdata::default_roots(session.policy.home());
         let mut app = App {
             session,
             screen: Screen::Home,
@@ -468,27 +406,8 @@ impl App {
             tlines: Vec::new(),
             tcursor: 0,
             toffset: 0,
-            tool_entries: Vec::new(),
-            tools_rx: None,
-            runtime_extra: Vec::new(),
-            ran_commands: HashSet::new(),
-            tools_started: false,
-            apps_input: None,
-            apps_rx: None,
-            apps_started: false,
-            apps_work: Work::new(),
             job_failed: Vec::new(),
             job_usage: std::collections::HashMap::new(),
-            apps_roots: apps_roots_default,
-            apps_lib: std::path::PathBuf::from("/Library"),
-            apps_managers: crate::catalog::appmgr::Managers::system(),
-            closed_groups: HashSet::new(),
-            targets_synced: false,
-            targets_job: Latest::new(),
-            scan_epoch: 0,
-            targets_stale: false,
-            build_work: Work::new(),
-            tools_work: Work::new(),
             docker: crate::docker::state::DockerPane::new(),
             snap_cursor: 0,
             snap_offset: 0,
@@ -523,9 +442,7 @@ impl App {
         roots: Vec<std::path::PathBuf>,
         lib: std::path::PathBuf,
     ) -> App {
-        self.apps_roots = roots;
-        self.apps_lib = lib;
-        self.apps_managers = crate::catalog::appmgr::Managers::default();
+        self.session.set_app_roots(roots, lib);
         self
     }
 
@@ -1266,24 +1183,12 @@ impl App {
             self.toffset = 0;
             self.rebuild_tlines(None);
         }
+        self.session.list_sort = self.sort;
+        self.session.show(screen);
         match screen {
             Screen::Holding => self.refresh_held(),
             Screen::Explorer => self.refresh_rows(),
-            Screen::Targets => {
-                self.start_discovery();
-                self.rebuild_targets();
-            }
-            Screen::Runtimes => {
-                self.start_discovery();
-                self.rebuild_targets();
-            }
-            Screen::Uninstall | Screen::Leftovers => {
-                self.start_apps_discovery();
-                self.rebuild_targets();
-            }
-            Screen::Docker => self.reload_docker(),
-            Screen::Snapshots => self.reload_snapshots(),
-            Screen::DockerFiles | Screen::Home => {}
+            _ => {}
         }
         self.refresh_detail();
     }
@@ -1731,148 +1636,14 @@ impl App {
 
     // --- Caches & Projects ---------------------------------------------
 
-    /// Is the look for installed tools still running?
-    pub fn tools_looking(&self) -> bool {
-        self.tools_rx.is_some()
-    }
-
-    /// Ask the installed tools where their caches are, once, on a thread.
-    fn start_discovery(&mut self) {
-        if self.tools_started {
-            return;
-        }
-        self.tools_started = true;
-        let (tx, rx) = mpsc::channel();
-        let runner = Arc::clone(&self.runner);
-        let home = self.policy.home().to_path_buf();
-        let work = Arc::clone(&self.tools_work);
-        work.begin("looking for installed tools", 0);
-        std::thread::spawn(move || {
-            let tools = discover_tools(&home, runner.as_ref(), &work);
-            let extra = discover_slow(&home, runner.as_ref(), &Places::from_env());
-            let _ = tx.send((tools, extra));
-        });
-        self.tools_rx = Some(rx);
-    }
-
-    /// Read the installed apps and the leftovers once, on a thread.
-    fn start_apps_discovery(&mut self) {
-        if self.apps_started {
-            return;
-        }
-        self.apps_started = true;
-        let (tx, rx) = mpsc::channel();
-        let runner = Arc::clone(&self.runner);
-        let home = self.policy.home().to_path_buf();
-        let (roots, lib, managers) = (
-            self.apps_roots.clone(),
-            self.apps_lib.clone(),
-            self.apps_managers.clone(),
-        );
-        let work = Arc::clone(&self.apps_work);
-        work.begin("starting", 0);
-        std::thread::spawn(move || {
-            let _ = tx.send(discover_apps(
-                &home,
-                &lib,
-                &roots,
-                &managers,
-                runner.as_ref(),
-                &work,
-            ));
-        });
-        self.apps_rx = Some(rx);
-    }
-
-    fn poll_apps(&mut self) {
-        let Some(rx) = &self.apps_rx else { return };
-        match rx.try_recv() {
-            Ok(input) => {
-                self.policy
-                    .allow_outside(outside_parts(&input, self.policy.home()));
-                self.apps_input = Some(Arc::new(input));
-                self.apps_rx = None;
-                self.rebuild_targets();
-            }
-            Err(mpsc::TryRecvError::Empty) => {}
-            Err(mpsc::TryRecvError::Disconnected) => self.apps_rx = None,
-        }
-    }
-
-    /// Is the look for installed apps still running?
-    pub fn apps_looking(&self) -> bool {
-        self.apps_rx.is_some()
-    }
-
-    fn poll_discovery(&mut self) {
-        let Some(rx) = &self.tools_rx else { return };
-        match rx.try_recv() {
-            Ok((entries, extra)) => {
-                self.tool_entries = entries;
-                self.runtime_extra = extra;
-                self.tools_rx = None;
-                self.rebuild_targets();
-            }
-            Err(mpsc::TryRecvError::Empty) => {}
-            Err(mpsc::TryRecvError::Disconnected) => self.tools_rx = None,
-        }
-    }
-
-    /// Build the list again from the scan on a thread (it walks the whole
-    /// scan tree and reads the clone tables). The result is picked up by the
-    /// next tick; the cursor stays on the same line.
-    pub fn rebuild_targets(&mut self) {
-        // One build at a time: starting another would make the running one
-        // stale, so with a steady stream of requests nothing would ever land.
-        // Remember the request and build again when the running one is done.
-        if self.targets_job.pending {
-            self.targets_stale = true;
-            return;
-        }
-        self.targets_stale = false;
-        let src = BuildSource {
-            root: Arc::clone(&self.stack[0]),
-            home: self.policy.home().to_path_buf(),
-            view: self.scanner.view(),
-            scan_idle: self.scanner.is_idle(),
-            policy: Arc::clone(&self.policy),
-            entries: self.tool_entries.clone(),
-            runtime_extra: self.runtime_extra.clone(),
-            ran: self.ran_commands.clone(),
-            closed: self.closed_groups.clone(),
-            apps: self.apps_input.clone(),
-        };
-        let work = Arc::clone(&self.build_work);
-        work.begin("starting", 3);
-        let epoch = self.scan_epoch;
-        self.targets_job.spawn(move || {
-            let idle = src.scan_idle;
-            (Targets::build(&src, &work), idle, epoch)
-        });
-    }
-
-    /// Take in a finished list build, if there is one.
+    /// Take in a finished list build; the cursor stays on the same line.
     fn poll_targets(&mut self) {
-        let landed = self.targets_job.poll();
-        if self.targets_stale && !self.targets_job.pending {
-            self.rebuild_targets();
-        }
-        if !landed {
-            return;
-        }
-        let Some((mut built, idle, epoch)) = self.targets_job.value.take() else {
-            return;
-        };
+        // Line positions refer to the old list: name the line before it goes.
         let keep = self.sel_of(self.tcursor);
-        // Folds and sorting may have changed while it was being built.
-        for g in &mut built.groups {
-            g.open = !self.closed_groups.contains(&g.key());
+        self.session.list_sort = self.sort;
+        if self.session.poll_targets() {
+            self.rebuild_tlines(keep);
         }
-        built.sort(self.sort);
-        self.targets = built;
-        // Current only if the scan was finished and nothing changed since.
-        self.targets_synced = idle && epoch == self.scan_epoch;
-        self.rebuild_tlines(keep);
     }
 
     /// Wait for the list build to land. Blocks: for tests and tools, never
@@ -1885,16 +1656,6 @@ impl App {
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-    }
-
-    /// How many list builds have been started (to catch a request storm).
-    pub fn targets_job_spawned(&self) -> u64 {
-        self.targets_job.spawned
-    }
-
-    /// Is the list still being built?
-    pub fn targets_building(&self) -> bool {
-        self.targets_job.pending
     }
 
     fn rebuild_tlines(&mut self, keep: Option<LineKey>) {
@@ -1970,14 +1731,7 @@ impl App {
                         .map(|g| LineKey::Group(g.key())),
                     _ => self.sel_of(self.tcursor),
                 };
-                for g in &mut self.session.targets.groups {
-                    g.open = open;
-                    if open {
-                        self.closed_groups.remove(&g.key());
-                    } else {
-                        self.closed_groups.insert(g.key());
-                    }
-                }
+                self.set_all_groups_open(open);
                 self.rebuild_tlines(keep);
                 self.notice = Some(
                     if open {
@@ -1996,14 +1750,7 @@ impl App {
         let Some(key) = self.targets.groups.get(group).map(|g| g.key()) else {
             return;
         };
-        if open {
-            self.closed_groups.remove(&key);
-        } else {
-            self.closed_groups.insert(key.clone());
-        }
-        if let Some(g) = self.targets.groups.get_mut(group) {
-            g.open = open;
-        }
+        self.set_group_open(&key, open);
         self.rebuild_tlines(Some(LineKey::Group(key)));
     }
 
