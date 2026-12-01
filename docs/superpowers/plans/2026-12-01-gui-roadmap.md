@@ -38,6 +38,18 @@ Left from its review and build, to handle in phase 2 or later:
 
 ## Phase 2: window, Explorer and the delete flow (on branch `gui`)
 
+Why (owner, 2026-12-02): nicer visuals, mouse-first use, and an experiment. So
+the look is the point (mockup gate stays), the branch is only merged if the
+result is better than the TUI, and the TUI must never lose anything for it.
+
+Split in two plans, because the mockup gate decides what 2b builds:
+
+- **2a** (`2026-12-02-gui-phase2a-skeleton-bridge.md`): items 1 to 3 below,
+  plus the Phase 1 leftovers that change the bridge (pub fields, `dialog_id`
+  captured at handling time, `f` keeping "commands shown", read-only
+  `manifest.lock`). Ends at the owner's mockup approval.
+- **2b** (written after the gate): items 4 to 6.
+
 1. Skeleton from spec section 12: feature, `[[bin]]`, `include`, `build.rs`,
    Tauri config, capabilities, committed `gui-web/dist` and `gen/schemas`.
    CI on this branch builds with `--features gui` from here on, so the first
