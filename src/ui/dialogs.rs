@@ -18,13 +18,30 @@ use crate::jobs::Phase;
 /// Ticks a window takes to grow to full size (about a third of a second).
 pub const GROW_TICKS: u64 = 7;
 
-pub fn render(frame: &mut Frame, area: Rect, app: &App) {
-    let g = &app.glyphs;
-    let scale = if app.animations {
+/// How far the open dialog's grow-in animation is (0..=1).
+fn grow_scale(app: &App) -> f64 {
+    if app.animations {
         anim::ease_out_cubic(app.tick.saturating_sub(app.dialog_since) as f64 / GROW_TICKS as f64)
     } else {
         1.0
+    }
+}
+
+/// After a frame: is the last line of the open review among the lines drawn?
+/// Content appears only once the window is fully grown.
+pub fn review_end_drawn(app: &App) -> bool {
+    let Some(Dialog::Review(r)) = &app.dialog else {
+        return false;
     };
+    let rows = app.layout.review_rows;
+    grow_scale(app) >= 1.0
+        && rows > 0
+        && app.review_scroll.min(r.body_len().saturating_sub(rows)) + rows >= r.body_len()
+}
+
+pub fn render(frame: &mut Frame, area: Rect, app: &App) {
+    let g = &app.glyphs;
+    let scale = grow_scale(app);
     match &app.dialog {
         None => {}
         Some(Dialog::QuitWarning(w)) => quit_warning(frame, area, g, w, scale),

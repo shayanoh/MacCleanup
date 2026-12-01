@@ -171,7 +171,7 @@ fn dialog_key(code: KeyCode, dialog: &Dialog) -> Option<Action> {
         },
         Dialog::Review(_) => match code {
             code if review_scroll_key(code).is_some() => review_scroll_key(code),
-            KeyCode::Enter => Some(Action::Confirm),
+            KeyCode::Enter => Some(Action::ConfirmDefault),
             KeyCode::Char('x') => Some(Action::ConfirmIrreversible),
             KeyCode::Esc | KeyCode::Char('n') => Some(Action::Cancel),
             _ => None,
@@ -342,7 +342,10 @@ mod tests {
         e.app.update(Action::ToggleMark);
         e.app.update(Action::OpenReview);
         let app = &e.app;
-        assert_eq!(map_key(key(KeyCode::Enter), app), Some(Action::Confirm));
+        assert_eq!(
+            map_key(key(KeyCode::Enter), app),
+            Some(Action::ConfirmDefault)
+        );
         assert_eq!(map_key(ch('x'), app), Some(Action::ConfirmIrreversible));
         assert_eq!(map_key(key(KeyCode::Esc), app), Some(Action::Cancel));
         assert_eq!(map_key(ch('y'), app), None);
@@ -681,7 +684,7 @@ mod tests {
     #[test]
     fn a_review_of_folders_only_still_confirms_with_enter() {
         let d = review_with(2, 0);
-        assert_eq!(dialog_key(KeyCode::Enter, &d), Some(Action::Confirm));
+        assert_eq!(dialog_key(KeyCode::Enter, &d), Some(Action::ConfirmDefault));
     }
 
     #[test]
@@ -804,7 +807,7 @@ mod tests {
     #[test]
     fn scrolling_the_review_never_confirms_or_cancels_it() {
         let d = review_dialog(60, 0);
-        assert_eq!(dialog_key(KeyCode::Enter, &d), Some(Action::Confirm));
+        assert_eq!(dialog_key(KeyCode::Enter, &d), Some(Action::ConfirmDefault));
         assert_eq!(
             dialog_key(KeyCode::Char('x'), &d),
             Some(Action::ConfirmIrreversible)

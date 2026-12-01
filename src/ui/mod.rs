@@ -233,6 +233,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     wipe(frame, main, app);
     render_footer(frame, footer, app);
     dialogs::render(frame, area, app);
+    if dialogs::review_end_drawn(app) {
+        app.report_commands_shown(app.dialog_id);
+    }
     if app.dialog.is_none() {
         graph::tooltip(frame, app);
     }

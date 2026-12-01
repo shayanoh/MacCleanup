@@ -421,6 +421,7 @@ mod tests {
             }
             other => panic!("expected a review: {other:?}"),
         }
+        crate::testutil::show_review(&mut e.app);
         e.app.update(Action::Confirm);
         settle(&mut e.app);
         let ran: Vec<String> = fake

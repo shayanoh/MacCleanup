@@ -153,6 +153,12 @@ pub fn wait_sets(app: &mut App) {
 }
 
 /// Open the review and wait until its space figures are worked out.
+/// What drawing the open review would report: its commands were on screen.
+pub fn show_review(app: &mut App) {
+    let id = app.dialog_id;
+    app.report_commands_shown(id);
+}
+
 pub fn open_review_ready(app: &mut App) {
     app.update(Action::OpenReview);
     for _ in 0..400 {

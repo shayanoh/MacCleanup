@@ -2230,9 +2230,67 @@ fn tick_until_command_running(app: &mut App) {
 }
 
 #[test]
+fn review_with_commands_needs_a_drawn_frame_before_y() {
+    let mut e = uv_screen(GlyphMode::Nerd, None);
+    e.app.update(Action::OpenReview);
+    e.app.update(Action::Confirm);
+    assert!(
+        matches!(e.app.dialog, Some(Dialog::Review(_))),
+        "nothing was drawn yet"
+    );
+    render(&mut e.app, 150, 40);
+    e.app.update(Action::Confirm);
+    assert!(matches!(e.app.dialog, Some(Dialog::Deleting(_))));
+    e.app.update(Action::Cancel);
+    for _ in 0..1000 {
+        e.app.update(Action::Tick);
+        if matches!(e.app.dialog, Some(Dialog::Finish(_))) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_list_that_stops_fitting_before_it_was_drawn_keeps_y_off() {
+    let mut e = uv_screen(GlyphMode::Nerd, None);
+    // Plenty of folders, so the commands are far below a short window.
+    e.app.update(Action::OpenReview);
+    if let Some(Dialog::Review(r)) = &mut e.app.dialog {
+        let item = maccleanup::app::ReviewItem {
+            path: "/x/y".into(),
+            usage: Default::default(),
+            safety: maccleanup::safety::Safety::Safe,
+            needs_admin: false,
+        };
+        r.items = vec![item; 60];
+    }
+    // The first frame ever drawn is already too short for the list.
+    render(&mut e.app, 150, 30);
+    e.app.update(Action::Confirm);
+    assert!(
+        matches!(e.app.dialog, Some(Dialog::Review(_))),
+        "the commands were never on screen"
+    );
+    e.app.update(Action::Bottom);
+    render(&mut e.app, 150, 30);
+    e.app.update(Action::Confirm);
+    assert!(matches!(e.app.dialog, Some(Dialog::Deleting(_))));
+    e.app.update(Action::Cancel);
+    for _ in 0..1000 {
+        e.app.update(Action::Tick);
+        if matches!(e.app.dialog, Some(Dialog::Finish(_))) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
 fn the_working_dialog_shows_the_commands_output_how_long_it_runs_and_how_to_stop_it() {
     let mut e = uv_screen(GlyphMode::Nerd, None);
     e.app.update(Action::OpenReview);
+    render(&mut e.app, 150, 40);
     e.app.update(Action::Confirm);
     tick_until_command_running(&mut e.app);
     let text = render(&mut e.app, 150, 40);
@@ -2294,6 +2352,7 @@ fn a_command_that_cannot_be_forced_shows_no_force_key() {
 fn a_lock_timeout_explains_itself_and_offers_the_forced_retry() {
     let mut e = uv_screen(GlyphMode::Nerd, Some(UV_TIMEOUT));
     e.app.update(Action::OpenReview);
+    render(&mut e.app, 150, 40);
     e.app.update(Action::Confirm);
     for _ in 0..1000 {
         e.app.update(Action::Tick);
@@ -2312,6 +2371,7 @@ fn a_lock_timeout_explains_itself_and_offers_the_forced_retry() {
 fn a_cancelled_command_is_reported_as_cancelled() {
     let mut e = uv_screen(GlyphMode::Nerd, None);
     e.app.update(Action::OpenReview);
+    render(&mut e.app, 150, 40);
     e.app.update(Action::Confirm);
     tick_until_command_running(&mut e.app);
     e.app.update(Action::Cancel);
@@ -2761,6 +2821,7 @@ fn docker_finish_screen_reports_the_vm_disk_file() {
     docker_cursor(&mut e, "container:c0ffee2");
     e.app.update(Action::ToggleMark);
     e.app.update(Action::OpenReview);
+    render(&mut e.app, 150, 40);
     e.app.update(Action::Confirm);
     for _ in 0..2000 {
         e.app.update(Action::Tick);
@@ -2795,6 +2856,7 @@ fn docker_finish_says_unchanged_when_the_trim_gave_nothing_back() {
     docker_cursor(&mut e, "vm:trim");
     e.app.update(Action::ToggleMark);
     e.app.update(Action::OpenReview);
+    render(&mut e.app, 150, 40);
     e.app.update(Action::Confirm);
     for _ in 0..2000 {
         e.app.update(Action::Tick);

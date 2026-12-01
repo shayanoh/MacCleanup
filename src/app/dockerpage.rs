@@ -1102,6 +1102,7 @@ mod tests {
             "{}",
             r.commands[0].line
         );
+        crate::testutil::show_review(&mut e.app);
         e.app.update(Action::Confirm);
         settle(&mut e.app);
         let ran: Vec<String> = fake.calls().iter().map(|c| c.display()).collect();
@@ -1186,6 +1187,7 @@ mod tests {
         wait_docker(&mut e.app);
         mark(&mut e.app, "container:old1");
         e.app.update(Action::OpenReview);
+        crate::testutil::show_review(&mut e.app);
         e.app.update(Action::Confirm);
         settle(&mut e.app);
         wait_docker(&mut e.app);
@@ -1307,6 +1309,7 @@ mod tests {
         assert_eq!(e.app.docker_marked().len(), 1);
         e.app.update(Action::OpenReview);
         assert_eq!(review_lines(&e.app).len(), 2);
+        crate::testutil::show_review(&mut e.app);
         e.app.update(Action::Confirm);
         settle(&mut e.app);
         let ran: Vec<String> = fake.calls().iter().map(|c| c.display()).collect();
@@ -1348,6 +1351,7 @@ mod tests {
         e.app.update(Action::OpenReview);
         let lines = review_lines(&e.app);
         assert_eq!(lines.len(), 2, "build, then trim: {lines:?}");
+        crate::testutil::show_review(&mut e.app);
         e.app.update(Action::Confirm);
         settle(&mut e.app);
         assert_eq!(fake.calls().len(), 2);
@@ -1360,6 +1364,7 @@ mod tests {
         mark(&mut e.app, "image:sha256:bbb2");
         mark(&mut e.app, "container:c0ffee2");
         e.app.update(Action::OpenReview);
+        crate::testutil::show_review(&mut e.app);
         e.app.update(Action::Confirm);
         settle(&mut e.app);
         let ran: Vec<String> = fake.calls().iter().map(|c| c.display()).collect();
@@ -1392,6 +1397,7 @@ mod tests {
         mark(&mut e.app, "container:c0ffee2");
         mark(&mut e.app, "volume:unmeasured");
         e.app.update(Action::OpenReview);
+        crate::testutil::show_review(&mut e.app);
         e.app.update(Action::Confirm);
         settle(&mut e.app);
         let oks: Vec<bool> = finish_of(&e.app).commands.iter().map(|c| c.ok).collect();
@@ -1433,6 +1439,7 @@ mod tests {
         let before = e.app.docker.job.spawned;
         mark(&mut e.app, "container:c0ffee2");
         e.app.update(Action::OpenReview);
+        crate::testutil::show_review(&mut e.app);
         e.app.update(Action::Confirm);
         settle(&mut e.app);
         wait_docker(&mut e.app);
@@ -1452,6 +1459,7 @@ mod tests {
         wait_docker(&mut e.app);
         mark(&mut e.app, "container:c0ffee2");
         e.app.update(Action::OpenReview);
+        crate::testutil::show_review(&mut e.app);
         e.app.update(Action::Confirm);
         settle(&mut e.app);
         let (before, after) = finish_of(&e.app).vm_disk.expect("a Docker command ran");

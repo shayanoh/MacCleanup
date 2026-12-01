@@ -232,7 +232,10 @@ pub enum Action {
     FilterClear,
     /// From the quit warning: go and look at ToBeDeleted instead.
     ReviewHeld,
+    /// An explicit yes (`y`).
     Confirm,
+    /// The default key (Enter): never confirms anything that needs consent.
+    ConfirmDefault,
     Cancel,
     ConfirmIrreversible,
     RestoreSelected,
@@ -417,6 +420,20 @@ pub enum ForeverTarget {
     },
 }
 
+/// How a confirmation was given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Consent {
+    /// The default key (Enter) or button.
+    DefaultKey,
+    /// An act that only means "yes" (`y`).
+    Explicit,
+}
+
+/// Names one dialog that was shown, so a late confirmation cannot reach
+/// whatever replaced it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DialogId(u64);
+
 #[derive(Clone, Debug)]
 pub enum Dialog {
     /// Quit was requested while ToBeDeleted still holds something.
@@ -559,6 +576,10 @@ pub struct App {
     /// The tick the current dialog appeared on (drives its grow-in animation).
     pub dialog_since: u64,
     dialog_kind: Option<std::mem::Discriminant<Dialog>>,
+    /// The id of the dialog last opened.
+    pub dialog_id: DialogId,
+    /// The view reported that this dialog's last command was on screen.
+    commands_shown: bool,
     pub should_quit: bool,
     /// Directories entered so far; the last one is the one being shown.
     pub stack: Vec<Arc<Node>>,
@@ -751,6 +772,8 @@ impl App {
             dialog: None,
             dialog_since: 0,
             dialog_kind: None,
+            dialog_id: DialogId::default(),
+            commands_shown: false,
             should_quit: false,
             stack: vec![root],
             held: Vec::new(),
@@ -1127,9 +1150,16 @@ impl App {
             Action::UnfoldAll => self.fold_all(true),
             Action::ManualCopy => self.manual_copy(),
             Action::ManualRan => self.manual_ran(),
-            Action::Confirm => self.confirm(),
+            Action::Confirm => {
+                self.confirm(self.dialog_id, Consent::Explicit);
+            }
+            Action::ConfirmDefault => {
+                self.confirm(self.dialog_id, Consent::DefaultKey);
+            }
             Action::ConfirmIrreversible => match self.dialog.take() {
-                Some(Dialog::Review(r)) => self.dialog = Some(Dialog::Irreversible(r)),
+                Some(Dialog::Review(r)) => {
+                    self.open_dialog(Dialog::Irreversible(r));
+                }
                 other => self.dialog = other,
             },
             Action::ToggleForce => {
@@ -1149,7 +1179,7 @@ impl App {
                     let commands = f.retry.clone();
                     self.review_scroll = 0;
                     self.review_seen_end = false;
-                    self.dialog = Some(Dialog::Review(Review {
+                    self.open_dialog(Dialog::Review(Review {
                         items: Vec::new(),
                         commands,
                         total: Usage::default(),
@@ -1378,7 +1408,7 @@ impl App {
             // Nothing waiting in ToBeDeleted, or the user asked twice.
             self.should_quit = true;
         } else {
-            self.dialog = Some(Dialog::QuitWarning(QuitWarning {
+            self.open_dialog(Dialog::QuitWarning(QuitWarning {
                 count: self.held.len(),
                 usage: self.held.iter().map(HeldItem::usage).sum(),
             }));
@@ -1456,38 +1486,72 @@ impl App {
         }
     }
 
-    fn confirm(&mut self) {
+    /// Show a new dialog. The only way to do so: it gets a fresh id and
+    /// nothing of it counts as shown yet.
+    fn open_dialog(&mut self, dialog: Dialog) -> DialogId {
+        self.dialog_id = DialogId(self.dialog_id.0 + 1);
+        self.commands_shown = false;
+        self.dialog = Some(dialog);
+        self.dialog_id
+    }
+
+    /// The view has drawn dialog `id` with its last command on screen.
+    pub fn report_commands_shown(&mut self, id: DialogId) {
+        if id == self.dialog_id {
+            self.commands_shown = true;
+        }
+    }
+
+    /// Say yes to dialog `id`. `false` means it was refused and nothing ran.
+    pub fn confirm(&mut self, id: DialogId, consent: Consent) -> bool {
+        if id != self.dialog_id {
+            return false;
+        }
+        if consent == Consent::DefaultKey {
+            let needs_explicit = match &self.dialog {
+                Some(Dialog::Review(r)) => r.needs_y(),
+                Some(
+                    Dialog::Irreversible(_) | Dialog::ConfirmForever(_) | Dialog::QuitWarning(_),
+                ) => true,
+                _ => false,
+            };
+            if needs_explicit {
+                return false;
+            }
+        }
         match self.dialog.take() {
             Some(Dialog::QuitWarning(_)) => self.should_quit = true,
             Some(Dialog::Review(r)) if !r.problems.is_empty() => {
                 // Docker would refuse part of it: say why, run nothing.
                 self.notice = Some(r.problems[0].clone());
                 self.dialog = Some(Dialog::Review(r));
+                return false;
             }
-            Some(Dialog::Review(r)) => {
-                let rows = self.layout.review_rows;
-                if !r.commands.is_empty()
-                    && rows > 0
-                    && r.body_len() > rows
-                    && !self.review_seen_end
-                {
-                    // Never run a command that was not on screen: they are at
-                    // the end of the list.
-                    self.notice = Some(
-                        "Scroll to the end of the list first: the commands are there (End)."
-                            .to_string(),
-                    );
-                    self.dialog = Some(Dialog::Review(r));
-                } else {
-                    self.run_delete(r, DeleteMode::SoftOnly);
-                }
+            Some(Dialog::Review(r)) if !r.commands.is_empty() && !self.commands_shown => {
+                // Never run a command that was not on screen: they are at
+                // the end of the list.
+                self.notice = Some(
+                    "Scroll to the end of the list first: the commands are there (End)."
+                        .to_string(),
+                );
+                self.dialog = Some(Dialog::Review(r));
+                return false;
             }
+            Some(Dialog::Review(r)) => self.run_delete(r, DeleteMode::SoftOnly),
             Some(Dialog::Irreversible(r)) => self.run_delete(r, DeleteMode::SoftThenEmpty),
             Some(Dialog::ConfirmForever(t)) => self.run_forever(t),
-            Some(Dialog::Deleting(p)) => self.dialog = Some(Dialog::Deleting(p)),
-            Some(d @ Dialog::Manual(_)) => self.dialog = Some(d),
-            Some(Dialog::Finish(_)) | Some(Dialog::Notice(_)) | None => {}
+            Some(Dialog::Deleting(p)) => {
+                self.dialog = Some(Dialog::Deleting(p));
+                return false;
+            }
+            Some(d @ Dialog::Manual(_)) => {
+                self.dialog = Some(d);
+                return false;
+            }
+            Some(Dialog::Finish(_)) | Some(Dialog::Notice(_)) => {}
+            None => return false,
         }
+        true
     }
 
     /// `c` in the "run it yourself" dialog: put the commands on the clipboard.
@@ -1548,7 +1612,7 @@ impl App {
             }
         }
         if !slots.is_empty() {
-            self.dialog = Some(Dialog::Manual(Manual {
+            self.open_dialog(Dialog::Manual(Manual {
                 reason,
                 lines,
                 copied: false,
@@ -2402,7 +2466,7 @@ impl App {
             _ => (Space::default(), false),
         };
         let problems = self.docker_problems();
-        self.dialog = Some(Dialog::Review(Review {
+        self.open_dialog(Dialog::Review(Review {
             items,
             commands,
             total,
@@ -2945,7 +3009,7 @@ impl App {
             return;
         }
         let items_total: Usage = items.iter().map(|(_, u)| *u).sum();
-        self.dialog = Some(Dialog::Deleting(DeleteProgress {
+        self.open_dialog(Dialog::Deleting(DeleteProgress {
             done: 0,
             total: items.len() * phases,
             usage: Usage::default(),
@@ -3043,7 +3107,7 @@ impl App {
     ) {
         self.moves_done(moved, emptied);
         let reason = self.job_failure.take();
-        self.dialog = Some(match mode {
+        self.open_dialog(match mode {
             DeleteMode::SoftThenEmpty | DeleteMode::EmptyHeld => Dialog::Finish(FinishInfo {
                 moved,
                 emptied,
@@ -3105,7 +3169,7 @@ impl App {
             .iter()
             .map(|(_, spec)| spec.clone())
             .collect();
-        self.dialog = Some(Dialog::Deleting(DeleteProgress {
+        self.open_dialog(Dialog::Deleting(DeleteProgress {
             done: 0,
             total: specs.len(),
             usage: Usage::default(),
@@ -3220,7 +3284,7 @@ impl App {
             self.snapshots_deleted();
         }
         let (moved, emptied, failures) = self.last_moves;
-        self.dialog = Some(Dialog::Finish(FinishInfo {
+        let finish = FinishInfo {
             moved,
             emptied,
             free_before: self.job_free_before,
@@ -3231,7 +3295,8 @@ impl App {
             retry,
             started_tick: self.tick,
             vm_disk,
-        }));
+        };
+        self.open_dialog(Dialog::Finish(finish));
         if self.quit_after_job {
             self.quit_after_job = false;
             self.request_quit();
@@ -3262,7 +3327,7 @@ impl App {
         }
         match self.held.get(self.held_cursor) {
             Some(item) => {
-                self.dialog = Some(Dialog::ConfirmForever(ForeverTarget::Item {
+                self.open_dialog(Dialog::ConfirmForever(ForeverTarget::Item {
                     id: item.id.clone(),
                     name: item.held_name.clone(),
                     usage: item.usage(),
@@ -3280,7 +3345,7 @@ impl App {
             self.notice = Some("ToBeDeleted is empty".to_string());
             return;
         }
-        self.dialog = Some(Dialog::ConfirmForever(ForeverTarget::All {
+        self.open_dialog(Dialog::ConfirmForever(ForeverTarget::All {
             count: self.held.len(),
             usage: self.held.iter().map(HeldItem::usage).sum(),
         }));
@@ -3301,7 +3366,7 @@ impl App {
         self.job_mode = DeleteMode::EmptyHeld;
         self.job_free_before = self.free_now;
         self.job_failure = None;
-        self.dialog = Some(Dialog::Deleting(DeleteProgress {
+        self.open_dialog(Dialog::Deleting(DeleteProgress {
             done: 0,
             total: items.len(),
             usage: Usage::default(),
@@ -5545,6 +5610,101 @@ mod tests {
     }
 
     #[test]
+    fn default_key_never_confirms_a_review_that_needs_y() {
+        let fake = Arc::new(FakeRunner::new(&[]));
+        let mut e = command_app(fake.clone());
+        mark_target(&mut e.app, &e.home.join("Library/Caches/Store"));
+        e.app.update(Action::OpenReview);
+        let id = e.app.dialog_id;
+        e.app.report_commands_shown(id);
+        assert!(!e.app.confirm(id, Consent::DefaultKey));
+        assert!(matches!(e.app.dialog, Some(Dialog::Review(_))));
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(fake.calls().is_empty());
+    }
+
+    #[test]
+    fn default_key_never_confirms_irreversible_forever_or_quit() {
+        let mut e = env(FILES);
+        let home = e.home.clone();
+        let app = &mut e.app;
+        app.update(Action::ToggleMark);
+        app.update(Action::OpenReview);
+        app.update(Action::ConfirmIrreversible);
+        app.update(Action::ConfirmDefault);
+        assert!(matches!(app.dialog, Some(Dialog::Irreversible(_))));
+        assert!(home.join("a").exists());
+        app.update(Action::Cancel);
+
+        // Put something in ToBeDeleted for the other two dialogs.
+        app.update(Action::OpenReview);
+        app.update(Action::Confirm);
+        settle(app);
+        app.update(Action::Cancel);
+        app.update(Action::GoTo(Screen::Holding));
+        app.update(Action::EmptyAll);
+        app.update(Action::ConfirmDefault);
+        assert!(matches!(app.dialog, Some(Dialog::ConfirmForever(_))));
+        assert_eq!(app.holding.list().unwrap().len(), 1);
+        app.update(Action::Cancel);
+
+        app.update(Action::Quit);
+        app.update(Action::ConfirmDefault);
+        assert!(matches!(app.dialog, Some(Dialog::QuitWarning(_))));
+        assert!(!app.should_quit);
+    }
+
+    #[test]
+    fn default_key_still_confirms_a_plain_review() {
+        let mut e = env(FILES);
+        let home = e.home.clone();
+        let app = &mut e.app;
+        app.update(Action::ToggleMark);
+        app.update(Action::OpenReview);
+        app.update(Action::ConfirmDefault);
+        settle(app);
+        assert!(!home.join("a").exists());
+    }
+
+    #[test]
+    fn commands_never_shown_cannot_run() {
+        let fake = Arc::new(FakeRunner::new(&[]));
+        let mut e = command_app(fake.clone());
+        mark_target(&mut e.app, &e.home.join("Library/Caches/Store"));
+        e.app.update(Action::OpenReview);
+        // No frame was drawn, so nothing was shown.
+        e.app.update(Action::Confirm);
+        assert!(matches!(e.app.dialog, Some(Dialog::Review(_))));
+        assert!(e.app.notice.is_some());
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(fake.calls().is_empty());
+        let id = e.app.dialog_id;
+        e.app.report_commands_shown(id);
+        e.app.update(Action::Confirm);
+        settle(&mut e.app);
+        assert_eq!(fake.calls().len(), 1);
+    }
+
+    #[test]
+    fn a_stale_dialog_id_confirms_nothing() {
+        let fake = Arc::new(FakeRunner::new(&[]));
+        let mut e = command_app(fake.clone());
+        mark_target(&mut e.app, &e.home.join("Library/Caches/Store"));
+        e.app.update(Action::OpenReview);
+        let old = e.app.dialog_id;
+        e.app.update(Action::Cancel);
+        e.app.update(Action::OpenReview);
+        // Neither confirming nor "shown" with the old id counts for the new one.
+        e.app.report_commands_shown(old);
+        assert!(!e.app.confirm(old, Consent::Explicit));
+        let new = e.app.dialog_id;
+        assert!(old != new);
+        assert!(!e.app.confirm(new, Consent::Explicit));
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(fake.calls().is_empty());
+    }
+
+    #[test]
     fn nothing_runs_without_the_confirmation() {
         let fake = Arc::new(FakeRunner::new(&[]));
         let mut e = command_app(fake.clone());
@@ -5573,6 +5733,7 @@ mod tests {
         mark_target(&mut e.app, &nm);
         mark_target(&mut e.app, &e.home.join("Library/Caches/Store"));
         e.app.update(Action::OpenReview);
+        crate::testutil::show_review(&mut e.app);
         e.app.update(Action::Confirm);
         settle(&mut e.app);
         assert!(
@@ -5596,6 +5757,7 @@ mod tests {
             mark_target(&mut e.app, &p);
         }
         e.app.update(Action::OpenReview);
+        crate::testutil::show_review(&mut e.app);
         e.app.update(Action::Confirm);
         settle(&mut e.app);
         assert_eq!(fake.calls().len(), 2, "both commands ran");
@@ -5630,6 +5792,7 @@ mod tests {
         mark_target(&mut e.app, &e.home.join("Library/Caches/Store"));
         e.app.update(Action::OpenReview);
         assert!(review_of(&e.app).items.is_empty());
+        crate::testutil::show_review(&mut e.app);
         e.app.update(Action::Confirm);
         settle(&mut e.app);
         assert_eq!(fake.calls().len(), 1);
@@ -5644,6 +5807,7 @@ mod tests {
         mark_target(&mut e.app, &e.home.join("Library/Caches/Store"));
         e.app.update(Action::OpenReview);
         let started = std::time::Instant::now();
+        crate::testutil::show_review(&mut e.app);
         e.app.update(Action::Confirm);
         e.app.update(Action::Tick);
         assert!(started.elapsed() < Duration::from_millis(200));
@@ -5657,6 +5821,7 @@ mod tests {
         let mut e = command_app(fake);
         mark_target(&mut e.app, &e.home.join("Library/Caches/Store"));
         e.app.update(Action::OpenReview);
+        crate::testutil::show_review(&mut e.app);
         e.app.update(Action::Confirm);
         e.app.update(Action::Quit);
         assert!(!e.app.should_quit, "the command is still running");
@@ -6044,6 +6209,7 @@ mod tests {
 
     fn start_review(app: &mut App) {
         app.update(Action::OpenReview);
+        crate::testutil::show_review(app);
         app.update(Action::Confirm);
     }
 
@@ -6200,6 +6366,7 @@ mod tests {
             if forced {
                 e.app.update(Action::ToggleForce);
             }
+            crate::testutil::show_review(&mut e.app);
             e.app.update(Action::Confirm);
             settle(&mut e.app);
             let args = fake.calls()[0].args.clone();
@@ -6237,6 +6404,7 @@ mod tests {
             "nothing runs before the confirmation"
         );
 
+        crate::testutil::show_review(&mut e.app);
         e.app.update(Action::Confirm);
         settle(&mut e.app);
         let calls = fake.calls();
@@ -6701,6 +6869,7 @@ mod runtime_page_tests {
         cursor_on(&mut e.app, None, Some("v20.9.0"));
         e.app.update(Action::ToggleMark);
         e.app.update(Action::OpenReview);
+        crate::testutil::show_review(&mut e.app);
         e.app.update(Action::Confirm);
         crate::testutil::settle(&mut e.app);
         e.app.settle_targets();
