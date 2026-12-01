@@ -33,5 +33,7 @@ jobs:
       - run: pnpm -C gui-web install --frozen-lockfile
       - run: pnpm -C gui-web build
       - run: pnpm -C gui-web check
+      - run: pnpm -C gui-web exec playwright install chromium
+      - run: pnpm -C gui-web test
       # the committed web files and schemas must match a fresh build
       - run: git diff --exit-code gui-web/dist gen/schemas
