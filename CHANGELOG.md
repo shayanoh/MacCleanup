@@ -10,6 +10,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Fixed
 
+- Pressing `f` in a review now makes `y` wait until the changed command lines have been drawn to the end again.
 - Two copies of MacCleanup running at the same time can no longer lose entries from the ToBeDeleted list.
 
 ## [0.10.0] - 2026-11-10

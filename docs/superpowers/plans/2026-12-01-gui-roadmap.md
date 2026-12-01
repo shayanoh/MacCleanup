@@ -26,8 +26,6 @@ Left from its review and build, to handle in phase 2 or later:
   handled (the TUI passes the current id, so its stale-id check does nothing).
 - `toggle_target` trusts the `Page` it is given; the bridge passes the page it
   shows.
-- `f` (force) keeps "commands shown", so forced lines can be off screen when
-  `y` is pressed (as before this phase).
 - `manifest.lock` is opened for writing even to read: a read-only
   ToBeDeleted, or a lock file left by a `sudo` run, now stops the app from
   starting, and a later failure shows ToBeDeleted as empty.

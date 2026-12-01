@@ -136,9 +136,15 @@ impl Session {
     /// `f`: switch the review's commands that have one to their `--force` form.
     pub fn toggle_force(&mut self) {
         if let Some(Dialog::Review(r)) = &mut self.dialog {
+            let mut changed = false;
             for c in r.commands.iter_mut().filter(|c| c.can_force) {
                 c.force = !c.force;
                 c.refresh_line();
+                changed = true;
+            }
+            // The lines changed, so the end must be shown again.
+            if changed {
+                self.commands_shown = false;
             }
         }
     }
@@ -1105,6 +1111,25 @@ mod tests {
         assert!(matches!(s.dialog, Some(Dialog::Irreversible(_))));
         assert!(s.confirm(s.dialog_id, Consent::Explicit));
         poll_until(&mut s, "the command", |_, _| fake.calls().len() == 1);
+    }
+
+    #[test]
+    fn forcing_a_command_needs_the_end_shown_again() {
+        let (_dir, home, mut s) = session(&["work/f"]);
+        s.runner = Arc::new(FakeRunner::new(&[]));
+        mark_commands(&mut s, &home, &["one"]);
+        s.open_review();
+        let id = s.dialog_id;
+        match &mut s.dialog {
+            Some(Dialog::Review(r)) => r.commands[0].can_force = true,
+            _ => panic!("no review"),
+        }
+        s.report_commands_shown(id);
+        s.toggle_force();
+        assert!(!s.confirm(id, Consent::Explicit));
+        assert!(matches!(s.dialog, Some(Dialog::Review(_))));
+        s.report_commands_shown(id);
+        assert!(s.confirm(id, Consent::Explicit));
     }
 
     /// The session itself refuses; a front end need not remember to.
