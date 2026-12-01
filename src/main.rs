@@ -1,5 +1,4 @@
 use std::io::{self, IsTerminal};
-use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -12,7 +11,7 @@ use maccleanup::glyphs::{GlyphMode, Glyphs};
 use maccleanup::safety::Policy;
 use maccleanup::scan::Scanner;
 use maccleanup::softdelete::Holding;
-use maccleanup::{input, perms, ui, volume};
+use maccleanup::{input, perms, startup, ui, volume};
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event};
 use ratatui::crossterm::execute;
@@ -32,31 +31,9 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<()> {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .filter(|h| !h.as_os_str().is_empty())
-        .context("the HOME environment variable is not set")?;
-    let home = home
-        .canonicalize()
-        .with_context(|| format!("cannot read your home folder {}", home.display()))?;
+    let paths = startup::resolve(cli.root(), cli.holding_dir.as_deref())?;
+    let (home, root, holding_dir) = (paths.home, paths.root, paths.holding_dir);
 
-    let root = cli
-        .root()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.clone());
-    let root = root
-        .canonicalize()
-        .with_context(|| format!("cannot read {}", root.display()))?;
-    if !root.is_dir() {
-        bail!("{} is not a folder", root.display());
-    }
-    let holding_dir = cli
-        .holding_dir
-        .clone()
-        .unwrap_or_else(|| home.join("ToBeDeleted"));
-    if holding_dir.exists() && !holding_dir.is_dir() {
-        bail!("{} exists but is not a folder", holding_dir.display());
-    }
     // Check this before creating anything on disk.
     if !io::stdout().is_terminal() || !io::stdin().is_terminal() {
         bail!("MacCleanup needs an interactive terminal");

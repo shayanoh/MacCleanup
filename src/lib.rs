@@ -24,6 +24,7 @@ pub mod scan;
 pub mod session;
 pub mod snapshots;
 pub mod softdelete;
+pub mod startup;
 pub mod targets;
 #[cfg(test)]
 pub(crate) mod testutil;
