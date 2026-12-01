@@ -36,9 +36,12 @@ fn check(dir: &Path, seen: &mut usize, found: &mut Vec<String>) {
 
 #[test]
 fn the_session_uses_no_front_end_code() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/session");
-    let (mut seen, mut found) = (0, Vec::new());
-    check(&dir, &mut seen, &mut found);
-    assert!(seen > 0, "no session sources were checked");
-    assert!(found.is_empty(), "{}", found.join("\n"));
+    // The bridge sits between the session and a page, so it follows the same rule.
+    for sub in ["src/session", "src/bridge"] {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(sub);
+        let (mut seen, mut found) = (0, Vec::new());
+        check(&dir, &mut seen, &mut found);
+        assert!(seen > 0, "no {sub} sources were checked");
+        assert!(found.is_empty(), "{}", found.join("\n"));
+    }
 }
