@@ -460,11 +460,7 @@ impl App {
         self.current_space = self.scanner.is_idle().then(|| self.scanner.space(&node));
         sort_rows(&mut rows, self.sort);
         self.rows_synced_done = node.is_done();
-        for r in &rows {
-            if let Some(usage) = self.marks.get_mut(&r.path) {
-                *usage = Usage::new(r.size, r.disk);
-            }
-        }
+        self.session.update_marked_sizes(&rows);
         self.all_rows = rows;
         self.rows = self.matching_rows();
         let found = keep.and_then(|p| self.rows.iter().position(|r| r.path == p));
@@ -672,8 +668,7 @@ impl App {
                 }
             }
             Action::ReviewHeld => {
-                if matches!(self.dialog, Some(Dialog::QuitWarning(_))) {
-                    self.dialog = None;
+                if self.session.dismiss_quit_warning() {
                     self.goto(Screen::Holding);
                     self.focus = Focus::Main;
                 }
@@ -1049,8 +1044,7 @@ impl App {
         let whole =
             all || self.screen == Screen::Home || self.screen.is_list() || self.stack.len() == 1;
         if whole {
-            let root_path = self.stack[0].path.clone();
-            let Some(root) = self.scanner.rescan_all(&root_path) else {
+            let Some(root) = self.session.rescan_everything() else {
                 return;
             };
             // Going back to the root changes the folder shown, so the filter
@@ -1059,7 +1053,6 @@ impl App {
             if self.stack.len() > 1 {
                 self.reset_filter();
             }
-            self.session.root = Arc::clone(&root);
             self.stack = vec![root];
             self.cursor = 0;
             self.offset = 0;

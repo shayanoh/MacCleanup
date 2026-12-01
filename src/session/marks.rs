@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::*;
-use crate::scan::{Node, Space, file_space, locate};
+use crate::scan::{Node, Row, Space, file_space, locate};
 use crate::targets::{Line, LineKey, Page, SectionKind, TRow};
 use crate::usage::Usage;
 
@@ -40,6 +40,15 @@ impl Session {
     pub(crate) fn insert_mark(&mut self, path: PathBuf, usage: Usage) {
         self.marks.retain(|m, _| !m.starts_with(&path));
         self.marks.insert(path, usage);
+    }
+
+    /// A listing was read again: marked entries in it take its sizes.
+    pub fn update_marked_sizes(&mut self, rows: &[Row]) {
+        for r in rows {
+            if let Some(usage) = self.marks.get_mut(&r.path) {
+                *usage = Usage::new(r.size, r.disk);
+            }
+        }
     }
 
     /// Is this path in the selection, covered by it, or not?
@@ -624,7 +633,6 @@ fn outermost(mut nodes: Vec<Arc<Node>>) -> Vec<Arc<Node>> {
 mod tests {
     use super::*;
     use crate::safety::Safety;
-    use crate::scan::Row;
     use crate::targets::{Group, RowKind};
     use crate::testutil::session;
 

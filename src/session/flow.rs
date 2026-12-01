@@ -8,7 +8,7 @@ use super::*;
 use crate::catalog::{CommandSpec, RunControl, is_lock_wait};
 use crate::fmt::both_usage;
 use crate::jobs::{CommandEvent, CommandJob, DeleteEvent, DeleteJob, DeleteMode, Phase};
-use crate::scan::{Space, locate};
+use crate::scan::{Node, Space, locate};
 use crate::softdelete::HeldItem;
 
 /// Something that changed on disk after a cleanup, to be reflected in the scan.
@@ -30,6 +30,23 @@ impl Session {
     /// What changed since this was last asked.
     pub fn take_changes(&mut self) -> Vec<Change> {
         std::mem::take(&mut self.changes)
+    }
+
+    /// Scan the whole root again; `None` if the scanner refused.
+    pub fn rescan_everything(&mut self) -> Option<Arc<Node>> {
+        let path = self.root.path.clone();
+        let root = self.scanner.rescan_all(&path)?;
+        self.root = Arc::clone(&root);
+        Some(root)
+    }
+
+    /// Leave the quit warning without quitting. `true` if it was open.
+    pub fn dismiss_quit_warning(&mut self) -> bool {
+        let open = matches!(self.dialog, Some(Dialog::QuitWarning(_)));
+        if open {
+            self.dialog = None;
+        }
+        open
     }
 
     /// Open the review of everything marked, if there is anything.
