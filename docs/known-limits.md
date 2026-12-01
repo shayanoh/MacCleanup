@@ -14,3 +14,5 @@
 - Sizes outside your home folder are plain allocated bytes (no clone accounting), and the real `osascript` prompt, a cancelled prompt and a session without a GUI have been tested only with fakes.
 - Other users' folders, other volumes, system and kernel extensions, and receipts in `/var/db/receipts` are not looked at.
 - The second whole-branch code review was not repeated after the last round of changes (progress display, preferences files, tags, fold all).
+
+**ToBeDeleted, known gap:** a `manifest.lock` or `manifest.json` that you cannot read at all (a root-owned file with mode 0600, left by a `sudo` run) still makes the list read as empty, because the callers turn the error into an empty list. Next step: show the error instead.
