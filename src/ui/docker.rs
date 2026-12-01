@@ -163,7 +163,7 @@ fn render_list(frame: &mut Frame, area: Rect, app: &mut App) {
     if lines.is_empty() {
         out.push(TextLine::from(Span::styled(
             empty_message(app),
-            Style::default().fg(if app.docker.error.is_some() {
+            Style::default().fg(if app.dock.error.is_some() {
                 Color::Yellow
             } else {
                 DIM
@@ -206,11 +206,11 @@ fn render_list(frame: &mut Frame, area: Rect, app: &mut App) {
 
 fn empty_message(app: &App) -> String {
     let g = &app.glyphs;
-    if let Some(e) = &app.docker.error {
+    if let Some(e) = &app.dock.error {
         e.message()
     } else if app.filter.active() {
         "(nothing matches the filter)".to_string()
-    } else if app.docker.job.pending || !app.docker.read_once {
+    } else if app.dock.job.pending || !app.dock.read_once {
         format!("(reading Docker{})", g.ellipsis())
     } else {
         "(Docker holds nothing)".to_string()
@@ -220,7 +220,7 @@ fn empty_message(app: &App) -> String {
 /// Counts and sizes of everything read.
 fn totals_line(app: &App, width: usize) -> TextLine<'static> {
     let g = &app.glyphs;
-    let text = match app.docker.data() {
+    let text = match app.dock.data() {
         Some(d) => format!(
             "{} {} images {} {} volumes {} {} cache records {} {} in use inside Docker",
             g.folder(),
@@ -247,7 +247,7 @@ fn totals_line(app: &App, width: usize) -> TextLine<'static> {
 fn status_line(app: &App, width: usize) -> TextLine<'static> {
     let g = &app.glyphs;
     let mut spans: Vec<Span> = Vec::new();
-    if app.docker.job.pending {
+    if app.dock.job.pending {
         let idx = anim::spinner_frame(app.tick, g.spinner().len());
         spans.push(Span::styled(
             g.spinner()[idx].to_string(),
@@ -255,20 +255,14 @@ fn status_line(app: &App, width: usize) -> TextLine<'static> {
         ));
         spans.push(Span::raw(format!(
             " {}",
-            work_text(
-                &app.docker.work.snapshot(),
-                "reading Docker",
-                app.tick,
-                8,
-                g
-            )
+            work_text(&app.dock.work.snapshot(), "reading Docker", app.tick, 8, g)
         )));
-    } else if let Some(e) = &app.docker.error {
+    } else if let Some(e) = &app.dock.error {
         spans.push(Span::styled(
             format!("{} {}", g.warn(), e.message()),
             Style::default().fg(Color::Yellow),
         ));
-    } else if let Some(w) = &app.docker.warning {
+    } else if let Some(w) = &app.dock.warning {
         spans.push(Span::styled(
             format!("{} {w}", g.warn()),
             Style::default().fg(Color::Yellow),
@@ -280,7 +274,7 @@ fn status_line(app: &App, width: usize) -> TextLine<'static> {
         ));
         spans.push(Span::raw(" docker ok"));
     }
-    if let Some(d) = app.docker.data()
+    if let Some(d) = app.dock.data()
         && let Some(raw) = d.vm_allocated
     {
         let used = d.in_use();
@@ -442,7 +436,7 @@ fn section_marked(app: &App, sec: DSection) -> std::collections::BTreeSet<String
 fn section_line(app: &App, sec: DSection, width: usize) -> TextLine<'static> {
     let g = &app.glyphs;
     let (title, bg) = section_title(sec);
-    let a = &app.docker.analysis;
+    let a = &app.dock.analysis;
     let mine: Vec<&ItemFacts> = a
         .items
         .values()
@@ -462,7 +456,7 @@ fn section_line(app: &App, sec: DSection, width: usize) -> TextLine<'static> {
     let frees = if marked.is_empty() {
         String::new()
     } else {
-        let f = match (app.docker.data(), app.docker.layers()) {
+        let f = match (app.dock.data(), app.dock.layers()) {
             (Some(d), Some(l)) => human_size(frees_of_set(a, d, l, &marked)),
             _ => g.ellipsis().to_string(),
         };
@@ -489,7 +483,7 @@ fn section_totals(app: &App) -> Vec<u64> {
         if boundary {
             let total: u64 = (from..i)
                 .filter(|&j| lines[j].depth == 1)
-                .filter_map(|j| app.docker.facts(&lines[j].key))
+                .filter_map(|j| app.dock.facts(&lines[j].key))
                 .map(|f| f.size)
                 .sum();
             out[from..i].fill(total);
@@ -512,7 +506,7 @@ fn layer_shared_with(app: &App, image: &str, diff: &Option<String>) -> Vec<Strin
     let Some(diff) = diff else {
         return Vec::new();
     };
-    let Some(all) = app.docker.layers() else {
+    let Some(all) = app.dock.layers() else {
         return Vec::new();
     };
     let mut ids: Vec<&String> = all
@@ -525,7 +519,7 @@ fn layer_shared_with(app: &App, image: &str, diff: &Option<String>) -> Vec<Strin
     ids.sort();
     ids.into_iter()
         .map(|id| {
-            app.docker
+            app.dock
                 .facts(&format!("image:{id}"))
                 .map_or_else(|| id.clone(), |f| f.name.clone())
         })
@@ -534,7 +528,7 @@ fn layer_shared_with(app: &App, image: &str, diff: &Option<String>) -> Vec<Strin
 
 /// Is layer `n` the biggest of its image (the first one if tied)?
 fn is_biggest_layer(app: &App, image: &str, n: usize) -> bool {
-    let Some(layers) = app.docker.layers().and_then(|l| l.get(image)) else {
+    let Some(layers) = app.dock.layers().and_then(|l| l.get(image)) else {
         return false;
     };
     let best = layers
@@ -578,7 +572,7 @@ fn row_line(
         if let DKind::Layer(n) = line.kind {
             let (image, _) = layer_ref(&line.key).unwrap_or(("", n));
             let layer = app
-                .docker
+                .dock
                 .layers()
                 .and_then(|l| l.get(image))
                 .and_then(|l| l.get(n));
@@ -607,7 +601,7 @@ fn row_line(
                 true,
                 false,
             )
-        } else if let Some(f) = app.docker.facts(&line.key) {
+        } else if let Some(f) = app.dock.facts(&line.key) {
             let mut tag = String::new();
             match f.kind {
                 ItemKind::Image => {
@@ -618,7 +612,7 @@ fn row_line(
                     }
                 }
                 ItemKind::Container => {
-                    let state = app.docker.data().and_then(|d| {
+                    let state = app.dock.data().and_then(|d| {
                         d.containers
                             .iter()
                             .find(|x| format!("container:{}", x.id) == line.key)
@@ -861,7 +855,7 @@ fn graph_data(app: &App) -> GraphData {
     let items: Vec<usize> = (section_at + 1..lines.len())
         .take_while(|&i| lines[i].depth > 0)
         .filter(|&i| lines[i].depth == 1)
-        .filter(|&i| app.docker.facts(&lines[i].key).is_some_and(|f| f.size > 0))
+        .filter(|&i| app.dock.facts(&lines[i].key).is_some_and(|f| f.size > 0))
         .collect();
     // The top-level item the cursor is in (or on).
     let cursor_item = (0..=cursor)
@@ -871,7 +865,7 @@ fn graph_data(app: &App) -> GraphData {
     let rows: Vec<Row> = items
         .iter()
         .map(|&i| {
-            let f = &app.docker.analysis.items[&lines[i].key];
+            let f = &app.dock.analysis.items[&lines[i].key];
             Row {
                 name: f.name.clone().into(),
                 path: std::path::PathBuf::new(),
@@ -896,7 +890,7 @@ fn graph_data(app: &App) -> GraphData {
         total: weights.iter().sum(),
         safeties: items
             .iter()
-            .map(|&i| safety_of(&app.docker.analysis.items[&lines[i].key]))
+            .map(|&i| safety_of(&app.dock.analysis.items[&lines[i].key]))
             .collect(),
         marked: items
             .iter()
@@ -1050,7 +1044,7 @@ fn detail_lines_raw(app: &App, width: usize) -> Vec<TextLine<'static>> {
                 return out;
             };
             let layer = app
-                .docker
+                .dock
                 .layers()
                 .and_then(|l| l.get(image))
                 .and_then(|l| l.get(n));
@@ -1089,7 +1083,7 @@ fn detail_lines_raw(app: &App, width: usize) -> Vec<TextLine<'static>> {
         }
         _ => {}
     }
-    let Some(f) = app.docker.facts(&line.key) else {
+    let Some(f) = app.dock.facts(&line.key) else {
         return vec![TextLine::from(Span::styled(fit(&line.key, width, g), dim))];
     };
     let safety = safety_of(f);
@@ -1106,7 +1100,7 @@ fn detail_lines_raw(app: &App, width: usize) -> Vec<TextLine<'static>> {
             dim,
         )));
     }
-    let data = app.docker.data();
+    let data = app.dock.data();
     let holder_names = |f: &ItemFacts| -> Vec<String> {
         f.holders
             .iter()
@@ -1137,7 +1131,7 @@ fn detail_lines_raw(app: &App, width: usize) -> Vec<TextLine<'static>> {
     match f.kind {
         ItemKind::Image => {
             let tags = app
-                .docker
+                .dock
                 .data()
                 .and_then(|d| {
                     d.images
@@ -1177,7 +1171,7 @@ fn detail_lines_raw(app: &App, width: usize) -> Vec<TextLine<'static>> {
                 ));
             }
             let image_id = line.key.strip_prefix("image:").unwrap_or(&line.key);
-            if let Some(ls) = app.docker.layers().and_then(|l| l.get(image_id))
+            if let Some(ls) = app.dock.layers().and_then(|l| l.get(image_id))
                 && !ls.is_empty()
             {
                 let big = ls.iter().max_by_key(|l| l.size);
@@ -1320,7 +1314,7 @@ fn detail_lines_raw(app: &App, width: usize) -> Vec<TextLine<'static>> {
             .needs
             .iter()
             .map(|id| {
-                app.docker
+                app.dock
                     .facts(id)
                     .map_or_else(|| id.clone(), |c| c.name.clone())
             })
@@ -1369,7 +1363,7 @@ fn state_word(s: ContainerState) -> &'static str {
 }
 
 fn image_name(app: &App, image_id: &str) -> String {
-    app.docker
+    app.dock
         .facts(&format!("image:{image_id}"))
         .map_or_else(|| image_id.to_string(), |f| f.name.clone())
 }

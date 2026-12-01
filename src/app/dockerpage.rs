@@ -1,197 +1,65 @@
 //! The Docker page's behaviour on the App: loading in the background,
 //! moving, folding, marking and sorting its list.
 
-use std::collections::BTreeSet;
-
 use super::*;
-use crate::docker::analysis::{
-    ItemKind, Refusal, TRIM_ITEM, blockers, frees_of_set, removal_order,
-};
-use crate::docker::browse::BrowseState;
-use crate::docker::cli::{DockerCli, vm_disk_allocated};
-use crate::docker::model::ItemId;
-use crate::docker::state::DockerLoad;
-use crate::docker::view::{DKind, DSection};
-use crate::docker::vmtools::BrowseSource;
-
-/// Is this key in the shared selection one of Docker's?
-pub fn is_docker_id(id: &str) -> bool {
-    ["image:", "container:", "volume:", "cache:", "vm:"]
-        .iter()
-        .any(|p| id.starts_with(p))
-}
-
-/// More than this many removals of one kind (containers, images, build-cache
-/// records) are shown as a single review row: the review cannot scroll its
-/// commands, and fifty rows would make it impossible to confirm. Volumes are
-/// never folded together: each can hold data, so each is named.
-const COLLAPSE_ABOVE: usize = 4;
-
-/// Fold long runs of the same kind of removal into one row that still runs
-/// every command (`ReviewCommand::group`).
-fn collapse_bulk(items: Vec<(ItemKind, ReviewCommand, String)>) -> Vec<ReviewCommand> {
-    let mut out: Vec<ReviewCommand> = Vec::new();
-    let mut i = 0;
-    while i < items.len() {
-        let kind = items[i].0;
-        let run: Vec<&(ItemKind, ReviewCommand, String)> = items[i..]
-            .iter()
-            .take_while(|(k, _, _)| *k == kind)
-            .collect();
-        i += run.len();
-        let n = run.len();
-        let foldable = matches!(
-            kind,
-            ItemKind::Container | ItemKind::Image | ItemKind::CacheRecord
-        );
-        if !foldable || n <= COLLAPSE_ABOVE {
-            out.extend(run.iter().map(|(_, c, _)| c.clone()));
-            continue;
-        }
-        let mut head = run[0].1.clone();
-        head.up_to = run.iter().map(|(_, c, _)| c.up_to).sum();
-        head.group = run[1..]
-            .iter()
-            .map(|(_, c, _)| (c.id.clone(), c.spec.clone()))
-            .collect();
-        let names = {
-            let first: Vec<&str> = run.iter().take(3).map(|(_, _, n)| n.as_str()).collect();
-            format!("{}{}", first.join(", "), if n > 3 { ", ..." } else { "" })
-        };
-        head.line = match kind {
-            ItemKind::Container => format!("docker container rm: {n} containers ({names})"),
-            ItemKind::Image => format!("docker image rm: {n} images ({names})"),
-            _ => format!("docker builder prune: {n} build-cache records"),
-        };
-        out.push(head);
-    }
-    out
-}
-
-/// A Docker command as the review shows it: without the context flag
-/// (noise) and with long image ids shortened. Only for display: what runs is
-/// the spec itself.
-pub fn display_line(spec: &crate::catalog::CommandSpec) -> String {
-    spec.display()
-        .split(' ')
-        .filter(|w| !w.starts_with("--context="))
-        .map(|w| match w.strip_prefix("sha256:") {
-            Some(hex) if hex.len() > 12 => format!("sha256:{}\u{2026}", &hex[..12]),
-            _ => w.to_string(),
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
+use crate::docker::view::DKind;
 
 impl App {
-    /// Start (or queue) a read of Docker on a thread.
-    pub fn reload_docker(&mut self) {
-        if self.docker.job.pending {
-            self.docker.stale = true;
+    /// Every tick: take in a finished read and build the list from it.
+    pub(super) fn poll_docker(&mut self) {
+        let first = !self.dock.read_once;
+        if !self.session.poll_docker() {
             return;
         }
-        self.docker.stale = false;
-        let runner = Arc::clone(&self.runner);
-        let home = self.policy.home().to_path_buf();
-        let work = Arc::clone(&self.docker.work);
-        work.begin("connecting to Docker", 0);
-        self.docker.job.spawn(move || {
-            let cli = DockerCli::connect(runner, &home)?;
-            let loaded = cli.load(&work)?;
-            let vm_tools = crate::docker::vmtools::is_present(&cli);
-            Ok(DockerLoad {
-                cli,
-                loaded,
-                vm_tools,
-            })
-        });
+        if self.session.dock.load.is_none() {
+            self.docker.lines.clear();
+            self.docker.cursor = 0;
+            self.docker.offset = 0;
+            return;
+        }
+        if first {
+            self.docker.open_first(&self.session.dock);
+        }
+        self.docker_refilter();
     }
 
-    /// Take in a finished read; ask again if one was queued meanwhile.
-    pub(super) fn poll_docker(&mut self) {
-        if self.docker.job.poll() {
-            match self.docker.job.value.take() {
-                Some(Ok(load)) => {
-                    self.docker.accept(load);
-                    self.docker_check_removals();
-                    // Things that no longer exist cannot stay marked.
-                    let analysis = &self.docker.analysis;
-                    self.session.tool_marks.retain(|id| {
-                        !is_docker_id(id)
-                            || analysis.items.contains_key(id)
-                            || id == crate::docker::analysis::TRIM_ITEM
-                    });
-                    self.docker_trim_housekeeping();
-                    self.docker_refilter();
-                    self.marks_changed();
-                }
-                Some(Err(e)) => {
-                    let docker = &mut self.docker;
-                    docker.error = Some(e);
-                    docker.read_once = true;
-                    docker.load = None;
-                    docker.analysis = Default::default();
-                    docker.lines.clear();
-                    docker.cursor = 0;
-                    docker.offset = 0;
-                }
-                None => {}
-            }
-        }
-        if self.docker.stale && !self.docker.job.pending {
-            self.reload_docker();
+    /// `m`: the stopped containers the selected line needs removed first.
+    pub(super) fn docker_mark_needed(&mut self) {
+        if let Some(key) = self.docker.selected().map(|l| l.key.clone()) {
+            self.docker_mark_needed_by(&key);
         }
     }
 
-    /// After a cleanup: if Docker still lists something it was asked to
-    /// remove, say so instead of letting "ok" stand (a prune filter that
-    /// matched nothing, a record an image still holds...).
-    fn docker_check_removals(&mut self) {
-        self.docker.warning = None;
-        let expected = std::mem::take(&mut self.docker_check_gone);
-        let a = &self.docker.analysis;
-        let still: Vec<String> = expected
-            .into_iter()
-            .filter_map(|id| a.items.get(&id).map(|f| f.name.clone()))
-            .collect();
-        if !still.is_empty() {
-            let names: Vec<String> = still
-                .iter()
-                .take(3)
-                .map(|n| crate::docker::model::tidy_command(n))
-                .collect();
-            self.docker.warning = Some(format!(
-                "Docker still lists {} item(s) it was asked to remove: {}{}",
-                still.len(),
-                names.join(", "),
-                if still.len() > 3 { ", ..." } else { "" }
-            ));
-        }
-    }
-
-    /// The Docker items in the shared selection.
-    pub fn docker_marked(&self) -> BTreeSet<ItemId> {
-        self.tool_marks
+    /// The items shown under the section header the cursor is on.
+    fn docker_shown_under_cursor(&self) -> Vec<String> {
+        let start = (self.docker.cursor + 1).min(self.docker.lines.len());
+        self.docker.lines[start..]
             .iter()
-            .filter(|id| is_docker_id(id))
-            .cloned()
+            .take_while(|l| l.depth > 0)
+            .map(|l| l.key.clone())
             .collect()
     }
 
-    /// What everything marked on the Docker page frees inside Docker.
-    pub fn docker_frees(&self) -> Option<u64> {
-        let (data, layers) = (self.docker.data()?, self.docker.layers()?);
-        Some(frees_of_set(
-            &self.docker.analysis,
-            data,
-            layers,
-            &self.docker_marked(),
-        ))
+    /// `b` (or Enter on an image or volume with nothing to unfold): look
+    /// inside the selected line.
+    pub(super) fn docker_browse(&mut self) {
+        let Some(line) = self.docker.selected().cloned() else {
+            return;
+        };
+        if self.open_browse(&line.key, line.kind) {
+            self.goto(Screen::DockerFiles);
+            self.focus = Focus::Main;
+        }
+    }
+
+    pub(super) fn poll_browse(&mut self) {
+        let query = crate::filter::parse(&self.filter.query);
+        self.session.poll_browse(&query);
     }
 
     pub(super) fn docker_refilter(&mut self) {
         let query = crate::filter::parse(&self.filter.query);
-        self.docker.rebuild(&query);
+        self.docker.rebuild(&self.session.dock, &query);
         self.ensure_visible();
     }
 
@@ -288,45 +156,6 @@ impl App {
         }
     }
 
-    /// `m`: mark the stopped containers the selected image or volume needs
-    /// removed first (Docker refuses to remove it otherwise).
-    pub(super) fn docker_mark_needed(&mut self) {
-        let Some(line) = self.docker.selected().cloned() else {
-            return;
-        };
-        let needs: Vec<String> = self
-            .docker
-            .facts(&line.key)
-            .map(|f| f.needs.clone())
-            .unwrap_or_default();
-        let mut changed = 0;
-        let needs_marked = needs.clone();
-        for id in needs {
-            let ok = self.docker.facts(&id).is_some_and(|f| f.removable.is_ok());
-            if ok && self.tool_marks.insert(id) {
-                changed += 1;
-            }
-        }
-        if changed > 0 {
-            self.marks_changed();
-            self.notice = Some(format!(
-                "Marked {changed} container(s) that must go with it"
-            ));
-            return;
-        }
-        // All of them were already marked: pressing `m` again undoes it.
-        let undone = needs_marked
-            .iter()
-            .filter(|id| self.tool_marks.remove(*id))
-            .count();
-        if undone > 0 {
-            self.marks_changed();
-            self.notice = Some(format!("Unmarked {undone} container(s)"));
-        } else {
-            self.notice = Some("Nothing more to mark here".to_string());
-        }
-    }
-
     /// Shift-J / Shift-K: scroll the details pane, never past its ends.
     pub(super) fn docker_scroll_details(&mut self, by: i16) {
         if self.screen != Screen::Docker {
@@ -349,300 +178,19 @@ impl App {
             return;
         };
         match line.kind {
-            DKind::Section(section) => self.mark_docker_section(section),
+            DKind::Section(section) => {
+                let shown = self.docker_shown_under_cursor();
+                self.mark_docker_bulk(section, &shown);
+            }
             DKind::Layer(_) => {
                 self.notice = Some("A layer goes with its image: mark the image".to_string());
             }
             _ => self.toggle_docker_item(&line.key),
         }
     }
-
-    fn has_docker_removals(&self) -> bool {
-        self.docker_marked().iter().any(|id| id != TRIM_ITEM)
-    }
-
-    /// A removal was marked: the VM-disk trim comes along, unless the user
-    /// took it off.
-    fn docker_marks_added(&mut self) {
-        if !self.docker.trim_declined && !self.tool_marks.contains(TRIM_ITEM) {
-            self.tool_marks.insert(TRIM_ITEM.to_string());
-            self.docker.trim_auto = true;
-        }
-    }
-
-    /// With no removal left, a trim that only came along goes too, and the
-    /// user's earlier "no" is forgotten.
-    fn docker_trim_housekeeping(&mut self) {
-        if !self.has_docker_removals() {
-            if self.docker.trim_auto {
-                self.tool_marks.remove(TRIM_ITEM);
-            }
-            self.docker.trim_auto = false;
-            self.docker.trim_declined = false;
-        }
-    }
-
-    /// The VM-disk trim row, marked or unmarked by the user.
-    fn toggle_docker_trim(&mut self) {
-        if self.tool_marks.remove(TRIM_ITEM) {
-            self.docker.trim_declined = self.has_docker_removals();
-            self.docker.trim_auto = false;
-        } else {
-            self.tool_marks.insert(TRIM_ITEM.to_string());
-            self.docker.trim_auto = false;
-            self.docker.trim_declined = false;
-        }
-        self.marks_changed();
-    }
-
-    fn toggle_docker_item(&mut self, key: &str) {
-        if key == TRIM_ITEM {
-            self.toggle_docker_trim();
-            return;
-        }
-        if self.tool_marks.remove(key) {
-            self.docker_trim_housekeeping();
-            self.marks_changed();
-            return;
-        }
-        let Some(facts) = self.docker.facts(key) else {
-            return;
-        };
-        match &facts.removable {
-            Ok(()) => {}
-            Err(Refusal::Running(names)) => {
-                self.notice = Some(format!(
-                    "In use by running container(s): {}. Stop them in Docker first",
-                    names.join(", ")
-                ));
-                return;
-            }
-            Err(Refusal::CacheInUse) => {
-                self.notice = Some("A build is using this cache record right now".to_string());
-                return;
-            }
-        }
-        self.tool_marks.insert(key.to_string());
-        self.docker_marks_added();
-        self.marks_changed();
-    }
-
-    /// The commands that remove what is marked on the Docker page, in the
-    /// order they must run, then (when the trim is marked) the build of our
-    /// helper image if it is missing and the trim itself.
-    pub(super) fn docker_review_commands(&self) -> Vec<ReviewCommand> {
-        let Some(load) = &self.docker.load else {
-            return Vec::new();
-        };
-        let marked = self.docker_marked();
-        if marked.is_empty() {
-            return Vec::new();
-        }
-        let (a, data) = (&self.docker.analysis, &load.loaded.data);
-        let command = |id: String, spec: crate::catalog::CommandSpec, up_to: u64| ReviewCommand {
-            id,
-            tool: "Docker".to_string(),
-            line: display_line(&spec),
-            spec,
-            up_to,
-            path: PathBuf::new(),
-            can_force: false,
-            force: false,
-            group: Vec::new(),
-            warn: None,
-        };
-        let mut out: Vec<(ItemKind, ReviewCommand, String)> = Vec::new();
-        let mut trim = false;
-        for id in removal_order(a, &marked) {
-            if id == TRIM_ITEM {
-                trim = true;
-                continue;
-            }
-            let (Some(spec), Some(facts)) = (
-                crate::docker::remove::removal_spec(&load.cli, data, &id),
-                a.items.get(&id),
-            ) else {
-                continue;
-            };
-            let mut c = command(id.clone(), spec, facts.frees_alone);
-            // Say which one it is: a name or a step, not only an id.
-            let short: String = id
-                .rsplit(':')
-                .next()
-                .unwrap_or("")
-                .chars()
-                .take(12)
-                .collect();
-            match facts.kind {
-                ItemKind::Container => {
-                    c.line = format!("docker container rm {} ({short})", facts.name);
-                }
-                ItemKind::CacheRecord => {
-                    c.line = format!(
-                        "docker builder prune: {} ({short})",
-                        crate::docker::model::tidy_command(&facts.name)
-                    );
-                }
-                _ => {}
-            }
-            out.push((facts.kind, c, facts.name.clone()));
-        }
-        let mut out = collapse_bulk(out);
-        if trim {
-            if !load.vm_tools {
-                out.push(command(
-                    "vm:build".to_string(),
-                    crate::docker::vmtools::build_spec(&load.cli),
-                    0,
-                ));
-            }
-            out.push(command(
-                TRIM_ITEM.to_string(),
-                crate::docker::vmtools::trim_spec(&load.cli),
-                data.vm_allocated.unwrap_or(0).saturating_sub(data.in_use()),
-            ));
-        }
-        out
-    }
-
-    /// What stops the marked Docker items from running: a removal Docker
-    /// would refuse because stopped containers hold the item.
-    pub(super) fn docker_problems(&self) -> Vec<String> {
-        let a = &self.docker.analysis;
-        blockers(a, &self.docker_marked())
-            .into_iter()
-            .map(|(item, missing)| {
-                let name = |id: &String| {
-                    a.items
-                        .get(id)
-                        .map_or_else(|| id.clone(), |f| f.name.clone())
-                };
-                format!(
-                    "{} is held by container(s) {} that are not marked (m marks them)",
-                    name(&item),
-                    missing.iter().map(name).collect::<Vec<_>>().join(", ")
-                )
-            })
-            .collect()
-    }
-
-    /// Remember what the VM disk file takes, just before Docker commands run.
-    pub(super) fn docker_note_vm_before(&mut self, ids: &[String]) {
-        self.docker_vm_before = if ids.iter().any(|id| is_docker_id(id)) {
-            vm_disk_allocated(self.policy.home())
-        } else {
-            None
-        };
-    }
-
-    /// Remember which Docker items the review is about to remove, so the
-    /// next read can say if Docker still lists any of them.
-    pub(super) fn docker_note_expected_gone(&mut self, commands: &[ReviewCommand]) {
-        self.docker_expect_gone = commands
-            .iter()
-            .flat_map(|c| std::iter::once(&c.id).chain(c.group.iter().map(|(id, _)| id)))
-            .filter(|id| is_docker_id(id) && !id.starts_with("vm:"))
-            .cloned()
-            .collect();
-    }
-
-    /// After Docker commands ran: the VM disk file before and after, and a
-    /// fresh read of Docker.
-    pub(super) fn docker_after_commands(&mut self, ran: bool) -> Option<(u64, u64)> {
-        if !ran {
-            return None;
-        }
-        self.docker_check_gone = std::mem::take(&mut self.docker_expect_gone);
-        self.reload_docker();
-        let before = self.docker_vm_before.take()?;
-        Some((before, vm_disk_allocated(self.policy.home()).unwrap_or(0)))
-    }
-
-    /// Mark (or unmark) everything in a section that is safe to take in
-    /// bulk: dangling images and unused build cache. Volumes never are.
-    fn mark_docker_section(&mut self, section: DSection) {
-        match section {
-            DSection::Volumes => {
-                self.notice = Some("Volumes hold data: mark them one at a time".to_string());
-                return;
-            }
-            DSection::VmDisk => {
-                self.notice =
-                    Some("Mark the Shrink VM disk row itself (space on the row)".to_string());
-                return;
-            }
-            _ => {}
-        }
-        let start = self.docker.cursor + 1;
-        let ids: Vec<String> = self.docker.lines[start.min(self.docker.lines.len())..]
-            .iter()
-            .take_while(|l| l.depth > 0)
-            .filter(|l| {
-                self.docker.facts(&l.key).is_some_and(|f| {
-                    f.bulk_ok && matches!(f.kind, ItemKind::Image | ItemKind::CacheRecord)
-                })
-            })
-            .map(|l| l.key.clone())
-            .collect();
-        if ids.is_empty() {
-            self.notice = Some("Nothing here is safe to mark in bulk".to_string());
-            return;
-        }
-        if ids.iter().all(|id| self.tool_marks.contains(id)) {
-            for id in &ids {
-                self.tool_marks.remove(id);
-            }
-            self.docker_trim_housekeeping();
-        } else {
-            self.tool_marks.extend(ids);
-            self.docker_marks_added();
-        }
-        self.marks_changed();
-    }
 }
 
 impl App {
-    /// `b` (or Enter on an image or volume with nothing to unfold): look
-    /// inside it, read-only. Containers cannot be listed without starting
-    /// them, so they are refused.
-    pub(super) fn docker_browse(&mut self) {
-        let Some(line) = self.docker.selected().cloned() else {
-            return;
-        };
-        let name = self
-            .docker
-            .facts(&line.key)
-            .map(|f| f.name.clone())
-            .unwrap_or_default();
-        let (source, label) = match line.kind {
-            DKind::Image => (
-                BrowseSource::Image(line.key.strip_prefix("image:").unwrap_or(&line.key).into()),
-                format!("image {name}"),
-            ),
-            DKind::Volume => (BrowseSource::Volume(name.clone()), format!("volume {name}")),
-            DKind::Container => {
-                self.notice = Some(
-                    "A container cannot be listed without starting it: look inside its image or its volumes"
-                        .to_string(),
-                );
-                return;
-            }
-            _ => {
-                self.notice = Some("Only images and volumes can be looked into".to_string());
-                return;
-            }
-        };
-        let Some(load) = &self.docker.load else {
-            return;
-        };
-        let (cli, ready) = (load.cli.clone(), load.vm_tools);
-        let mut state = BrowseState::new(source, label);
-        state.start(&cli, "/", ready);
-        self.docker.browse = Some(state);
-        self.goto(Screen::DockerFiles);
-        self.focus = Focus::Main;
-    }
-
     /// Esc in the file browser: back to the Docker page (no new read).
     pub(super) fn docker_close_browse(&mut self) {
         if self.screen != Screen::DockerFiles {
@@ -655,19 +203,8 @@ impl App {
         self.docker_refilter();
     }
 
-    fn list_dir(&mut self, dir: &str) {
-        let Some(load) = &self.docker.load else {
-            return;
-        };
-        let (cli, ready) = (load.cli.clone(), load.vm_tools);
-        if let Some(b) = &mut self.docker.browse {
-            let ready = ready || b.listed_once;
-            b.start(&cli, dir, ready);
-        }
-    }
-
     pub(super) fn browse_move(&mut self, delta: i64) {
-        if let Some(b) = &mut self.docker.browse {
+        if let Some(b) = &mut self.dock.browse {
             b.cursor = step(b.cursor, delta, b.shown.len());
         }
         self.ensure_visible();
@@ -676,7 +213,7 @@ impl App {
     /// A click on list row `row`: select it, or open it when it is already
     /// selected.
     pub(super) fn browse_click(&mut self, row: usize) {
-        let Some(b) = &mut self.docker.browse else {
+        let Some(b) = &mut self.dock.browse else {
             return;
         };
         let idx = b.offset + row;
@@ -693,7 +230,7 @@ impl App {
     /// `s` in the file browser: the next sort column.
     pub(super) fn browse_cycle_sort(&mut self) {
         let query = crate::filter::parse(&self.filter.query);
-        if let Some(b) = &mut self.docker.browse {
+        if let Some(b) = &mut self.dock.browse {
             b.cycle_sort(&query);
         }
         self.ensure_visible();
@@ -701,22 +238,15 @@ impl App {
 
     pub(super) fn browse_refilter(&mut self) {
         let query = crate::filter::parse(&self.filter.query);
-        if let Some(b) = &mut self.docker.browse {
+        if let Some(b) = &mut self.dock.browse {
             b.refilter(&query);
         }
         self.ensure_visible();
     }
 
-    pub(super) fn browse_reload(&mut self) {
-        let dir = self.docker.browse.as_ref().map(|b| b.dir.clone());
-        if let Some(dir) = dir {
-            self.list_dir(&dir);
-        }
-    }
-
     /// Open the folder under the cursor (files do nothing).
     pub(super) fn browse_into(&mut self) {
-        let next = self.docker.browse.as_ref().and_then(|b| {
+        let next = self.dock.browse.as_ref().and_then(|b| {
             b.selected()
                 .filter(|e| e.is_dir)
                 .map(|e| b.child_dir(&e.name))
@@ -730,7 +260,7 @@ impl App {
     /// Up one folder; at the top, back to the Docker page.
     pub(super) fn browse_out(&mut self) {
         let up = self
-            .docker
+            .dock
             .browse
             .as_ref()
             .map(|b| (b.dir != "/").then(|| b.parent_dir()));
@@ -741,13 +271,6 @@ impl App {
             }
             Some(None) => self.docker_close_browse(),
             None => {}
-        }
-    }
-
-    pub(super) fn poll_browse(&mut self) {
-        let query = crate::filter::parse(&self.filter.query);
-        if let Some(b) = &mut self.docker.browse {
-            b.poll(&query);
         }
     }
 }
@@ -793,7 +316,7 @@ mod tests {
     fn wait_docker(app: &mut App) {
         for _ in 0..2000 {
             app.update(Action::Tick);
-            if !app.docker.job.pending && !app.docker.stale {
+            if !app.dock.job.pending && !app.dock.stale {
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -815,14 +338,14 @@ mod tests {
         let mut e = env(&[("a.txt", 10)]);
         e.app.runner = healthy();
         e.app.update(Action::GoTo(Screen::Docker));
-        assert!(e.app.docker.job.pending, "the read runs on a thread");
+        assert!(e.app.dock.job.pending, "the read runs on a thread");
         assert!(
             e.app.docker.lines.is_empty(),
             "the first paint does not wait"
         );
         wait_docker(&mut e.app);
         assert!(!e.app.docker.lines.is_empty());
-        assert!(e.app.docker.error.is_none());
+        assert!(e.app.dock.error.is_none());
     }
 
     #[test]
@@ -832,10 +355,10 @@ mod tests {
         e.app.update(Action::GoTo(Screen::Docker));
         e.app.update(Action::GoTo(Screen::Explorer));
         e.app.update(Action::GoTo(Screen::Docker));
-        assert_eq!(e.app.docker.job.spawned, 1);
+        assert_eq!(e.app.dock.job.spawned, 1);
         wait_docker(&mut e.app);
         assert_eq!(
-            e.app.docker.job.spawned, 2,
+            e.app.dock.job.spawned, 2,
             "the second request was remembered and ran once the first landed"
         );
     }
@@ -857,12 +380,12 @@ mod tests {
             Arc::new(FakeRunner::new(&["docker"]).answering(&[("context inspect", CONTEXT)]));
         e.app.update(Action::GoTo(Screen::Docker));
         wait_docker(&mut e.app);
-        assert_eq!(e.app.docker.error, Some(DockerError::NotRunning));
+        assert_eq!(e.app.dock.error, Some(DockerError::NotRunning));
         assert!(e.app.docker.lines.is_empty());
         e.app.runner = healthy();
         e.app.update(Action::Rescan);
         wait_docker(&mut e.app);
-        assert!(e.app.docker.error.is_none());
+        assert!(e.app.dock.error.is_none());
         assert!(!e.app.docker.lines.is_empty());
     }
 
@@ -1199,7 +722,7 @@ mod tests {
     #[test]
     fn a_removal_docker_ignored_is_reported_not_called_ok() {
         let app = removal_run(false);
-        let note = app.docker.warning.clone().unwrap_or_default();
+        let note = app.dock.warning.clone().unwrap_or_default();
         assert!(note.contains("still lists"), "{note:?}");
         assert!(note.contains("old"), "{note:?}");
     }
@@ -1208,13 +731,13 @@ mod tests {
     fn a_removal_that_really_happened_raises_no_alarm() {
         let app = removal_run(true);
         assert!(
-            !app.docker
+            !app.dock
                 .warning
                 .clone()
                 .unwrap_or_default()
                 .contains("still lists"),
             "{:?}",
-            app.docker.warning
+            app.dock.warning
         );
     }
 
@@ -1340,7 +863,7 @@ mod tests {
         assert!(e.app.tool_marks.contains("vm:trim"));
         mark(&mut e.app, "vm:trim");
         assert!(!e.app.tool_marks.contains("vm:trim"));
-        assert!(e.app.docker.trim_declined);
+        assert!(e.app.dock.trim_declined);
     }
 
     #[test]
@@ -1436,14 +959,14 @@ mod tests {
     #[test]
     fn the_docker_list_is_read_again_after_a_cleanup() {
         let mut e = loaded_app();
-        let before = e.app.docker.job.spawned;
+        let before = e.app.dock.job.spawned;
         mark(&mut e.app, "container:c0ffee2");
         e.app.update(Action::OpenReview);
         crate::testutil::show_review(&mut e.app);
         e.app.update(Action::Confirm);
         settle(&mut e.app);
         wait_docker(&mut e.app);
-        assert!(e.app.docker.job.spawned > before);
+        assert!(e.app.dock.job.spawned > before);
     }
 
     #[test]
@@ -1497,7 +1020,7 @@ mod tests {
     fn wait_browse(app: &mut App) {
         for _ in 0..2000 {
             app.update(Action::Tick);
-            if app.docker.browse.as_ref().is_some_and(|b| !b.loading()) {
+            if app.dock.browse.as_ref().is_some_and(|b| !b.loading()) {
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -1506,7 +1029,7 @@ mod tests {
     }
 
     fn browse_names(app: &App) -> Vec<String> {
-        let b = app.docker.browse.as_ref().unwrap();
+        let b = app.dock.browse.as_ref().unwrap();
         b.shown.iter().map(|&i| b.all[i].name.clone()).collect()
     }
 
@@ -1516,14 +1039,14 @@ mod tests {
         cursor_on(&mut e.app, "volume:pgdata");
         e.app.update(Action::Browse);
         assert_eq!(e.app.screen, Screen::DockerFiles);
-        assert!(e.app.docker.browse.as_ref().unwrap().loading());
+        assert!(e.app.dock.browse.as_ref().unwrap().loading());
         wait_browse(&mut e.app);
         assert_eq!(
             browse_names(&e.app),
             ["sub", "b.txt", "a.txt"],
             "biggest first, like the Explorer"
         );
-        let b = e.app.docker.browse.as_ref().unwrap();
+        let b = e.app.dock.browse.as_ref().unwrap();
         assert_eq!(b.dir, "/");
         assert_eq!(b.all[0].size, 4096);
     }
@@ -1537,15 +1060,15 @@ mod tests {
         e.app.update(Action::Into); // the cursor is on "sub"
         wait_browse(&mut e.app);
         assert_eq!(browse_names(&e.app), ["inner.txt"]);
-        assert_eq!(e.app.docker.browse.as_ref().unwrap().dir, "/sub");
+        assert_eq!(e.app.dock.browse.as_ref().unwrap().dir, "/sub");
         e.app.update(Action::Out);
         wait_browse(&mut e.app);
-        assert_eq!(e.app.docker.browse.as_ref().unwrap().dir, "/");
+        assert_eq!(e.app.dock.browse.as_ref().unwrap().dir, "/");
         assert_eq!(browse_names(&e.app).len(), 3);
         // A file cannot be entered.
         e.app.update(Action::Down);
         e.app.update(Action::Into);
-        assert_eq!(e.app.docker.browse.as_ref().unwrap().dir, "/");
+        assert_eq!(e.app.dock.browse.as_ref().unwrap().dir, "/");
     }
 
     #[test]
@@ -1571,7 +1094,7 @@ mod tests {
             "size again"
         );
         assert_eq!(fake.calls().len(), builds, "re-sorting reads nothing");
-        assert!(!e.app.docker.browse.as_ref().unwrap().loading());
+        assert!(!e.app.dock.browse.as_ref().unwrap().loading());
     }
 
     #[test]
@@ -1582,7 +1105,7 @@ mod tests {
         wait_browse(&mut e.app);
         e.app.update(Action::Down); // b.txt
         e.app.update(Action::CycleSort);
-        let b = e.app.docker.browse.as_ref().unwrap();
+        let b = e.app.dock.browse.as_ref().unwrap();
         assert_eq!(b.selected().unwrap().name, "b.txt");
     }
 
@@ -1590,12 +1113,12 @@ mod tests {
     fn closing_the_browser_returns_to_the_docker_page_without_reading_again() {
         let mut e = loaded_with(browsing_fake());
         cursor_on(&mut e.app, "volume:pgdata");
-        let reads = e.app.docker.job.spawned;
+        let reads = e.app.dock.job.spawned;
         e.app.update(Action::Browse);
         wait_browse(&mut e.app);
         e.app.update(Action::CloseBrowse);
         assert_eq!(e.app.screen, Screen::Docker);
-        assert_eq!(e.app.docker.job.spawned, reads);
+        assert_eq!(e.app.dock.job.spawned, reads);
     }
 
     #[test]
@@ -1668,7 +1191,7 @@ mod tests {
         cursor_on(&mut e.app, "image:sha256:bbb2");
         e.app.update(Action::Browse);
         wait_browse(&mut e.app);
-        let b = e.app.docker.browse.as_ref().unwrap();
+        let b = e.app.dock.browse.as_ref().unwrap();
         assert!(b.error.as_deref().unwrap().contains("no shell"));
         e.app.update(Action::CloseBrowse);
         assert_eq!(e.app.screen, Screen::Docker);

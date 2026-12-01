@@ -20,6 +20,24 @@ pub struct Env {
     pub app: App,
 }
 
+/// A scanned sandbox home and a session over it, with no front end.
+pub fn session(files: &[&str]) -> (TempDir, PathBuf, crate::session::Session) {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let home = base.join("home");
+    for f in files {
+        write(&home.join(f), 4096);
+    }
+    let hold = base.join("hold");
+    let scanner = Scanner::new(2);
+    let root = scanner.scan_root(&home);
+    assert!(scanner.wait_idle(Duration::from_secs(20)), "scan timed out");
+    let policy = Policy::new(&home, &hold);
+    let holding = Holding::open(hold).unwrap();
+    let session = crate::session::Session::new(scanner, root, policy, holding, Accounting::new(0));
+    (dir, home, session)
+}
+
 pub fn write(path: &Path, bytes: usize) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, vec![b'x'; bytes]).unwrap();

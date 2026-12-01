@@ -375,8 +375,8 @@ pub struct App {
     /// What the list build and the tool lookup are doing (for progress bars).
     pub build_work: Arc<Work>,
     pub tools_work: Arc<Work>,
-    /// The Docker page: what was read from Docker and the list shown.
-    pub docker: crate::docker::state::DockerState,
+    /// The Docker list as this front end shows it (the data is `Session::dock`).
+    pub docker: crate::docker::state::DockerPane,
     pub snaps: snappage::SnapState,
     job: Option<DeleteJob>,
     cmd_job: Option<CommandJob>,
@@ -394,12 +394,6 @@ pub struct App {
     job_free_before: u64,
     job_failure: Option<String>,
     quit_after_job: bool,
-    /// What the Docker VM disk file took on the Mac before Docker commands ran.
-    docker_vm_before: Option<u64>,
-    /// Docker items the running review removes, and (once its commands are
-    /// done) the ones the next read must no longer list.
-    docker_expect_gone: Vec<String>,
-    docker_check_gone: Vec<String>,
 }
 
 fn sort_rows(rows: &mut [Row], by: SortBy) {
@@ -493,11 +487,8 @@ impl App {
             targets_stale: false,
             build_work: Work::new(),
             tools_work: Work::new(),
-            docker: crate::docker::state::DockerState::new(),
+            docker: crate::docker::state::DockerPane::new(),
             snaps: snappage::SnapState::new(),
-            docker_vm_before: None,
-            docker_expect_gone: Vec::new(),
-            docker_check_gone: Vec::new(),
             job: None,
             cmd_job: None,
             cmd_ctl: None,
@@ -584,7 +575,7 @@ impl App {
         self.toffset = window(self.tcursor, self.toffset, vis);
         self.docker.offset = window(self.docker.cursor, self.docker.offset, vis);
         self.snaps.offset = window(self.snaps.cursor, self.snaps.offset, vis);
-        if let Some(b) = &mut self.docker.browse {
+        if let Some(b) = &mut self.dock.browse {
             b.offset = window(b.cursor, b.offset, vis);
         }
     }
@@ -2025,12 +2016,12 @@ impl App {
             }
             Screen::DockerFiles
                 if self
-                    .docker
+                    .dock
                     .browse
                     .as_ref()
                     .is_some_and(|b| group < b.shown.len()) =>
             {
-                if let Some(b) = &mut self.docker.browse {
+                if let Some(b) = &mut self.dock.browse {
                     b.cursor = group;
                 }
                 self.ensure_visible();
@@ -2350,7 +2341,7 @@ impl App {
         let mut snapshots_ran = false;
         for (id, _) in std::mem::take(&mut self.pending_commands) {
             self.ran_commands.insert(id.clone());
-            docker_ran |= dockerpage::is_docker_id(&id);
+            docker_ran |= is_docker_id(&id);
             snapshots_ran |= snappage::is_snapshot_id(&id);
             self.tool_marks.remove(&id);
         }

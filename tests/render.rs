@@ -2546,7 +2546,7 @@ fn docker_screen_full(
     e.app.update(Action::GoTo(Screen::Docker));
     for _ in 0..2000 {
         e.app.update(Action::Tick);
-        if !e.app.docker.job.pending {
+        if !e.app.dock.job.pending {
             break;
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -2876,7 +2876,7 @@ fn docker_browsing(mode: GlyphMode, no_listing: bool) -> Env {
     e.app.update(Action::Browse);
     for _ in 0..2000 {
         e.app.update(Action::Tick);
-        if e.app.docker.browse.as_ref().is_some_and(|b| !b.loading()) {
+        if e.app.dock.browse.as_ref().is_some_and(|b| !b.loading()) {
             break;
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -3008,7 +3008,7 @@ fn docker_page_at_the_narrowest_keeps_size_and_frees() {
 #[test]
 fn docker_file_browser_status_line_cleans_folder_names_from_inside_a_volume() {
     let mut e = docker_browsing(GlyphMode::Nerd, false);
-    e.app.docker.browse.as_mut().unwrap().dir = "/evil\u{1b}[31mdir".to_string();
+    e.app.dock.browse.as_mut().unwrap().dir = "/evil\u{1b}[31mdir".to_string();
     let cells = render_cells(&mut e.app, 120, 30);
     assert!(
         cells.iter().all(|c| !c.contains('\u{1b}')),
@@ -3080,12 +3080,12 @@ fn docker_file_browser_graph_click_selects_the_entry() {
         .expect("a box for the biggest entry");
     e.app.update(Action::Down);
     e.app.update(Action::Down);
-    assert_eq!(e.app.docker.browse.as_ref().unwrap().cursor, 2);
+    assert_eq!(e.app.dock.browse.as_ref().unwrap().cursor, 2);
     e.app.update(Action::Click {
         x: rect.x + rect.width / 2,
         y: rect.y + rect.height / 2,
     });
-    assert_eq!(e.app.docker.browse.as_ref().unwrap().cursor, key.0);
+    assert_eq!(e.app.dock.browse.as_ref().unwrap().cursor, key.0);
 }
 
 #[test]

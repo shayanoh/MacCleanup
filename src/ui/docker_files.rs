@@ -33,7 +33,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &mut App) {
             Layout::horizontal([Constraint::Fill(1), Constraint::Percentage(app.graph_pct)])
                 .areas(area);
         render_list(frame, list, app);
-        if let Some(b) = app.docker.browse.as_ref() {
+        if let Some(b) = app.dock.browse.as_ref() {
             let g = app.glyphs;
             let out = graph::render_data(frame, side, &g, app.graph, &graph_data(b), app.hover);
             out.store(app);
@@ -84,7 +84,7 @@ fn graph_data(b: &BrowseState) -> GraphData {
 
 fn render_list(frame: &mut Frame, area: Rect, app: &mut App) {
     let g = app.glyphs;
-    let Some(b) = app.docker.browse.as_ref() else {
+    let Some(b) = app.dock.browse.as_ref() else {
         return;
     };
     let title = format!(
@@ -105,7 +105,7 @@ fn render_list(frame: &mut Frame, area: Rect, app: &mut App) {
     app.layout.list_rows = inner.height - 4 - filter_h;
     app.ensure_visible();
     let width = inner.width as usize;
-    let Some(b) = app.docker.browse.as_ref() else {
+    let Some(b) = app.dock.browse.as_ref() else {
         return;
     };
 

@@ -2,9 +2,11 @@
 //! lists, the dialogs and the work in progress. No terminal and no window
 //! code belongs here (`tests/session_is_ui_free.rs` checks).
 
+mod docker;
 mod marks;
 mod types;
 
+pub use docker::{display_line, is_docker_id};
 pub use types::*;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,6 +24,14 @@ use crate::usage::Usage;
 use crate::volume;
 
 pub struct Session {
+    /// What Docker holds, as last read.
+    pub dock: crate::docker::state::DockerState,
+    /// What the Docker VM disk file took on the Mac before Docker commands ran.
+    pub(crate) docker_vm_before: Option<u64>,
+    /// Docker items the running review removes, and (once its commands are
+    /// done) the ones the next read must no longer list.
+    pub(crate) docker_expect_gone: Vec<String>,
+    pub(crate) docker_check_gone: Vec<String>,
     /// The folder the scan started at (replaced by a rescan of everything).
     pub root: Arc<Node>,
     pub scanner: Scanner,
@@ -64,6 +74,10 @@ impl Session {
         accounting.set_pending(holding.total().unwrap_or_default());
         let free_now = volume::free_space(&root.path).unwrap_or(0);
         let mut session = Session {
+            dock: crate::docker::state::DockerState::new(),
+            docker_vm_before: None,
+            docker_expect_gone: Vec::new(),
+            docker_check_gone: Vec::new(),
             root,
             scanner,
             policy: Arc::new(policy),

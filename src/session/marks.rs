@@ -622,34 +622,11 @@ fn outermost(mut nodes: Vec<Arc<Node>>) -> Vec<Arc<Node>> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
-    use tempfile::TempDir;
-
     use super::*;
-    use crate::accounting::Accounting;
-    use crate::safety::{Policy, Safety};
-    use crate::scan::{Row, Scanner};
-    use crate::softdelete::Holding;
+    use crate::safety::Safety;
+    use crate::scan::Row;
     use crate::targets::{Group, RowKind};
-
-    /// A scanned sandbox home and a session over it, with no front end.
-    fn session(files: &[&str]) -> (TempDir, PathBuf, Session) {
-        let dir = tempfile::tempdir().unwrap();
-        let base = dir.path().canonicalize().unwrap();
-        let home = base.join("home");
-        for f in files {
-            crate::testutil::write(&home.join(f), 4096);
-        }
-        let hold = base.join("hold");
-        let scanner = Scanner::new(2);
-        let root = scanner.scan_root(&home);
-        assert!(scanner.wait_idle(Duration::from_secs(20)));
-        let policy = Policy::new(&home, &hold);
-        let holding = Holding::open(hold).unwrap();
-        let session = Session::new(scanner, root, policy, holding, Accounting::new(0));
-        (dir, home, session)
-    }
+    use crate::testutil::session;
 
     fn folder_row(path: &Path) -> TRow {
         TRow {
