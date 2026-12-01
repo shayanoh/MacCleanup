@@ -42,7 +42,7 @@ impl std::ops::DerefMut for App {
     }
 }
 
-pub mod snappage;
+mod snappage;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Focus {
@@ -377,7 +377,9 @@ pub struct App {
     pub tools_work: Arc<Work>,
     /// The Docker list as this front end shows it (the data is `Session::dock`).
     pub docker: crate::docker::state::DockerPane,
-    pub snaps: snappage::SnapState,
+    /// The selected row and scroll of the Time Machine list.
+    pub snap_cursor: usize,
+    pub snap_offset: usize,
     job: Option<DeleteJob>,
     cmd_job: Option<CommandJob>,
     /// The running command's output and cancel switch.
@@ -488,7 +490,8 @@ impl App {
             build_work: Work::new(),
             tools_work: Work::new(),
             docker: crate::docker::state::DockerPane::new(),
-            snaps: snappage::SnapState::new(),
+            snap_cursor: 0,
+            snap_offset: 0,
             job: None,
             cmd_job: None,
             cmd_ctl: None,
@@ -574,7 +577,7 @@ impl App {
         self.held_offset = window(self.held_cursor, self.held_offset, vis);
         self.toffset = window(self.tcursor, self.toffset, vis);
         self.docker.offset = window(self.docker.cursor, self.docker.offset, vis);
-        self.snaps.offset = window(self.snaps.cursor, self.snaps.offset, vis);
+        self.snap_offset = window(self.snap_cursor, self.snap_offset, vis);
         if let Some(b) = &mut self.dock.browse {
             b.offset = window(b.cursor, b.offset, vis);
         }
@@ -2342,7 +2345,7 @@ impl App {
         for (id, _) in std::mem::take(&mut self.pending_commands) {
             self.ran_commands.insert(id.clone());
             docker_ran |= is_docker_id(&id);
-            snapshots_ran |= snappage::is_snapshot_id(&id);
+            snapshots_ran |= is_snapshot_id(&id);
             self.tool_marks.remove(&id);
         }
         // The folders the commands cleaned changed on disk: scan them again

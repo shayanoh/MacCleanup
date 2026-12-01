@@ -4,9 +4,11 @@
 
 mod docker;
 mod marks;
+mod snapshots;
 mod types;
 
 pub use docker::{display_line, is_docker_id};
+pub use snapshots::{Measured, SnapState, is_snapshot_id};
 pub use types::*;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,6 +26,8 @@ use crate::usage::Usage;
 use crate::volume;
 
 pub struct Session {
+    /// The local Time Machine snapshots and what is known about them.
+    pub snaps: SnapState,
     /// What Docker holds, as last read.
     pub dock: crate::docker::state::DockerState,
     /// What the Docker VM disk file took on the Mac before Docker commands ran.
@@ -74,6 +78,7 @@ impl Session {
         accounting.set_pending(holding.total().unwrap_or_default());
         let free_now = volume::free_space(&root.path).unwrap_or(0);
         let mut session = Session {
+            snaps: SnapState::new(),
             dock: crate::docker::state::DockerState::new(),
             docker_vm_before: None,
             docker_expect_gone: Vec::new(),

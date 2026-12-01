@@ -166,11 +166,11 @@ pub fn render(frame: &mut Frame, area: Rect, app: &mut App) {
         );
     } else {
         // Row 0 is the heading, row n the n-th snapshot.
-        let start = app.snaps.offset.min(app.snaps.rows());
+        let start = app.snap_offset.min(app.snaps.rows());
         let end = (start + list.height as usize).min(app.snaps.rows());
         let lines: Vec<Line> = (start..end)
             .map(|row| {
-                let selected = row == app.snaps.cursor;
+                let selected = row == app.snap_cursor;
                 let line = if row == 0 {
                     heading_line(app, width, selected)
                 } else {
