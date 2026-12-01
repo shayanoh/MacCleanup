@@ -26,9 +26,6 @@ Left from its review and build, to handle in phase 2 or later:
   handled (the TUI passes the current id, so its stale-id check does nothing).
 - `toggle_target` trusts the `Page` it is given; the bridge passes the page it
   shows.
-- `manifest.lock` is opened for writing even to read: a read-only
-  ToBeDeleted, or a lock file left by a `sudo` run, now stops the app from
-  starting, and a later failure shows ToBeDeleted as empty.
 - A marked file whose size a command changed is re-sized after the set-wise
   figure was recalculated; the figure can lag until the next mark change.
 - `BrowseState` keeps its sort and cursor in the session; list sort and folds

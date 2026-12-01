@@ -169,7 +169,9 @@ impl Holding {
             dir,
             lock: Mutex::new(()),
         };
-        {
+        // Only a missing manifest needs the write lock; an existing one is
+        // read-only safe (a read-only folder must not stop the app).
+        if !holding.manifest_path().exists() {
             let _g = holding.guard()?;
             if !holding.manifest_path().exists() {
                 holding.write_manifest(&[])?;
@@ -197,6 +199,22 @@ impl Holding {
             _file: file,
             _thread: thread,
         })
+    }
+
+    /// Shared lock for readers, which need no write access. `None` when the
+    /// lock file was never created: nobody can be writing under it.
+    fn guard_read(&self) -> io::Result<Option<ManifestGuard<'_>>> {
+        let thread = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let file = match fs::File::open(self.dir.join("manifest.lock")) {
+            Ok(f) => f,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        file.lock_shared()?;
+        Ok(Some(ManifestGuard {
+            _file: file,
+            _thread: thread,
+        }))
     }
 
     fn manifest_path(&self) -> PathBuf {
@@ -320,7 +338,7 @@ impl Holding {
     }
 
     pub fn list(&self) -> io::Result<Vec<HeldItem>> {
-        let _g = self.guard()?;
+        let _g = self.guard_read()?;
         self.read_manifest()
     }
 
@@ -475,6 +493,60 @@ mod tests {
             fs::read_dir(s.holding.dir().join("items")).unwrap().count(),
             0
         );
+    }
+
+    /// Makes `dir` read-only (and its lock file); puts it back on drop.
+    fn make_read_only(dir: &Path) -> impl Drop + use<> {
+        use std::os::unix::fs::PermissionsExt;
+        struct Restore(PathBuf);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+                let _ = fs::set_permissions(
+                    self.0.join("manifest.lock"),
+                    fs::Permissions::from_mode(0o644),
+                );
+            }
+        }
+        fs::set_permissions(dir.join("manifest.lock"), fs::Permissions::from_mode(0o444)).unwrap();
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o555)).unwrap();
+        Restore(dir.to_path_buf())
+    }
+
+    #[test]
+    fn read_only_holding_still_lists() {
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root ignores permissions
+        }
+        let s = sandbox();
+        let file = s.home.join("a");
+        write(&file, "hello");
+        s.holding
+            .move_in(&s.policy, &file, Usage::new(5, 5))
+            .unwrap();
+        let dir = s.holding.dir().to_path_buf();
+        let _restore = make_read_only(&dir);
+        let h = Holding::open(dir).unwrap();
+        assert_eq!(h.list().unwrap().len(), 1);
+        assert_eq!(h.total().unwrap().size, 5);
+    }
+
+    #[test]
+    fn read_only_holding_refuses_a_move() {
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let s = sandbox();
+        let file = s.home.join("keep");
+        write(&file, "x");
+        let dir = s.holding.dir().to_path_buf();
+        // the lock file must exist for the chmod; a first list creates it
+        drop(s.holding.guard().unwrap());
+        let _restore = make_read_only(&dir);
+        let h = Holding::open(dir).unwrap();
+        let got = h.move_in(&s.policy, &file, Usage::default());
+        assert!(got.is_err(), "{got:?}");
+        assert!(file.exists());
     }
 
     #[test]
