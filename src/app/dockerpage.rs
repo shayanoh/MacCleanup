@@ -5,12 +5,8 @@ use super::*;
 use crate::docker::view::DKind;
 
 impl App {
-    /// Every tick: take in a finished read and build the list from it.
-    pub(super) fn poll_docker(&mut self) {
-        let first = !self.dock.read_once;
-        if !self.session.poll_docker() {
-            return;
-        }
+    /// What Docker holds changed: build the list again.
+    pub(super) fn docker_changed(&mut self, first: bool) {
         if self.session.dock.load.is_none() {
             self.docker.lines.clear();
             self.docker.cursor = 0;

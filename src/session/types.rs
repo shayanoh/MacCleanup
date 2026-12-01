@@ -1,11 +1,12 @@
 //! Plain data both front ends show.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use crate::catalog::CommandSpec;
 use crate::jobs::Phase;
 use crate::safety::Safety;
-use crate::scan::{Row, Space};
+use crate::scan::{Node, Row, Space};
 use crate::usage::Usage;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -311,5 +312,41 @@ pub fn cmp_rows(by: SortBy, a: &Row, b: &Row) -> std::cmp::Ordering {
             .to_string_lossy()
             .to_lowercase()
             .cmp(&b.name.to_string_lossy().to_lowercase()),
+    }
+}
+
+/// What `Session::poll` (or an action) changed, for a front end to catch up.
+#[derive(Clone)]
+pub enum Change {
+    /// This folder left the scan tree.
+    Gone(PathBuf),
+    /// This folder was scanned again: here is its new subtree.
+    Replaced(Arc<Node>),
+    /// Folder listings may differ.
+    Rows,
+    /// `targets` was replaced.
+    List,
+    /// ToBeDeleted was read again.
+    Held,
+    /// What Docker holds was read again.
+    Docker,
+    /// The snapshots were read again.
+    Snapshots,
+    /// Look up again what shares data with the selected row.
+    Holders,
+}
+
+impl std::fmt::Debug for Change {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Change::Gone(p) => write!(f, "Gone({p:?})"),
+            Change::Replaced(n) => write!(f, "Replaced({:?})", n.path),
+            Change::Rows => f.write_str("Rows"),
+            Change::List => f.write_str("List"),
+            Change::Held => f.write_str("Held"),
+            Change::Docker => f.write_str("Docker"),
+            Change::Snapshots => f.write_str("Snapshots"),
+            Change::Holders => f.write_str("Holders"),
+        }
     }
 }

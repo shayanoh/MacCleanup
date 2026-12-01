@@ -3,12 +3,17 @@
 //! code belongs here (`tests/session_is_ui_free.rs` checks).
 
 mod docker;
+mod flow;
 mod lists;
 mod marks;
+mod poll;
 mod snapshots;
 mod types;
 
 pub use docker::{display_line, is_docker_id};
+pub(crate) use flow::Refresh;
+#[cfg(test)]
+pub(crate) use flow::shell_quote;
 pub use snapshots::{Measured, SnapState, is_snapshot_id};
 pub use types::*;
 
@@ -21,15 +26,38 @@ use crate::bg::{Latest, Work};
 use crate::catalog::ToolEntry;
 use crate::catalog::appsdata::AppsInput;
 use crate::catalog::runtimes::RuntimeEntry;
-use crate::catalog::{CommandRunner, SystemRunner};
+use crate::catalog::{CommandRunner, CommandSpec, RunControl, SystemRunner};
+use crate::jobs::{CommandJob, DeleteJob, DeleteMode};
 use crate::safety::Policy;
 use crate::scan::{Node, Scanner};
-use crate::softdelete::Holding;
+use crate::softdelete::{HeldItem, Holding};
 use crate::targets::Targets;
 use crate::usage::Usage;
 use crate::volume;
 
 pub struct Session {
+    /// What changed since a front end last asked.
+    pub(crate) changes: Vec<Change>,
+    pub held: Vec<HeldItem>,
+    pub(crate) job: Option<DeleteJob>,
+    /// Items outside home that the last job could not move, and their sizes.
+    pub(crate) job_failed: Vec<PathBuf>,
+    pub(crate) job_usage: std::collections::HashMap<PathBuf, Usage>,
+    pub(crate) job_mode: DeleteMode,
+    pub(crate) job_free_before: u64,
+    pub(crate) job_failure: Option<String>,
+    pub(crate) quit_after_job: bool,
+    pub(crate) cmd_job: Option<CommandJob>,
+    /// The running command's output and cancel switch.
+    pub(crate) cmd_ctl: Option<Arc<RunControl>>,
+    /// What the commands in `pending_commands` were in the review.
+    pub(crate) pending_meta: Vec<ReviewCommand>,
+    /// Ids and commands waiting to run (or running) after the moves.
+    pub(crate) pending_commands: Vec<(String, CommandSpec)>,
+    pub(crate) cmd_outcomes: Vec<CommandOutcome>,
+    pub(crate) last_moves: (Usage, Usage, usize),
+    /// Cleanups waiting to be reflected in the scan, one at a time.
+    pub(crate) refresh_queue: std::collections::VecDeque<Refresh>,
     /// The screen a front end last showed.
     pub screen_shown: Screen,
     /// The order a new list build is put in (set by the front end).
@@ -118,6 +146,22 @@ impl Session {
         let free_now = volume::free_space(&root.path).unwrap_or(0);
         let apps_roots = crate::catalog::appsdata::default_roots(policy.home());
         let mut session = Session {
+            changes: Vec::new(),
+            held: Vec::new(),
+            job: None,
+            job_failed: Vec::new(),
+            job_usage: std::collections::HashMap::new(),
+            job_mode: DeleteMode::SoftOnly,
+            job_free_before: 0,
+            job_failure: None,
+            quit_after_job: false,
+            cmd_job: None,
+            cmd_ctl: None,
+            pending_meta: Vec::new(),
+            pending_commands: Vec::new(),
+            cmd_outcomes: Vec::new(),
+            last_moves: (Usage::default(), Usage::default(), 0),
+            refresh_queue: std::collections::VecDeque::new(),
             screen_shown: Screen::Home,
             list_sort: SortBy::Disk,
             tool_entries: Vec::new(),

@@ -4,12 +4,8 @@
 use super::*;
 
 impl App {
-    /// Every tick: take in a finished read and keep the cursor on the list.
-    pub(super) fn poll_snapshots(&mut self) {
-        let first = !self.snaps.loaded;
-        if !self.session.poll_snapshots() {
-            return;
-        }
+    /// The snapshots were read again: keep the cursor on the list.
+    pub(super) fn snapshots_changed(&mut self, first: bool) {
         // The first read puts the cursor on the first snapshot, not the heading.
         if first && !self.snaps.items.is_empty() {
             self.snap_cursor = 1;

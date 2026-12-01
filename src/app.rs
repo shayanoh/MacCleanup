@@ -5,14 +5,12 @@ use ratatui::layout::Rect;
 
 use crate::accounting::Accounting;
 use crate::anim::Smooth;
-use crate::catalog::{CommandRunner, CommandSpec, RunControl, is_lock_wait};
+use crate::catalog::CommandRunner;
 use crate::filter;
-use crate::fmt::both_usage;
 use crate::glyphs::Glyphs;
-use crate::jobs::{CommandEvent, CommandJob, DeleteEvent, DeleteJob, DeleteMode, Phase};
 use crate::safety::Policy;
-use crate::scan::{Node, Row, Scanner, Space, file_space, locate};
-use crate::softdelete::{HeldItem, Holding};
+use crate::scan::{Node, Row, Scanner, Space, file_space};
+use crate::softdelete::Holding;
 use crate::targets::{Line, TRow};
 use crate::usage::Usage;
 use crate::volume;
@@ -233,11 +231,6 @@ impl FilterState {
     }
 }
 
-/// `'text'` for a POSIX shell, whatever the text holds.
-fn shell_quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "'\\''"))
-}
-
 /// Where the selected row's disk space would go.
 #[derive(Clone, Debug)]
 pub struct Detail {
@@ -245,15 +238,6 @@ pub struct Detail {
     pub space: Space,
     /// False while the folder is still being scanned (numbers still growing).
     pub complete: bool,
-}
-
-/// Something that changed on disk after a cleanup, to be reflected in the scan.
-#[derive(Clone, Debug)]
-enum Refresh {
-    /// Moved away or deleted: drop it from the tree and every total.
-    Gone(PathBuf),
-    /// Still there but its contents changed (a command ran): scan it again.
-    Changed(PathBuf),
 }
 
 pub struct App {
@@ -279,7 +263,6 @@ pub struct App {
     dialog_kind: Option<std::mem::Discriminant<Dialog>>,
     /// Directories entered so far; the last one is the one being shown.
     pub stack: Vec<Arc<Node>>,
-    pub held: Vec<HeldItem>,
     pub held_cursor: usize,
     pub held_offset: usize,
     /// `free_now` glided toward, for the animated gauge.
@@ -311,30 +294,11 @@ pub struct App {
     pub tlines: Vec<Line>,
     pub tcursor: usize,
     pub toffset: usize,
-    /// Items outside home that the last job could not move, and their sizes.
-    job_failed: Vec<PathBuf>,
-    job_usage: std::collections::HashMap<PathBuf, Usage>,
     /// The Docker list as this front end shows it (the data is `Session::dock`).
     pub docker: crate::docker::state::DockerPane,
     /// The selected row and scroll of the Time Machine list.
     pub snap_cursor: usize,
     pub snap_offset: usize,
-    job: Option<DeleteJob>,
-    cmd_job: Option<CommandJob>,
-    /// The running command's output and cancel switch.
-    cmd_ctl: Option<Arc<RunControl>>,
-    /// What the commands in `pending_commands` were in the review.
-    pending_meta: Vec<ReviewCommand>,
-    /// Cleanups waiting to be reflected in the scan, one at a time.
-    refresh_queue: std::collections::VecDeque<Refresh>,
-    /// Ids and commands waiting to run (or running) after the moves.
-    pending_commands: Vec<(String, CommandSpec)>,
-    cmd_outcomes: Vec<CommandOutcome>,
-    last_moves: (Usage, Usage, usize),
-    job_mode: DeleteMode,
-    job_free_before: u64,
-    job_failure: Option<String>,
-    quit_after_job: bool,
 }
 
 fn sort_rows(rows: &mut [Row], by: SortBy) {
@@ -384,7 +348,6 @@ impl App {
             dialog_since: 0,
             dialog_kind: None,
             stack: vec![root],
-            held: Vec::new(),
             held_cursor: 0,
             held_offset: 0,
             free_shown: Smooth::new(free_now as f64),
@@ -406,23 +369,9 @@ impl App {
             tlines: Vec::new(),
             tcursor: 0,
             toffset: 0,
-            job_failed: Vec::new(),
-            job_usage: std::collections::HashMap::new(),
             docker: crate::docker::state::DockerPane::new(),
             snap_cursor: 0,
             snap_offset: 0,
-            job: None,
-            cmd_job: None,
-            cmd_ctl: None,
-            pending_meta: Vec::new(),
-            refresh_queue: std::collections::VecDeque::new(),
-            pending_commands: Vec::new(),
-            cmd_outcomes: Vec::new(),
-            last_moves: (Usage::default(), Usage::default(), 0),
-            job_mode: DeleteMode::SoftOnly,
-            job_free_before: 0,
-            job_failure: None,
-            quit_after_job: false,
         };
         app.refresh_rows();
         app.refresh_held();
@@ -668,14 +617,9 @@ impl App {
         }
     }
 
-    pub fn refresh_held(&mut self) {
-        self.held = self.holding.list().unwrap_or_default();
-        self.held_cursor = self.held_cursor.min(self.held.len().saturating_sub(1));
-        self.ensure_visible();
-    }
-
     pub fn update(&mut self, action: Action) {
         self.apply(action);
+        self.catch_up();
         // A new kind of dialog starts its own grow-in animation.
         let kind = self.dialog.as_ref().map(std::mem::discriminant);
         if kind != self.dialog_kind {
@@ -710,42 +654,21 @@ impl App {
             Action::ManualCopy => self.manual_copy(),
             Action::ManualRan => self.manual_ran(),
             Action::Confirm => {
-                self.confirm(self.dialog_id, Consent::Explicit);
+                let id = self.dialog_id;
+                self.confirm(id, Consent::Explicit);
             }
             Action::ConfirmDefault => {
-                self.confirm(self.dialog_id, Consent::DefaultKey);
+                let id = self.dialog_id;
+                self.confirm(id, Consent::DefaultKey);
             }
-            Action::ConfirmIrreversible => match self.dialog.take() {
-                Some(Dialog::Review(r)) => {
-                    self.open_dialog(Dialog::Irreversible(r));
-                }
-                other => self.dialog = other,
-            },
-            Action::ToggleForce => {
-                if let Some(Dialog::Review(r)) = &mut self.dialog {
-                    for c in r.commands.iter_mut().filter(|c| c.can_force) {
-                        c.force = !c.force;
-                        c.refresh_line();
-                    }
-                }
+            Action::ConfirmIrreversible => {
+                let id = self.dialog_id;
+                self.to_irreversible(id);
             }
+            Action::ToggleForce => self.toggle_force(),
             Action::RetryForced => {
-                // Run the lock-blocked commands again, forced. It goes
-                // through the review like anything else, so it needs a `y`.
-                if let Some(Dialog::Finish(f)) = &self.dialog
-                    && !f.retry.is_empty()
-                {
-                    let commands = f.retry.clone();
-                    self.review_scroll = 0;
-                    self.review_seen_end = false;
-                    self.open_dialog(Dialog::Review(Review {
-                        items: Vec::new(),
-                        commands,
-                        total: Usage::default(),
-                        space_ready: true,
-                        space: Space::default(),
-                        problems: Vec::new(),
-                    }));
+                if self.retry_forced() {
+                    self.reset_review_scroll();
                 }
             }
             Action::ReviewHeld => {
@@ -846,74 +769,10 @@ impl App {
             Action::Click { x, y } => self.click(x, y),
             Action::Hover { .. } => {}
             Action::RestoreSelected => self.restore_selected(),
-            Action::DeleteSelectedForever => self.ask_delete_forever(),
-            Action::EmptyAll => self.ask_empty_all(),
+            Action::DeleteSelectedForever => self.ask_selected_forever(),
+            Action::EmptyAll if self.screen == Screen::Holding => self.session.ask_empty_all(),
+            Action::EmptyAll => {}
         }
-    }
-
-    /// Reflect finished cleanups in the scan, one step per tick: what is gone
-    /// leaves the tree at once; what changed is scanned again (one folder at a
-    /// time, since a scan is running while it happens).
-    fn process_refresh(&mut self) {
-        if self.refresh_queue.is_empty() || !self.scanner.is_idle() {
-            return;
-        }
-        let mut changed = false;
-        while let Some(item) = self.refresh_queue.pop_front() {
-            match item {
-                Refresh::Gone(p) => changed |= self.forget_path(&p),
-                Refresh::Changed(p) => {
-                    if std::fs::symlink_metadata(&p).is_err() {
-                        changed |= self.forget_path(&p);
-                        continue;
-                    }
-                    let Some(node) = locate(&self.stack[0], &p) else {
-                        continue;
-                    };
-                    if node.path == self.stack[0].path {
-                        continue; // the whole scan root: that is a rescan (R)
-                    }
-                    if let Some(fresh) = self.scanner.rescan_dir(&node) {
-                        // Anyone looking inside the old subtree sees the new one.
-                        if let Some(i) = self.stack.iter().position(|n| n.path == fresh.path) {
-                            self.stack[i] = Arc::clone(&fresh);
-                            self.stack.truncate(i + 1);
-                        }
-                        changed = true;
-                        break; // a scan is running now; the rest waits for it
-                    }
-                }
-            }
-        }
-        if changed {
-            self.scan_epoch += 1;
-            self.targets_synced = false;
-            self.holders_key = None;
-            self.refresh_rows();
-            self.marks_changed();
-        }
-    }
-
-    /// A path that is gone: leave the tree. A file is not in the tree, so its
-    /// folder is counted again instead.
-    fn forget_path(&mut self, path: &Path) -> bool {
-        if let Some(node) = locate(&self.stack[0], path) {
-            if node.path == self.stack[0].path {
-                return false;
-            }
-            // Someone inside the folder is moved out to its parent.
-            if let Some(i) = self.stack.iter().position(|n| n.path == node.path) {
-                self.stack.truncate(i);
-            }
-            return self.scanner.forget_dir(&node);
-        }
-        if let Some(parent) = path.parent()
-            && locate(&self.stack[0], parent).is_some()
-        {
-            self.refresh_queue
-                .push_back(Refresh::Changed(parent.to_path_buf()));
-        }
-        false
     }
 
     /// Scroll the review's item list (never past the last full page).
@@ -940,83 +799,20 @@ impl App {
         }
     }
 
-    /// What the running tool command is doing, for the Working dialog.
-    pub fn command_status(&self) -> Option<CommandStatus> {
-        let ctl = self.cmd_ctl.as_ref()?;
-        Some(CommandStatus {
-            elapsed: ctl.elapsed(),
-            last_line: ctl.last_line(),
-            cancelling: ctl.cancelled(),
-        })
-    }
-
-    /// Quitting while a delete is running would kill it half-way, so wait
-    /// for it to finish first.
-    fn request_quit(&mut self) {
-        if self.cmd_job.is_some() && self.job.is_none() {
-            // A tool command is stoppable: stop it, then quit.
-            if let Some(ctl) = &self.cmd_ctl {
-                ctl.cancel();
-            }
-            self.quit_after_job = true;
-            self.notice = Some("Stopping the command before quitting...".to_string());
-        } else if self.job.is_some() || self.cmd_job.is_some() {
-            self.quit_after_job = true;
-            self.notice = Some("Finishing the delete before quitting...".to_string());
-        } else if matches!(self.dialog, Some(Dialog::QuitWarning(_))) || self.held.is_empty() {
-            // Nothing waiting in ToBeDeleted, or the user asked twice.
-            self.should_quit = true;
-        } else {
-            let warning = QuitWarning {
-                count: self.held.len(),
-                usage: self.held.iter().map(HeldItem::usage).sum(),
-            };
-            self.open_dialog(Dialog::QuitWarning(warning));
-        }
-    }
-
+    /// One tick: let the session work, then catch the screen up.
     fn on_tick(&mut self) {
-        self.tick += 1;
-        self.poll_job();
-        self.poll_commands();
+        // What the views need from before the data changes.
+        let keep = self.sel_of(self.tcursor);
+        let first_docker = !self.dock.read_once;
+        let first_snaps = !self.snaps.loaded;
+        self.session.list_sort = self.sort;
+        let changes = self.session.poll();
+        self.apply_changes(changes, keep, first_docker, first_snaps);
+        self.poll_browse();
         if self.animations {
             self.free_shown.step(self.free_now as f64, 0.15);
         } else {
             self.free_shown = Smooth::new(self.free_now as f64);
-        }
-        if self.tick.is_multiple_of(20) {
-            self.refresh_free();
-        }
-        self.poll_discovery();
-        self.poll_apps();
-        self.process_refresh();
-        self.poll_targets();
-        self.poll_docker();
-        self.poll_snapshots();
-        self.poll_browse();
-        if self.set_space.poll() || !self.set_space.pending {
-            // A review opened while the numbers were being worked out.
-            if let (Some(Dialog::Review(r)), Some(j)) =
-                (&mut self.session.dialog, self.session.set_space.value)
-                && !r.space_ready
-                && !self.session.set_space.pending
-            {
-                r.space = j.base;
-                r.space_ready = true;
-            }
-        }
-        self.holders.poll();
-        if self.scanner.is_idle() && !self.set_exact && !self.set_space.pending {
-            // The scan finished since the numbers were worked out: redo them.
-            self.marks_changed();
-            self.holders_key = None;
-            self.request_holders();
-        }
-        if self.on_targets() {
-            let idle = self.scanner.is_idle();
-            if (!idle && self.tick.is_multiple_of(10)) || (idle && !self.targets_synced) {
-                self.rebuild_targets();
-            }
         }
         if self.screen == Screen::Explorer {
             let done = self.current().is_done();
@@ -1027,143 +823,114 @@ impl App {
         }
     }
 
-    fn cancel(&mut self) {
-        // Nothing was moved by hand: give the booked slots back.
-        if let Some(Dialog::Manual(m)) = &self.dialog {
-            for r in &m.slots {
-                self.holding.unreserve(r);
-            }
-        }
-        // A move or a delete cannot be cancelled half-way; a running tool
-        // command can (it is stopped, and the ones after it are skipped).
-        if let Some(Dialog::Deleting(p)) = self.dialog.take() {
-            if p.phase == Phase::Command
-                && let Some(ctl) = &self.cmd_ctl
-            {
-                ctl.cancel();
-                self.notice = Some("Cancelling the command...".to_string());
-            }
-            self.dialog = Some(Dialog::Deleting(p));
-        }
-    }
-
-    /// Say yes to dialog `id`. `false` means it was refused and nothing ran.
-    pub fn confirm(&mut self, id: DialogId, consent: Consent) -> bool {
-        if id != self.dialog_id {
-            return false;
-        }
-        if consent == Consent::DefaultKey {
-            let needs_explicit = match &self.dialog {
-                Some(Dialog::Review(r)) => r.needs_y(),
-                Some(
-                    Dialog::Irreversible(_) | Dialog::ConfirmForever(_) | Dialog::QuitWarning(_),
-                ) => true,
-                _ => false,
-            };
-            if needs_explicit {
-                return false;
-            }
-        }
-        match self.dialog.take() {
-            Some(Dialog::QuitWarning(_)) => self.should_quit = true,
-            Some(Dialog::Review(r)) if !r.problems.is_empty() => {
-                // Docker would refuse part of it: say why, run nothing.
-                self.notice = Some(r.problems[0].clone());
-                self.dialog = Some(Dialog::Review(r));
-                return false;
-            }
-            Some(Dialog::Review(r)) if !r.commands.is_empty() && !self.commands_shown => {
-                // Never run a command that was not on screen: they are at
-                // the end of the list.
-                self.notice = Some(
-                    "Scroll to the end of the list first: the commands are there (End)."
-                        .to_string(),
-                );
-                self.dialog = Some(Dialog::Review(r));
-                return false;
-            }
-            Some(Dialog::Review(r)) => self.run_delete(r, DeleteMode::SoftOnly),
-            Some(Dialog::Irreversible(r)) => self.run_delete(r, DeleteMode::SoftThenEmpty),
-            Some(Dialog::ConfirmForever(t)) => self.run_forever(t),
-            Some(Dialog::Deleting(p)) => {
-                self.dialog = Some(Dialog::Deleting(p));
-                return false;
-            }
-            Some(d @ Dialog::Manual(_)) => {
-                self.dialog = Some(d);
-                return false;
-            }
-            Some(Dialog::Finish(_)) | Some(Dialog::Notice(_)) => {}
-            None => return false,
-        }
-        true
-    }
-
-    /// `c` in the "run it yourself" dialog: put the commands on the clipboard.
-    fn manual_copy(&mut self) {
-        let Some(Dialog::Manual(m)) = &mut self.session.dialog else {
-            return;
-        };
-        let text = m.lines.join("\n");
-        let spec = CommandSpec::new("/usr/bin/pbcopy", &[]).with_stdin(&text);
-        let ok = self.session.runner.run(&spec, &RunControl::new()).ok;
-        m.copied = ok;
-        self.notice = Some(if ok {
-            "Copied the commands".to_string()
-        } else {
-            "Could not copy; select the lines with the mouse".to_string()
-        });
-    }
-
-    /// `r`: the user ran the commands; read everything again.
-    fn manual_ran(&mut self) {
-        if let Some(Dialog::Manual(m)) = &self.dialog {
-            // Slots whose item never arrived are given back.
-            for r in &m.slots {
-                if std::fs::symlink_metadata(&r.payload).is_err() {
-                    self.holding.unreserve(r);
+    fn apply_changes(
+        &mut self,
+        changes: Vec<Change>,
+        keep: Option<LineKey>,
+        first_docker: bool,
+        first_snaps: bool,
+    ) {
+        let mut rows = false;
+        for change in changes {
+            match change {
+                // Someone inside the folder is moved out to its parent.
+                Change::Gone(path) => {
+                    if let Some(i) = self.stack.iter().position(|n| n.path == path) {
+                        self.stack.truncate(i.max(1));
+                    }
                 }
+                // Anyone looking inside the old subtree sees the new one.
+                Change::Replaced(fresh) => {
+                    if let Some(i) = self.stack.iter().position(|n| n.path == fresh.path) {
+                        self.stack[i] = fresh;
+                        self.stack.truncate(i + 1);
+                    }
+                }
+                Change::Rows => rows = true,
+                Change::List => self.rebuild_tlines(keep.clone()),
+                Change::Held => {
+                    self.held_cursor = self.held_cursor.min(self.held.len().saturating_sub(1));
+                    self.ensure_visible();
+                }
+                Change::Docker => self.docker_changed(first_docker),
+                Change::Snapshots => self.snapshots_changed(first_snaps),
+                Change::Holders => self.request_holders(),
             }
-            self.dialog = None;
-            self.refresh_held();
+        }
+        if rows {
+            self.refresh_rows();
+        }
+    }
+
+    /// Apply what the session changed while handling an input.
+    fn catch_up(&mut self) {
+        let changes = self.session.take_changes();
+        if !changes.is_empty() {
+            let keep = self.sel_of(self.tcursor);
+            self.apply_changes(changes, keep, false, false);
+        }
+    }
+
+    /// A review that has just opened starts at its top.
+    fn reset_review_scroll(&mut self) {
+        self.review_scroll = 0;
+        self.review_seen_end = false;
+    }
+
+    fn open_review(&mut self) {
+        if !matches!(
+            self.screen,
+            Screen::Explorer
+                | Screen::Targets
+                | Screen::Runtimes
+                | Screen::Uninstall
+                | Screen::Leftovers
+                | Screen::Docker
+                | Screen::Snapshots
+        ) {
+            return;
+        }
+        let before = self.dialog_id;
+        self.session.open_review();
+        if self.dialog_id != before {
+            self.reset_review_scroll();
+        }
+    }
+
+    fn manual_ran(&mut self) {
+        if self.session.manual_ran() {
+            self.catch_up();
             self.rescan(true);
         }
     }
 
-    /// After a delete: items outside home that could not be moved get their
-    /// exact commands, each against a booked ToBeDeleted slot, so doing it by
-    /// hand keeps the soft delete.
-    fn open_manual(&mut self, reason: String) {
-        let failed = std::mem::take(&mut self.job_failed);
-        let user = crate::elevate::current_user().unwrap_or_default();
-        let (mut slots, mut lines) = (Vec::new(), Vec::new());
-        for path in failed {
-            if std::fs::symlink_metadata(&path).is_err() {
-                continue;
-            }
-            let usage = self.job_usage.get(&path).copied().unwrap_or_default();
-            if let Ok(r) = self.holding.reserve(&self.policy, &path, usage) {
-                lines.push(format!(
-                    "sudo /bin/mv -- {} {}",
-                    shell_quote(&path.to_string_lossy()),
-                    shell_quote(&r.payload.to_string_lossy())
-                ));
-                lines.push(format!(
-                    "sudo /usr/sbin/chown -R {} {}",
-                    shell_quote(&user),
-                    shell_quote(&r.payload.to_string_lossy())
-                ));
-                slots.push(r);
-            }
+    /// The held item under the cursor on the ToBeDeleted screen.
+    fn held_id(&self) -> Option<String> {
+        if self.screen != Screen::Holding {
+            return None;
         }
-        if !slots.is_empty() {
-            self.open_dialog(Dialog::Manual(Manual {
-                reason,
-                lines,
-                copied: false,
-                slots,
-            }));
+        self.held.get(self.held_cursor).map(|i| i.id.clone())
+    }
+
+    fn restore_selected(&mut self) {
+        if let Some(id) = self.held_id() {
+            self.restore(&id);
         }
+    }
+
+    fn ask_selected_forever(&mut self) {
+        match self.held_id() {
+            Some(id) => self.session.ask_delete_forever(&id),
+            None if self.screen == Screen::Holding => {
+                self.notice = Some("ToBeDeleted is empty".to_string());
+            }
+            None => {}
+        }
+    }
+
+    pub fn refresh_held(&mut self) {
+        self.session.refresh_held();
+        self.catch_up();
     }
 
     fn goto(&mut self, screen: Screen) {
@@ -1441,96 +1208,6 @@ impl App {
             Screen::Leftovers => crate::targets::Page::Leftovers,
             _ => crate::targets::Page::Caches,
         }
-    }
-
-    fn open_review(&mut self) {
-        if !matches!(
-            self.screen,
-            Screen::Explorer
-                | Screen::Targets
-                | Screen::Runtimes
-                | Screen::Uninstall
-                | Screen::Leftovers
-                | Screen::Docker
-                | Screen::Snapshots
-        ) {
-            return;
-        }
-        let dropped = self.recheck_app_marks();
-        let commands = self.review_commands();
-        self.review_scroll = 0;
-        self.review_seen_end = false;
-        if self.marks.is_empty() && commands.is_empty() {
-            if dropped == 0 {
-                self.notice = Some("Nothing marked yet. Press space to mark items.".to_string());
-            }
-            return;
-        }
-        let mut items: Vec<ReviewItem> = self
-            .marks
-            .iter()
-            .map(|(path, usage)| ReviewItem {
-                path: path.clone(),
-                usage: *usage,
-                safety: self.policy.classify_real(path),
-                needs_admin: !path.starts_with(self.policy.home())
-                    && path.parent().is_none_or(|p| !crate::elevate::can_write(p)),
-            })
-            .collect();
-        items.sort_by(|a, b| {
-            b.usage
-                .disk
-                .cmp(&a.usage.disk)
-                .then_with(|| a.path.cmp(&b.path))
-        });
-        let total = items.iter().map(|i| i.usage).sum();
-        // The same figure the footer shows, unless it is still being worked out.
-        // (never worked out here: that can take long on a big tree, so a
-        // review opened mid-calculation fills the figure in when it lands).
-        let (space, space_ready) = match (self.set_space.pending, self.set_space.value) {
-            (false, Some(j)) => (j.base, true),
-            _ => (Space::default(), false),
-        };
-        let problems = self.docker_problems();
-        self.open_dialog(Dialog::Review(Review {
-            items,
-            commands,
-            total,
-            space_ready,
-            space,
-            problems,
-        }));
-    }
-
-    /// The marked tool commands, as the review lists them.
-    fn review_commands(&self) -> Vec<ReviewCommand> {
-        self.targets
-            .groups
-            .iter()
-            .flat_map(|g| g.rows.iter().map(move |r| (g, r)))
-            .filter_map(|(g, r)| match &r.kind {
-                crate::targets::RowKind::Command { id, spec, notes }
-                    if self.tool_marks.contains(id)
-                        && !self.marks.keys().any(|m| r.row.path.starts_with(m)) =>
-                {
-                    Some(ReviewCommand {
-                        id: id.clone(),
-                        tool: g.title.clone(),
-                        line: spec.display(),
-                        spec: spec.clone(),
-                        up_to: r.row.frees.unwrap_or(0),
-                        path: r.row.path.clone(),
-                        can_force: spec.can_force(),
-                        force: false,
-                        group: Vec::new(),
-                        warn: notes.warn.clone(),
-                    })
-                }
-                _ => None,
-            })
-            .chain(self.docker_review_commands())
-            .chain(self.snap_review_commands())
-            .collect()
     }
 
     /// Where the selected row's disk space would go (explorer only).
@@ -1827,414 +1504,6 @@ impl App {
     }
 
     // --- soft delete -------------------------------------------------
-
-    /// Start the delete on a background thread and show its progress.
-    fn run_delete(&mut self, review: Review, mode: DeleteMode) {
-        let items: Vec<(PathBuf, Usage)> = review
-            .items
-            .iter()
-            .map(|i| (i.path.clone(), i.usage))
-            .collect();
-        let phases = if mode == DeleteMode::SoftThenEmpty {
-            2
-        } else {
-            1
-        };
-        self.job_mode = mode;
-        self.job_free_before = self.free_now;
-        self.job_failure = None;
-        self.last_moves = (Usage::default(), Usage::default(), 0);
-        self.cmd_outcomes.clear();
-        self.pending_commands = review
-            .commands
-            .iter()
-            .flat_map(|c| {
-                std::iter::once((c.id.clone(), c.effective_spec())).chain(c.group.iter().cloned())
-            })
-            .collect();
-        self.pending_meta = review.commands.clone();
-        let ids: Vec<String> = review.commands.iter().map(|c| c.id.clone()).collect();
-        self.docker_note_vm_before(&ids);
-        self.docker_note_expected_gone(&review.commands);
-        if items.is_empty() {
-            self.start_commands();
-            return;
-        }
-        let items_total: Usage = items.iter().map(|(_, u)| *u).sum();
-        self.open_dialog(Dialog::Deleting(DeleteProgress {
-            done: 0,
-            total: items.len() * phases,
-            usage: Usage::default(),
-            of: (0..phases).fold(Usage::default(), |acc, _| acc + items_total),
-            phase: Phase::Moving,
-            current: PathBuf::new(),
-        }));
-        self.job_failed.clear();
-        self.job_usage = items.iter().cloned().collect();
-        let elevator = Arc::new(crate::elevate::OsascriptElevator {
-            runner: Arc::clone(&self.runner),
-            policy: Arc::clone(&self.policy),
-            items_dir: self.holding.dir().join("items"),
-        });
-        self.job = Some(DeleteJob::start_with(
-            Arc::clone(&self.holding),
-            Arc::clone(&self.policy),
-            items,
-            mode,
-            elevator,
-        ));
-    }
-
-    /// Drain the running job's events: update the progress dialog and, when
-    /// it finishes, record the outcome.
-    fn poll_job(&mut self) {
-        let events = self.job.as_ref().map(DeleteJob::poll).unwrap_or_default();
-        let mut finished = None;
-        for event in events {
-            match event {
-                DeleteEvent::Progress {
-                    done,
-                    total,
-                    usage,
-                    of,
-                    phase,
-                    current,
-                } => {
-                    if let Some(Dialog::Deleting(p)) = &mut self.dialog {
-                        *p = DeleteProgress {
-                            done,
-                            total,
-                            usage,
-                            of,
-                            phase,
-                            current,
-                        };
-                    }
-                }
-                DeleteEvent::Failed { path, error } => {
-                    if !path.starts_with(self.policy.home()) {
-                        self.job_failed.push(path);
-                    }
-                    if self.job_failure.is_none() {
-                        self.job_failure = Some(error);
-                    }
-                }
-                DeleteEvent::Finished {
-                    moved,
-                    emptied,
-                    failures,
-                } => finished = Some((moved, emptied, failures)),
-            }
-        }
-        if let Some((moved, emptied, failures)) = finished {
-            self.job = None;
-            if !self.pending_commands.is_empty() {
-                // The folders are moved; now the tools' own commands run.
-                self.moves_done(moved, emptied);
-                self.last_moves = (moved, emptied, failures);
-                self.start_commands();
-                return;
-            }
-            let (mode, free_before) = (self.job_mode, self.job_free_before);
-            let reason = self.job_failure.clone().unwrap_or_default();
-            self.after_delete(mode, moved, emptied, failures, free_before);
-            if mode == DeleteMode::SoftOnly && !self.job_failed.is_empty() {
-                self.open_manual(reason);
-            }
-            if self.quit_after_job {
-                self.quit_after_job = false;
-                self.request_quit();
-            }
-        }
-    }
-
-    /// Record the outcome of a delete and show the right dialog.
-    pub(crate) fn after_delete(
-        &mut self,
-        mode: DeleteMode,
-        moved: Usage,
-        emptied: Usage,
-        failures: usize,
-        free_before: u64,
-    ) {
-        self.moves_done(moved, emptied);
-        let reason = self.job_failure.take();
-        let (free_now, tick) = (self.free_now, self.tick);
-        let dialog = match mode {
-            DeleteMode::SoftThenEmpty | DeleteMode::EmptyHeld => Dialog::Finish(FinishInfo {
-                moved,
-                emptied,
-                free_before,
-                free_after: free_now,
-                failures,
-                first_failure: reason,
-                commands: Vec::new(),
-                retry: Vec::new(),
-                started_tick: tick,
-                vm_disk: None,
-            }),
-            DeleteMode::SoftOnly => {
-                let mut msg = format!(
-                    "Moved {} to ToBeDeleted (pending, not freed yet)",
-                    both_usage(moved)
-                );
-                if failures > 0 {
-                    msg.push_str(&format!(". {failures} item(s) could not be moved"));
-                    if let Some(reason) = reason {
-                        msg.push_str(&format!(" ({reason})"));
-                    }
-                }
-                Dialog::Notice(msg)
-            }
-        };
-        self.open_dialog(dialog);
-    }
-
-    /// Book what a move job did and refresh everything that shows it.
-    fn moves_done(&mut self, moved: Usage, emptied: Usage) {
-        if moved != Usage::default() {
-            self.accounting.record_soft_delete(moved);
-        }
-        if emptied != Usage::default() {
-            self.accounting.record_emptied(emptied);
-        }
-        // Marks of items that no longer exist were moved; failed ones stay.
-        // What moved leaves the scan too, so no row keeps showing it.
-        let gone: Vec<PathBuf> = self
-            .marks
-            .keys()
-            .filter(|p| std::fs::symlink_metadata(p).is_err())
-            .cloned()
-            .collect();
-        self.marks
-            .retain(|p, _| std::fs::symlink_metadata(p).is_ok());
-        self.refresh_queue
-            .extend(gone.into_iter().map(Refresh::Gone));
-        self.marks_changed();
-        self.refresh_free();
-        self.refresh_held();
-        self.refresh_rows();
-    }
-
-    /// Run the marked tool commands on a thread and show their progress.
-    fn start_commands(&mut self) {
-        let specs: Vec<CommandSpec> = self
-            .pending_commands
-            .iter()
-            .map(|(_, spec)| spec.clone())
-            .collect();
-        self.open_dialog(Dialog::Deleting(DeleteProgress {
-            done: 0,
-            total: specs.len(),
-            usage: Usage::default(),
-            of: Usage::default(),
-            phase: Phase::Command,
-            current: PathBuf::new(),
-        }));
-        let ctl = RunControl::new();
-        self.cmd_ctl = Some(Arc::clone(&ctl));
-        self.cmd_job = Some(CommandJob::start(Arc::clone(&self.runner), specs, ctl));
-    }
-
-    fn poll_commands(&mut self) {
-        let events = self
-            .cmd_job
-            .as_ref()
-            .map(CommandJob::poll)
-            .unwrap_or_default();
-        for event in events {
-            match event {
-                CommandEvent::Started { index, total, line } => {
-                    if let Some(Dialog::Deleting(p)) = &mut self.dialog {
-                        p.done = index;
-                        p.total = total;
-                        p.phase = Phase::Command;
-                        p.current = PathBuf::from(line);
-                    }
-                }
-                CommandEvent::Done {
-                    line,
-                    ok,
-                    cancelled,
-                    output_tail,
-                } => {
-                    let note = output_tail
-                        .lines()
-                        .rev()
-                        .find(|l| !l.trim().is_empty())
-                        .unwrap_or("")
-                        .trim()
-                        .chars()
-                        .take(100)
-                        .collect();
-                    self.cmd_outcomes.push(CommandOutcome {
-                        line,
-                        ok,
-                        cancelled,
-                        note,
-                        lock_wait: !ok && !cancelled && is_lock_wait(&output_tail),
-                    });
-                    if let Some(Dialog::Deleting(p)) = &mut self.session.dialog {
-                        p.done = self.cmd_outcomes.len();
-                    }
-                }
-                CommandEvent::Finished => self.commands_done(),
-            }
-        }
-    }
-
-    /// Every command has run: forget their marks and show how it went.
-    fn commands_done(&mut self) {
-        self.cmd_job = None;
-        self.cmd_ctl = None;
-        let mut docker_ran = false;
-        let mut snapshots_ran = false;
-        for (id, _) in std::mem::take(&mut self.pending_commands) {
-            self.ran_commands.insert(id.clone());
-            docker_ran |= is_docker_id(&id);
-            snapshots_ran |= is_snapshot_id(&id);
-            self.tool_marks.remove(&id);
-        }
-        // The folders the commands cleaned changed on disk: scan them again
-        // (Docker's commands have no folder).
-        let changed: Vec<PathBuf> = self
-            .pending_meta
-            .iter()
-            .map(|m| m.path.clone())
-            .filter(|p| !p.as_os_str().is_empty())
-            .collect();
-        self.refresh_queue
-            .extend(changed.into_iter().map(Refresh::Changed));
-        // Commands that failed only because a lock was held, and that have a
-        // force variant, can be offered again in their forced form.
-        let outcomes = std::mem::take(&mut self.cmd_outcomes);
-        let metas = std::mem::take(&mut self.pending_meta);
-        let succeeded: u64 = metas
-            .iter()
-            .zip(&outcomes)
-            .filter(|(_, out)| out.ok)
-            .map(|(meta, _)| meta.up_to)
-            .sum();
-        if succeeded > 0 {
-            self.accounting.record_commands(succeeded);
-        }
-        let retry: Vec<ReviewCommand> = metas
-            .into_iter()
-            .zip(&outcomes)
-            .filter(|(meta, out)| meta.can_force && !meta.force && out.lock_wait)
-            .map(|(mut meta, _)| {
-                meta.force = true;
-                meta.refresh_line();
-                meta
-            })
-            .collect();
-        self.marks_changed();
-        self.refresh_free();
-        self.refresh_held();
-        self.refresh_rows();
-        self.rebuild_targets();
-        let vm_disk = self.docker_after_commands(docker_ran);
-        if snapshots_ran {
-            self.snapshots_deleted();
-        }
-        let (moved, emptied, failures) = self.last_moves;
-        let finish = FinishInfo {
-            moved,
-            emptied,
-            free_before: self.job_free_before,
-            free_after: self.free_now,
-            failures,
-            first_failure: self.job_failure.take(),
-            commands: outcomes,
-            retry,
-            started_tick: self.tick,
-            vm_disk,
-        };
-        self.open_dialog(Dialog::Finish(finish));
-        if self.quit_after_job {
-            self.quit_after_job = false;
-            self.request_quit();
-        }
-    }
-
-    fn restore_selected(&mut self) {
-        if self.screen != Screen::Holding {
-            return;
-        }
-        let Some(item) = self.held.get(self.held_cursor).cloned() else {
-            return;
-        };
-        match self.holding.restore(&item.id) {
-            Ok(_) => {
-                self.accounting.record_restore(item.usage());
-                self.notice = Some(format!("Restored {}", item.held_name));
-            }
-            Err(e) => self.notice = Some(e.to_string()),
-        }
-        self.refresh_held();
-        self.refresh_rows();
-    }
-
-    fn ask_delete_forever(&mut self) {
-        if self.screen != Screen::Holding {
-            return;
-        }
-        let target = self
-            .held
-            .get(self.held_cursor)
-            .map(|item| ForeverTarget::Item {
-                id: item.id.clone(),
-                name: item.held_name.clone(),
-                usage: item.usage(),
-            });
-        match target {
-            Some(target) => {
-                self.open_dialog(Dialog::ConfirmForever(target));
-            }
-            None => self.notice = Some("ToBeDeleted is empty".to_string()),
-        }
-    }
-
-    fn ask_empty_all(&mut self) {
-        if self.screen != Screen::Holding {
-            return;
-        }
-        if self.held.is_empty() {
-            self.notice = Some("ToBeDeleted is empty".to_string());
-            return;
-        }
-        let all = ForeverTarget::All {
-            count: self.held.len(),
-            usage: self.held.iter().map(HeldItem::usage).sum(),
-        };
-        self.open_dialog(Dialog::ConfirmForever(all));
-    }
-
-    /// Permanently delete held items on a background thread, with progress.
-    fn run_forever(&mut self, target: ForeverTarget) {
-        let items: Vec<HeldItem> = match &target {
-            ForeverTarget::Item { id, .. } => {
-                self.held.iter().filter(|i| &i.id == id).cloned().collect()
-            }
-            ForeverTarget::All { .. } => self.held.clone(),
-        };
-        if items.is_empty() {
-            self.refresh_held();
-            return;
-        }
-        self.job_mode = DeleteMode::EmptyHeld;
-        self.job_free_before = self.free_now;
-        self.job_failure = None;
-        self.open_dialog(Dialog::Deleting(DeleteProgress {
-            done: 0,
-            total: items.len(),
-            usage: Usage::default(),
-            of: items.iter().map(HeldItem::usage).sum(),
-            phase: Phase::Deleting,
-            current: PathBuf::new(),
-        }));
-        self.job = Some(DeleteJob::empty_held(Arc::clone(&self.holding), items));
-    }
 }
 
 fn step(pos: usize, delta: i64, len: usize) -> usize {
@@ -2248,6 +1517,7 @@ fn step(pos: usize, delta: i64, len: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::jobs::Phase;
     use crate::testutil::{env, names, select, settle};
     use crate::usage::Usage;
     use ratatui::layout::Rect;
