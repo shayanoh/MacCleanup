@@ -40,7 +40,7 @@ pub struct Session {
     pub(crate) finishing: bool,
     /// What changed since a front end last asked.
     pub(crate) changes: Vec<Change>,
-    pub held: Vec<HeldItem>,
+    pub(crate) held: Vec<HeldItem>,
     pub(crate) job: Option<DeleteJob>,
     /// Items outside home that the last job could not move, and their sizes.
     pub(crate) job_failed: Vec<PathBuf>,
@@ -61,11 +61,9 @@ pub struct Session {
     /// Cleanups waiting to be reflected in the scan, one at a time.
     pub(crate) refresh_queue: std::collections::VecDeque<Refresh>,
     /// The screen a front end last showed.
-    pub screen_shown: Screen,
+    pub(crate) screen_shown: Screen,
     /// The order a new list build is put in (set by the front end).
-    pub list_sort: SortBy,
-    /// Tool caches found by asking the installed tools (empty until looked up).
-    pub tool_entries: Vec<ToolEntry>,
+    pub(crate) list_sort: SortBy,
     pub(crate) tools_rx: Option<mpsc::Receiver<(Vec<ToolEntry>, Vec<RuntimeEntry>)>>,
     /// Runtime rows that need a slow command, found once (simulators).
     pub(crate) runtime_extra: Vec<RuntimeEntry>,
@@ -77,7 +75,7 @@ pub struct Session {
     pub(crate) apps_rx: Option<mpsc::Receiver<AppsInput>>,
     pub(crate) apps_started: bool,
     /// What the apps lookup is doing right now (shown while it runs).
-    pub apps_work: Arc<Work>,
+    pub(crate) apps_work: Arc<Work>,
     /// Where installed apps are looked for, and the system `/Library`.
     pub(crate) apps_roots: Vec<std::path::PathBuf>,
     pub(crate) apps_lib: std::path::PathBuf,
@@ -93,12 +91,8 @@ pub struct Session {
     /// Something changed while a build ran: build once more when it lands.
     pub(crate) targets_stale: bool,
     /// What the list build and the tool lookup are doing (for progress bars).
-    pub build_work: Arc<Work>,
-    pub tools_work: Arc<Work>,
-    /// The local Time Machine snapshots and what is known about them.
-    pub snaps: SnapState,
-    /// What Docker holds, as last read.
-    pub dock: crate::docker::state::DockerState,
+    pub(crate) build_work: Arc<Work>,
+    pub(crate) tools_work: Arc<Work>,
     /// What the Docker VM disk file took on the Mac before Docker commands ran.
     pub(crate) docker_vm_before: Option<u64>,
     /// Docker items the running review removes, and (once its commands are
@@ -106,21 +100,30 @@ pub struct Session {
     pub(crate) docker_expect_gone: Vec<String>,
     pub(crate) docker_check_gone: Vec<String>,
     /// The folder the scan started at (replaced by a rescan of everything).
-    pub root: Arc<Node>,
+    pub(crate) root: Arc<Node>,
+    pub(crate) holding: Arc<Holding>,
+    pub(crate) tick: u64,
+    pub(crate) notice: Option<String>,
+    /// The id of the dialog last opened.
+    pub(crate) dialog_id: DialogId,
+    /// The view reported that this dialog's last command was on screen.
+    pub(crate) commands_shown: bool,
+    pub(crate) set_exact: bool,
+    pub(crate) holders_key: Option<PathBuf>,
+    // Read by tests/ (and main.rs); front ends reach the session through methods.
+    /// Tool caches found by asking the installed tools (empty until looked up).
+    pub tool_entries: Vec<ToolEntry>,
+    /// The local Time Machine snapshots and what is known about them.
+    pub snaps: SnapState,
+    /// What Docker holds, as last read.
+    pub dock: crate::docker::state::DockerState,
     pub scanner: Scanner,
     pub policy: Arc<Policy>,
-    pub holding: Arc<Holding>,
     pub runner: Arc<dyn CommandRunner>,
     pub accounting: Accounting,
     pub free_now: u64,
-    pub tick: u64,
-    pub notice: Option<String>,
     pub should_quit: bool,
     pub dialog: Option<Dialog>,
-    /// The id of the dialog last opened.
-    pub dialog_id: DialogId,
-    /// The view reported that this dialog's last command was on screen.
-    pub(crate) commands_shown: bool,
     /// Marked paths with their size and on-disk size (kept live while scanning).
     pub marks: BTreeMap<PathBuf, Usage>,
     /// Tool commands marked for the review (the second kind of selection).
@@ -129,10 +132,8 @@ pub struct Session {
     pub targets: Targets,
     /// Set-wise space of the whole selection, worked out on a thread.
     pub set_space: Latest<JointSpace>,
-    pub(crate) set_exact: bool,
     /// Folders sharing data with the selected row, worked out on a thread.
     pub holders: Latest<(PathBuf, Vec<PathBuf>)>,
-    pub(crate) holders_key: Option<PathBuf>,
 }
 
 impl Session {

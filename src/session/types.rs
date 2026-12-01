@@ -220,6 +220,17 @@ pub enum Consent {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DialogId(pub(super) u64);
 
+impl DialogId {
+    /// The number a page carries; a wrong one is harmless, `confirm` compares it.
+    pub fn raw(self) -> u64 {
+        self.0
+    }
+
+    pub fn from_raw(raw: u64) -> DialogId {
+        DialogId(raw)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Dialog {
     /// Quit was requested while ToBeDeleted still holds something.
@@ -348,5 +359,18 @@ impl std::fmt::Debug for Change {
             Change::Snapshots => f.write_str("Snapshots"),
             Change::Holders => f.write_str("Holders"),
         }
+    }
+}
+
+#[cfg(test)]
+mod raw_id_tests {
+    use super::*;
+
+    #[test]
+    fn dialog_id_round_trips_through_raw() {
+        for n in [0, 1, 42, u64::MAX] {
+            assert_eq!(DialogId::from_raw(n).raw(), n);
+        }
+        assert_eq!(DialogId::from_raw(7), DialogId(7));
     }
 }
