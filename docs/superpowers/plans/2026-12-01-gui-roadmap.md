@@ -22,6 +22,8 @@ Results in spec section 12. Branch `spike/gui-packaging`.
 
 1. Skeleton from spec section 12: feature, `[[bin]]`, `include`, `build.rs`,
    Tauri config, capabilities, committed `gui-web/dist` and `gen/schemas`.
+   CI on this branch builds with `--features gui` from here on, so the first
+   Apple Silicon GUI build and stale committed files show up early.
 2. **Gate: the owner approves clickable mockups** (Explorer with graph, one
    list page, the review dialog, light and/or dark) before any real page.
 3. Bridge: view snapshots over a channel, ids checked against session state,

@@ -45,6 +45,7 @@
 - Modify: `src/softdelete.rs`, `CHANGELOG.md` (Fixed), `docs/safety.md`
 
 **Interfaces:**
+- `new_id()` is `<nanos>-<counter>` and the counter starts at 0 in every process, so two processes can make the same id (the move is then refused by `create_dir`). It becomes `<nanos>-<pid>-<counter>` (`item_dir` already accepts digits and dashes; old ids stay valid). Test `new_ids_carry_the_process_id`: the second dash-separated part of `new_id()` equals `std::process::id()`.
 - Produces: `Holding`'s public API is unchanged. `guard()` becomes `fn guard(&self) -> io::Result<ManifestGuard<'_>>`, holding the in-process mutex and an exclusive `File::lock` on `<holding>/manifest.lock`, both released on drop.
 
 - [ ] **Step 1:** Write the failing test:
@@ -96,7 +97,7 @@ Rules: `DefaultKey` is refused for a review with `needs_y()`, for `Irreversible`
 
 - [ ] **Step 1:** Write failing tests in `app.rs`, one per rule, each asserting that the dialog is still open and that `FakeRunner` ran nothing: `default_key_never_confirms_a_review_that_needs_y`, `default_key_never_confirms_irreversible_or_forever`, `default_key_still_confirms_a_plain_review`, `commands_never_shown_cannot_run`, `a_stale_dialog_id_confirms_nothing` (open review, cancel, open again, confirm with the first id).
 - [ ] **Step 2:** `cargo test default_key commands_never stale_dialog` — expected: compile failure on the missing items.
-- [ ] **Step 3:** Implement. In `input.rs`, Enter maps to `ConfirmDefault`. In the TUI, after a frame in which the dialog's content was drawn (fully grown) and either `body_len <= review_rows` or the scroll is at its end, call `report_commands_shown(dialog_id)`. The existing refusal notice text stays.
+- [ ] **Step 3:** Implement. In `input.rs`, change **only the plain `Dialog::Review(_)` arm**, the one place Enter maps to `Confirm`, to `ConfirmDefault`; Enter keeps meaning `Cancel` in the quit warning, finish and notice dialogs. The other existing Enter tests in `input.rs` pass unchanged; only the plain-review expectation becomes `ConfirmDefault`. In the TUI, after a frame in which the dialog's content was drawn (fully grown) and either `body_len <= review_rows` or the scroll is at its end, call `report_commands_shown(dialog_id)`. The existing refusal notice text stays.
 - [ ] **Step 4:** `testutil::open_review_ready` reports shown; fix the tests that confirmed reviews with commands without it. Add to `tests/render.rs` `review_with_commands_needs_a_drawn_frame_before_y` (open, `y` refused; draw; `y` runs) and `a_list_that_stops_fitting_before_it_was_drawn_keeps_y_off`.
 - [ ] **Step 5:** The gate. `smoke_pty.py` waits for content before `y`; if it fails, fix the script's wait, not the gate. Commit `refactor: confirmation rules live with the dialog, not the key map`.
 
@@ -109,14 +110,41 @@ Rules: `DefaultKey` is refused for a review with `needs_y()`, for `Irreversible`
 **Interfaces:**
 - Produces: `pub struct Session` with `pub` fields `scanner, policy, holding, runner, accounting, free_now, root: Arc<Node>, tick, notice, should_quit, dialog, dialog_id, marks, tool_marks, targets`; `App { pub session: Session, .. }` with `Deref` and `DerefMut`; `Session::new(scanner, root, policy, holding, accounting) -> Session`, `with_runner`, `with_app_roots`.
 - `targets::LineKey` and `Targets::resolve(&self, key: &LineKey, filter: &Query, page: Page) -> Option<Line>`.
-- Marking, by identity: `toggle_path(&mut self, path: PathBuf, usage: Usage, name: &str) -> bool`, `toggle_target(&mut self, key: &LineKey, page: Page)`, `mark_state`, `row_mark`, `marked`, `marks_changed`, `mark_related(&mut self, key: &LineKey)`, `request_holders(&mut self, path: &Path)`, `holders_view(&self, path: &Path) -> Vec<Holder>`, `joint_frees`, `section_frees`, `tools_up_to`, `recheck_app_marks`.
+- Marking, by identity: `toggle_path(&mut self, path: PathBuf, usage: Usage, name: &str) -> bool`, `toggle_target(&mut self, key: &LineKey, page: Page)`, `mark_state`, `row_mark`, `marked`, `marks_changed`, `mark_related(&mut self, key: &LineKey)`, `request_holders(&mut self, path: &Path)`, `holders_view(&self, path: &Path) -> Vec<Holder>`, `joint_frees`, `section_frees`, `tools_up_to`, `recheck_app_marks`; also `refresh_free` (reads the volume of `root`).
 
 - [ ] **Step 1:** Write `tests/session_is_ui_free.rs`: read every `.rs` under `src/session/`; fail on any of `ratatui`, `tauri`, `crate::ui`, `crate::input`, `crate::glyphs`, `crate::anim`, `crate::app`; fail also if the folder holds no files. Run it — expected FAIL (no folder).
 - [ ] **Step 2:** Create the module and move the types, fields and functions named above (they are the `core` and marking `MIXED` functions around `app.rs` lines 1796-2353 at commit `357f0b4`). Cursor lookups stay in `App`, which passes the key.
 - [ ] **Step 3:** Add `src/session/marks.rs` tests without `App` (sandbox `Session`): a protected path is refused with a notice; marking a parent replaces child marks; `toggle_target` on a `LineKey` that no longer resolves does nothing.
 - [ ] **Step 4:** The gate; commit.
 
-### Task 4: Lists, discovery and screens
+### Task 4: Docker and the file browser
+
+**Files:**
+- Create: `src/session/docker.rs`
+- Modify: `src/app/dockerpage.rs` (keeps view only), `src/docker/state.rs`, `src/ui/docker.rs`, `src/ui/docker_files.rs`
+
+**Interfaces:**
+- Produces: `session.dock: docker::state::DockerData` (`job, work, load, error, analysis, stale, read_once, warning, browse data, trim_auto, trim_declined`); `App.docker: DockerPane` (`view: DockerView, lines, cursor, offset, detail_scroll, detail_max, detail_key`); `BrowseState` split the same way (listing in the session, cursor and sort in the app). `Session::toggle_docker_item(key)`, `mark_docker_section(section)`, `docker_mark_needed(key)`, the `App` fields `docker_vm_before`, `docker_expect_gone` and `docker_check_gone` become `Session` fields; `reload_docker`, `browse(key)`, `list_dir`, `close_browse`, `docker_review_commands`, `docker_problems`, `docker_after_commands`.
+  - Until Task 7, `App::on_tick` calls `session.poll_docker() -> bool` and `session.poll_browse() -> bool` (`true` = rebuild the view's lines).
+
+- [ ] **Step 1:** Session test `removing_marks_adds_the_trim_and_unmarking_it_is_remembered`, from fixtures, without `App`.
+- [ ] **Step 2:** Run (fail), move, point `ui` at `session.dock` (compiler-driven).
+- [ ] **Step 3:** The gate; commit.
+
+### Task 5: Time Machine
+
+**Files:**
+- Create: `src/session/snapshots.rs`
+- Modify: `src/app/snappage.rs` (cursor and offset only), `src/app.rs`, `src/ui/snapshots.rs`
+
+**Interfaces:**
+- Produces: `session.snaps` (today's `SnapState` without `cursor`/`offset`), `toggle_snapshot(date)`, `mark_all_snapshots`, `measure(dates)`, `reload_snapshots`, `snap_review_commands`, `snapshots_deleted`, `poll_snapshots() -> bool` (`true` = the list changed).
+
+- [ ] **Step 1:** Session test `a_snapshot_that_is_gone_loses_its_mark`.
+- [ ] **Step 2:** Run (fail), move.
+- [ ] **Step 3:** The gate; commit.
+
+### Task 6: Lists, discovery and screens
 
 **Files:**
 - Create: `src/session/lists.rs`
@@ -129,7 +157,7 @@ Rules: `DefaultKey` is refused for a review with `needs_y()`, for `Irreversible`
 - [ ] **Step 2:** Run it (fails to compile), then move the discovery, build and `poll_apps`/`poll_discovery`/`poll_targets` functions. Where `App` needs the cursor kept, it takes `sel_of(tcursor)` **before** polling, because line indices refer to the old list.
 - [ ] **Step 3:** The gate (including the existing `targets_job_spawned` storm test); commit.
 
-### Task 5: Jobs, review, held items and quitting
+### Task 7: Jobs, review, held items and quitting
 
 **Files:**
 - Create: `src/session/flow.rs`, `src/session/poll.rs`
@@ -145,7 +173,7 @@ Rules: `DefaultKey` is refused for a review with `needs_y()`, for `Irreversible`
 - [ ] **Step 2:** Run (compile failure), then move. `App::on_tick` becomes: remember the list key, `session.poll()`, then apply each `Change` to the view (truncate or replace `stack`, refresh rows, rebuild lines). The existing tests for a vanished folder must pass unchanged.
 - [ ] **Step 3:** The gate; commit.
 
-### Task 6: Finishing a quit that cannot be cancelled
+### Task 8: Finishing a quit that cannot be cancelled
 
 **Files:**
 - Modify: `src/session/flow.rs`, `src/jobs.rs` only if it cannot report completion today
@@ -161,29 +189,11 @@ Rules: `DefaultKey` is refused for a review with `needs_y()`, for `Irreversible`
 - [ ] **Step 2:** Run (fail), implement by polling the job and command events, run (pass).
 - [ ] **Step 3:** The gate; commit.
 
-### Task 7: Docker and the file browser
+### Task 9: Close the boundary
 
 **Files:**
-- Create: `src/session/docker.rs`
-- Modify: `src/app/dockerpage.rs` (keeps view only), `src/docker/state.rs`, `src/ui/docker.rs`, `src/ui/docker_files.rs`
+- Modify: `src/app.rs`, `src/app/*.rs`, `CLAUDE.md` (code map and the rules that now name `Session`), `docs/development.md`
 
-**Interfaces:**
-- Produces: `session.dock: docker::state::DockerData` (`job, work, load, error, analysis, stale, read_once, warning, browse data, trim_auto, trim_declined`); `App.docker: DockerPane` (`view: DockerView, lines, cursor, offset, detail_scroll, detail_max, detail_key`); `BrowseState` split the same way (listing in the session, cursor and sort in the app). `Session::toggle_docker_item(key)`, `mark_docker_section(section)`, `docker_mark_needed(key)`, `reload_docker`, `browse(key)`, `list_dir`, `close_browse`.
-
-- [ ] **Step 1:** Session test `removing_marks_adds_the_trim_and_unmarking_it_is_remembered`, from fixtures, without `App`.
-- [ ] **Step 2:** Run (fail), move, point `ui` at `session.dock` (compiler-driven).
-- [ ] **Step 3:** The gate; commit.
-
-### Task 8: Time Machine, then close the boundary
-
-**Files:**
-- Create: `src/session/snapshots.rs`
-- Modify: `src/app/snappage.rs` (cursor and offset only), `src/app.rs`, `CLAUDE.md` (code map), `docs/development.md`
-
-**Interfaces:**
-- Produces: `session.snaps` (today's `SnapState` without `cursor`/`offset`), `toggle_snapshot(date)`, `mark_all_snapshots`, `measure(dates)`, `reload_snapshots`.
-
-- [ ] **Step 1:** Session test `a_snapshot_that_is_gone_loses_its_mark`.
-- [ ] **Step 2:** Run (fail), move.
-- [ ] **Step 3:** Review what is left in `App`: only view state, navigation, input actions and applying `Change`s. Anything that decides what may be marked, confirmed, deleted or quit moves now. Run `grep -nE 'tool_marks\.(insert|remove)|marks\.(insert|remove|retain)|Dialog::(Review|Irreversible)\(' src/app.rs src/app/*.rs` outside tests: expected no hit except drawing-side matches on `Dialog`.
-- [ ] **Step 4:** Update the docs; the gate; `cargo run -- --version`; commit.
+- [ ] **Step 1:** Review what is left in `App`: only view state, navigation, input actions and applying `Change`s. Anything that decides what may be marked, confirmed, deleted or quit moves now.
+- [ ] **Step 2:** Run `grep -nE 'tool_marks\.(insert|remove|retain)|marks\.(insert|remove|retain)' src/app.rs src/app/*.rs` and ignore test modules: expected no hit.
+- [ ] **Step 3:** Update the docs; the gate; `cargo run -- --version`; commit.
