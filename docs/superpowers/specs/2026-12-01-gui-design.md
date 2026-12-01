@@ -149,6 +149,8 @@ Add a file lock around each manifest read-modify-write.
   Svelte has transitions built in.) No `Cargo.toml` inside it, or Cargo would
   leave it out of the crate.
 - `tauri.conf.json`, `capabilities/`, icons at the package root.
+- Committed generated files (spike, section 12): `gui-web/dist/` and
+  `gen/schemas/`. `Cargo.toml`'s `include` list replaces `exclude`.
 - `Cargo.toml`: `tauri` and the build-dependency `tauri-build` are both
   optional; feature
   `gui = ["dep:tauri", "dep:tauri-build", "tauri/custom-protocol"]`, a
@@ -231,11 +233,15 @@ before it is merged.
 - Same tag and version. Existing `tar.gz` files are unchanged. Added:
   `maccleanup-gui-vX.Y.Z-<target>.zip` for both targets, each with a
   `.sha256`, holding the binary, `LICENSE` and `README.md`.
+- `verify` rebuilds the web files and the GUI and fails if `gui-web/dist/` or
+  `gen/schemas/` then differ from what is committed (they go stale after a
+  front-end change or a Tauri update). It also installs the unpacked crate
+  fresh, without `--locked`.
 - `verify` also builds and tests the front end, and runs clippy and tests with
   `--features gui` as well as without (default features would leave the GUI
   unchecked). It checks that `cargo package --list` has the web files, and that
   the unpacked crate installs with `--features gui`.
-- `build` and `publish` need Node and pnpm to build the web files first.
+- `build` and `publish` need no Node: the web files are committed.
 - Update `CLAUDE.md` (release step 6 expects two `tar.gz` and two `.sha256`),
   `README.md`, `docs/` and `CHANGELOG.md`.
 - The zipped binaries are unsigned, like today's TUI downloads; a browser
@@ -258,3 +264,73 @@ no release ships a half-built `gui` feature. Each phase gets its own plan.
 Module split inside `session`, exact signatures, snapshot types, the front
 end's component structure, list virtualisation, and how treemap rectangles
 reach the page (reusing `treemap.rs`).
+
+## 12. Spike results (2026-12-01)
+
+Code: branch `spike/gui-packaging` (throwaway). Versions: tauri 2.13.0,
+tauri-build 2.8.0, signal-hook 0.4.6, Svelte 5.59.2, Vite 8.4.0,
+@tauri-apps/api 2.13.0, rustc 1.100.1 (the 1.95 minimum was not built).
+Where this section differs from sections 5, 7 or 9, this section is right.
+
+| Question | Answer |
+|---|---|
+| 1. Installed binary shows the embedded page | Yes: it reported `tauri://localhost/`, and the command call worked under the strict CSP. |
+| 2. Web files in the `.crate` | Yes, but only when **committed**. Ignored files listed in `include` stop `cargo package` as uncommitted. |
+| 3. `cargo package` without `--allow-dirty` | Yes, after also **committing `gen/schemas/`**. Otherwise verification fails: "Source directory was modified by build.rs" (`tauri-build` 2.8.0 has no switch for it). |
+| 4. Every quit can be deferred | **No**, see below. |
+| 5. TUI-only build free of GUI crates | Yes: no tauri/wry/tao compiled, only `maccleanup` installed. `signal-hook` 0.3 was already there through `crossterm`. |
+
+Crate 406576 bytes (88 files). `cargo install --features gui --locked` with no
+Node, npm or pnpm on `PATH`: 267 s; `maccleanup` 4.7 MB, `maccleanup-gui`
+10.8 MB. The run without `--locked` passed but reused that build's artifacts,
+so it says little about newer dependency versions. A missing `dist/` fails with
+"build gui-web first".
+
+Working `Cargo.toml`:
+
+```toml
+default-run = "maccleanup"
+include = [
+    "/src", "/tests", "/build.rs", "/tauri.conf.json", "/capabilities",
+    "/icons", "/gen/schemas", "/gui-web/dist", "/README.md", "/CHANGELOG.md",
+    "/LICENSE",
+]
+
+[features]
+gui = ["dep:tauri", "dep:tauri-build", "tauri/custom-protocol", "dep:signal-hook"]
+
+[[bin]]
+name = "maccleanup-gui"
+path = "src/bin/maccleanup-gui/main.rs"
+required-features = ["gui"]
+```
+
+`tauri.conf.json`: `identifier`, `build.frontendDist = "gui-web/dist"`, no
+`devUrl`, `bundle.active = false` with `bundle.icon = ["icons/icon.png"]`, CSP
+`default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'`.
+Capability: window `main`, `core:default`.
+
+### Quit routes (with a pretend 20 s job)
+
+| Route | Deferred? | How it arrives |
+|---|---|---|
+| Window close button | yes | `WindowEvent::CloseRequested` + `prevent_close` |
+| Cmd+Q, menu Quit (**custom** menu item) | yes | menu event |
+| Ctrl-C, closing the terminal tab, `SIGTERM` | yes | signal-hook thread |
+| Cmd+Q with Tauri's predefined Quit item | **no** | only `RunEvent::Exit` |
+| Dock Quit | **no** | only `RunEvent::Exit` |
+| Blocking inside `RunEvent::Exit`, via Dock Quit | **held** the process for the 15 s left | |
+
+Signals were also sent twice each, and `SIGHUP` with stderr closed: all
+deferred. The reason for the two failures: the predefined item sends
+`terminate:` (muda 0.22.0), and tao 0.38.0 implements only
+`applicationWillTerminate`, which cannot cancel.
+
+Consequences:
+
+- The menu must use a custom Quit item.
+- After `terminate:`, the code after `run_return` never runs. The session
+  summary and any last work must happen inside `RunEvent::Exit`.
+- Not tested: logout and shutdown; a hold longer than 15 s; how the frozen
+  window looks to macOS over minutes. Force Quit cannot be held by anyone.
+
