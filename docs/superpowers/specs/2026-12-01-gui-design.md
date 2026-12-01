@@ -230,6 +230,10 @@ before it is merged.
 
 ## 9. Release
 
+- (decided) `--features gui` installs **both** `maccleanup` and
+  `maccleanup-gui`. CI checks this on the unpacked crate.
+- (decided) `README.md` explains how to get both programs three ways: GitHub
+  release downloads, `cargo install`, and building and running from source.
 - Same tag and version. Existing `tar.gz` files are unchanged. Added:
   `maccleanup-gui-vX.Y.Z-<target>.zip` for both targets, each with a
   `.sha256`, holding the binary, `LICENSE` and `README.md`.
@@ -365,11 +369,16 @@ Consequences:
 - **The password batch:** not analysed. `osascript` is a separate program that
   moves and then changes the owner; treat its state after a kill as unknown.
 
-### Open: how to handle Dock Quit
+### Dock Quit (decided by the owner: A)
 
-Waiting for the owner. (a) Hold in `RunEvent::Exit` (tested for 15 s; the
-window is frozen meanwhile). (b) A second short spike that adds
-`applicationShouldTerminate:` to tao's app delegate, returning "terminate
-later", which could defer Dock Quit, the predefined Quit and logout with a
-live window. This is a lead from reading the tao and objc2 sources (unsafe
-Objective-C, **untested**); (a) is the fallback. (c) Accept the interruption.
+A quit that cannot be cancelled is **held in `RunEvent::Exit`** until the work
+is safe. The second spike (`applicationShouldTerminate:`) is not done.
+
+On that path the session: cancels a running command (`killpg`) and drops the
+commands not yet started; lets the running move or permanent delete finish and
+waits until the job **reports** it has finished; records accounting; then the
+app prints the summary and returns. The window is frozen meanwhile and cannot
+show progress, so the app writes one line to the terminal saying it is
+finishing. A password prompt that is open stays open (`osascript` is its own
+program) and the hold waits for it. Accepted limits: holds longer than 15 s,
+logout and shutdown are untested; Force Quit cannot be held.
