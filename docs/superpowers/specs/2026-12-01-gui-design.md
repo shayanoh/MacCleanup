@@ -1,0 +1,243 @@
+# MacCleanup GUI: design
+
+Status: draft, waiting for approval. Date: 2026-12-01.
+
+Marking: **(decided)** is the owner's decision; **(proposal)** is the author's
+call, open to correction.
+
+## 1. Intent
+
+An experiment: a beautiful, animated desktop version of MacCleanup that meets
+the same bar as the TUI, in a normal desktop window (decided). It may later get
+helper features the TUI does not have (decided).
+
+## 2. Goals, non-goals, anti-goals
+
+Goals:
+
+- Every TUI page, with matching content and behaviour (decided).
+- Feels like a desktop app: lists with column headers, full mouse support, and
+  every graphical and animated feature of the TUI (decided).
+- A second binary, `maccleanup-gui`, built with `--features gui`, with the same
+  version and releases as the TUI (decided).
+- A separate zip for it in each GitHub release (decided).
+
+Non-goals: an app bundle, signing or notarization (decided); the App Store;
+GUI-only helper features (later); other operating systems; native AppKit
+controls (the lists are HTML, styled to feel native).
+
+Anti-goals (any of these is a failure, even if the GUI looks good):
+
+- A safety rule that exists twice, or that only one front end enforces.
+- A TUI that behaves differently because of the refactor.
+- `cargo install maccleanup` (no features) compiling GUI dependencies or
+  needing Node.
+
+## 3. Constraints
+
+- Started from a terminal, so `PATH` and Full Disk Access come from it
+  (decided). No environment probing is added.
+- `cargo install maccleanup --features gui` must work with only Rust and
+  Apple's command-line tools: no Node, no tauri-cli.
+- All rules in `CLAUDE.md` (safety, accounting, responsiveness) apply to the
+  GUI too.
+- Library APIs are checked against current docs before use.
+
+## 4. Approaches
+
+Sharing logic:
+
+| Approach | Trade-off |
+|---|---|
+| A. GUI drives `App::update(Action)` | Little refactoring, but actions are in terminal terms (cells, rows, cursor, one filter keystroke at a time). |
+| **B. UI-free core, view state per front end** | **Chosen (decided).** Clean for the GUI, rules exist once; the working TUI must be refactored. |
+| C. GUI on the scanner and jobs directly | Copies the safety rules. Rejected. |
+
+Toolkit:
+
+| Approach | Trade-off |
+|---|---|
+| **Tauri 2 + web front end** | **Chosen (decided).** Good for graphs and animation, testable in a browser; not native controls. |
+| wry + tao | Fewer files, but messaging and window plumbing are ours to write. |
+| Dioxus | Reports of assets failing to load without its `dx` tool. |
+| egui, gpui, Slint, iced | Not web; not researched in depth. |
+
+## 5. Step 0: packaging spike (throwaway)
+
+Nothing else starts until this passes. A hello window behind `--features gui`
+with a built web front end, then `cargo package --features gui`, then
+`cargo install --path <unpacked .crate> --features gui --root <scratch>`.
+It answers:
+
+1. Does the installed binary show the embedded page? (`gui` must enable
+   `tauri/custom-protocol`, or Tauri is in development mode.)
+2. Are the built web files in the `.crate`? Cargo skips git-ignored files
+   unless `include` lists them. (proposal: keep `dist/` ignored, use
+   `include`; fall back to committing `dist/`.)
+3. Does `cargo package` accept what `tauri-build` generates? A build script
+   that changes the source folder fails verification.
+4. Do Cmd+Q, the menu's Quit, closing the window and Ctrl-C in the terminal
+   all reach our code, so that a quit can be deferred?
+5. Does a TUI-only build stay free of Tauri crates (`cargo tree`)?
+
+If 1-3 cannot be made to work, come back to this design.
+
+## 6. Phase 1: the UI-free core
+
+A new module `src/session/` (not `core`, which clashes with Rust's `core`
+crate). It must not use `ratatui`, `tauri`, `ui`, `input` or `glyphs`; a test
+checks this. The TUI behaves exactly as before. This phase ships on its own,
+in small steps, with all tests and `scripts/smoke_pty.py` passing after each.
+
+**The session owns** what is true whichever front end looks: scanner, policy,
+holding, runner, accounting and free space; `marks`, `tool_marks` and every
+marking rule (including Docker, snapshots, apps and vendor folders); the lists
+(`Targets`, Docker data and facts, snapshots, held items, file browser data);
+discovery, background builds, set-wise space; delete and command jobs, tree
+refresh after them; and the dialog state machine (quit warning, review,
+irreversible, delete forever, working, finish, manual commands, notice).
+
+**Each front end owns** current page and folder, selection and scrolling,
+filter text, sort, folds, graph mode and size, hover, layout, animations.
+
+**Interface** (shapes, not final signatures):
+
+- Items are addressed by identity (path or id), never by cursor position.
+  `toggle_mark(key)` returns what happened, including why it refused.
+- `poll()` replaces the logic part of `on_tick` and returns what changed, so a
+  view can repair its state (for example when the folder it shows is gone).
+- A front end declares which page it is showing. Today lazy discovery and
+  periodic rebuilds depend on `App::screen`.
+- Shared pure functions stay shared: row sorting, `Targets::lines`, the filter
+  query, treemap layout. `tidy_command` moves out of `ui`.
+
+**Safety gates move into the session**, and fail closed:
+
+1. *Commands seen.* A review with commands cannot be confirmed until the view
+   reports that the last one was shown. The default is "not seen". Today the
+   session works this out from terminal rows, and treats "no frame drawn" as
+   seen; that goes.
+2. *Explicit consent.* `confirm` takes how it was given: the default key
+   (Enter) or an explicit act (`y` in the TUI). The session refuses the default
+   for reviews that need `y`, for irreversible and for delete-forever
+   dialogs. Today only `input.rs` enforces this.
+3. *The right dialog.* Each dialog has an id and `confirm` names it, so a late
+   click cannot confirm a newer one.
+4. *Quitting.* `request_quit` stays the only way out.
+
+`too_small` stays a TUI input rule. (proposal: the GUI enforces a minimum
+window size instead.)
+
+**Two processes (proposal, new work).** `Holding` guards its manifest with an
+in-process mutex only, so a TUI and a GUI running together can lose entries.
+Add a file lock around each manifest read-modify-write.
+
+## 7. The GUI
+
+### Layout in the repository
+
+- `src/bin/maccleanup-gui/`: start-up, command-line flags, the bridge.
+- `gui-web/`: the front end. (proposal: Svelte, TypeScript, Vite, pnpm;
+  Svelte has transitions built in.) No `Cargo.toml` inside it, or Cargo would
+  leave it out of the crate.
+- `tauri.conf.json`, `capabilities/`, icons at the package root; `build.rs`
+  calls `tauri_build` only with the `gui` feature.
+- `Cargo.toml`: feature `gui = ["dep:tauri", "tauri/custom-protocol"]`, a
+  `[[bin]]` with `required-features = ["gui"]`, and
+  `default-run = "maccleanup"`. Dependencies are added with `cargo add`.
+
+### The bridge
+
+- The scan tree never leaves Rust. The page receives view snapshots: only the
+  current page's data, long lists in windows, sent through a Tauri channel only
+  when changed. (proposal: at most 10 per second; animation runs in the page.)
+- The bridge holds the GUI's view state (current folder, sort, filter, folds)
+  so that filtering and sorting stay in Rust. Selection, scrolling, hover and
+  animation live in the page.
+- Nothing slow runs on the window thread.
+- **The page is a trust boundary.** It can only name items the session listed
+  (ids checked against current state); it never sends a path or command to be
+  acted on. No shell or filesystem plugins; only our own commands are allowed.
+  No remote content and a strict content security policy. File names are
+  untrusted text: never inserted as HTML (no `{@html}`).
+
+### Behaviour
+
+- All pages: Home, Explorer, Leftovers, Uninstall, Caches & Projects, Docker
+  (including the file browser), Time Machine, Runtimes, ToBeDeleted; the
+  Full Disk Access warning; the same notices and progress.
+- Treemap with nesting, tooltips and click-to-select; bar graph; free-space
+  gauge; grow-in dialogs; confetti; scrollbars; position and totals lines.
+- Desktop conventions (proposal): native menu bar, sortable column headers,
+  checkboxes for marks, context menus, keyboard shortcuts (Cmd+digit for the
+  pages in sidebar order). `--no-animation` and the system's "reduce motion"
+  setting turn animation off.
+- Review: the last command being scrolled into view reports "seen". The
+  confirm button for anything needing consent is never the default button and
+  never has initial focus; Return and Space on a freshly opened dialog do
+  nothing.
+- Flags (proposal): `[PATH]`, `--holding-dir`, `--no-animation`; not
+  `--ascii`.
+- Quit: closing the window, Cmd+Q, the menu, Ctrl-C, `SIGTERM` and `SIGHUP`
+  (terminal closed) all call `request_quit`. A running delete finishes first;
+  a running command is cancelled, as today. The session summary is printed to
+  the terminal.
+- Errors at start-up print a message and exit with the TUI's exit code.
+
+### Look
+
+Not designed yet. Before any real page is built, the owner approves clickable
+mockups (Explorer with graph, one list page, the review dialog, light and/or
+dark). This is a gate.
+
+### Parity (proposal)
+
+Once the GUI has all pages, a change to a page lands in both front ends in the
+same commit, like the Explorer-parity rule. GUI-only helper features are the
+stated exception.
+
+## 8. Testing
+
+- Session: unit tests for every gate in section 6 (each one a test that the
+  refusal happens), with sandboxes and `FakeRunner`. Existing `App` tests move
+  with the logic.
+- TUI: `tests/render.rs`, `cli_smoke.rs`, `smoke_pty.py` keep passing.
+- Bridge: Rust tests for snapshots, id validation and the commands.
+- Front end: the page talks to one transport interface; Playwright tests run it
+  in a browser against a fake one, including the dialog consent rules. The
+  browser is not the Mac's web view, so each page also gets a manual check in
+  the real app.
+- Real tool commands are never run in tests.
+
+## 9. Release
+
+- Same tag and version. Existing `tar.gz` files are unchanged. Added:
+  `maccleanup-gui-vX.Y.Z-<target>.zip` for both targets, each with a
+  `.sha256`, holding the binary, `LICENSE` and `README.md`.
+- `verify` also builds and tests the front end, and runs clippy and tests with
+  `--features gui` as well as without (default features would leave the GUI
+  unchecked). It checks that `cargo package --list` has the web files, and that
+  the unpacked crate installs with `--features gui`.
+- `build` and `publish` need Node and pnpm to build the web files first.
+- Update `CLAUDE.md` (release step 6 expects two `tar.gz` and two `.sha256`),
+  `README.md`, `docs/` and `CHANGELOG.md`.
+- The zipped binaries are unsigned, like today's TUI downloads; a browser
+  download may be blocked by Gatekeeper. The README says so.
+
+## 10. Order of work
+
+0. Spike (section 5).
+1. Session core and file lock. Merges to `main`; releasable.
+2. GUI shell, mockup approval, then Explorer with graph, review, delete,
+   finish, ToBeDeleted, quitting.
+3. Home, the four list pages, Docker and file browser, Time Machine.
+4. CI, release, docs.
+
+(proposal) Phases 2-4 happen on a `gui` branch, merged when all pages work, so
+no release ships a half-built `gui` feature. Each phase gets its own plan.
+
+## 11. Left to the builder
+
+Module split inside `session`, exact signatures, snapshot types, the front
+end's component structure, list virtualisation, and how treemap rectangles
+reach the page (reusing `treemap.rs`).
