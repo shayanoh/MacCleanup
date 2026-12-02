@@ -26,6 +26,8 @@ cargo clippy --all-targets --features gui -- -D warnings && cargo test --feature
 node scripts/make-icons.mjs                             # icons/ from icons/icon.svg
 ```
 
+`pnpm test` runs against the built `gui-web/dist`: run `pnpm build` first, or it tests the old page.
+
 Run pnpm from inside `gui-web` (as above): from the repository root Corepack picks another pnpm version than the one `gui-web/package.json` pins and refuses.
 
 Format the web files with `pnpm format` (inside `gui-web`); CI runs `pnpm format:check`, which covers the `.svelte` files too.
