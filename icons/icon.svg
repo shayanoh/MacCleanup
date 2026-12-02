@@ -20,7 +20,6 @@
       <rect width="28" height="28" fill="#2a1a2c"/>
       <rect width="12" height="28" fill="#ff7a6b"/>
     </pattern>
-    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="12"/></filter>
   </defs>
   <!-- the disk, as a chart: one tile for each folder -->
   <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg)"/>
@@ -30,9 +29,6 @@
   <rect x="230" y="540" width="170" height="254" rx="14" fill="#0b1020" opacity=".22"/>
   <rect x="578" y="190" width="256" height="330" rx="34" fill="url(#b)"/>
   <rect x="578" y="538" width="124" height="296" rx="34" fill="url(#c)"/>
-  <!-- the one you marked, lifted out of the grid -->
-  <g transform="translate(14 -16)">
-    <rect x="720" y="538" width="114" height="296" rx="34" fill="#000" opacity=".5" filter="url(#soft)" transform="translate(0 20)"/>
-    <rect x="720" y="538" width="114" height="296" rx="34" fill="url(#hatch)" stroke="#ff7a6b" stroke-width="6"/>
-  </g>
+  <!-- the one you marked, on the grid like the others -->
+  <rect x="723" y="541" width="108" height="290" rx="31" fill="url(#hatch)" stroke="#ff7a6b" stroke-width="6"/>
 </svg>

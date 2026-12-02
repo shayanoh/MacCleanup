@@ -13,7 +13,7 @@
 ## Owner decisions (2026-12-02)
 
 - The look is **approved**. One change: hovering a row in the list highlights its tile in the treemap, and hovering a tile highlights its row. No scrolling: a row out of view stays out of view. (Done in the mockups, commit `90edf6f`; Task 7 builds it into the page.)
-- Owner asked for an app icon: designed (`icons/icon.svg`, treemap tiles with one hatched "marked" tile lifted out), rendered to `icons/icon.png`, `32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.icns`, listed in `tauri.conf.json` `bundle.icon`. It must show in the Dock and become the bundle icon later (Task 4).
+- Owner asked for an app icon: designed (`icons/icon.svg`, treemap tiles with one hatched "marked" tile), rendered to `icons/icon.png`, `32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.icns`, listed in `tauri.conf.json` `bundle.icon`. It must show in the Dock and become the bundle icon later (Task 4).
 
 ## Global Constraints
 
