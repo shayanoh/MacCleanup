@@ -11,6 +11,7 @@
   import GroupMap from "./GroupMap.svelte";
   import Icon from "./Icon.svelte";
   import Marked from "./Marked.svelte";
+  import Reading from "./Reading.svelte";
   import Tray from "./Tray.svelte";
   import Warnings from "./Warnings.svelte";
   import type {
@@ -224,20 +225,6 @@
     <Warnings status={snapshot.status} />
     {#if shownStatus.error}<p class="warnbar">{shownStatus.error}</p>{/if}
     {#if shownStatus.warning}<p class="warnbar">{shownStatus.warning}</p>{/if}
-    {#if shownStatus.reading}
-      {@const w = shownStatus.reading}
-      <div class="progress" role="status" aria-label="Progress">
-        <span>
-          {w.phase}
-          {#if w.total}
-            {w.done}/{w.total}
-            <progress max={w.total} value={w.done}></progress>
-          {:else}
-            <progress></progress>
-          {/if}
-        </span>
-      </div>
-    {/if}
     {#if docker.strip}
       {@const s = docker.strip}
       <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -298,15 +285,17 @@
         {/each}
       </div>
     {/if}
-    {#if shownStatus.totals}
-      {@const t = shownStatus.totals}
-      <div class="stats">
+    <!-- Always there, so the first read has its room too. -->
+    <div class="stats steady swap">
+      {#if shownStatus.totals}
+        {@const t = shownStatus.totals}
         <span><b>{count(t.images, "image")}</b></span>
         <span><b>{count(t.volumes, "volume")}</b></span>
         <span><b>{count(t.cache, "cache record")}</b></span>
         <span><b>{humanSize(t.in_use)}</b>in use inside Docker</span>
-      </div>
-    {/if}
+      {/if}
+      <Reading work={shownStatus.reading} />
+    </div>
     {#if docker.graph.length && graph !== "off"}
       <div class="graph">
         <GroupMap

@@ -561,3 +561,94 @@ test("the browser's table header goes up, once a click", async ({ page }) => {
   await upper.dblclick();
   expect(await sent(page)).toEqual([{ type: "browse_to", id: "top" }]);
 });
+
+const top = async (page: Page, selector: string) =>
+  (await page.locator(selector).first().boundingBox())?.y;
+const progress = (page: Page) => page.getByRole("status", { name: "Progress" });
+
+for (const width of [1440, 900]) {
+  test(`nothing moves while a folder is read, ${width} wide`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await open(page, inside());
+    const before = [await top(page, ".stage"), await top(page, ".row.head")];
+    await push(page, inside({ loading: true }));
+    // A quick listing shows nothing at all.
+    await expect(progress(page)).toHaveCount(0);
+    await expect(progress(page)).toContainText("reading the folder");
+    await expect(page.locator(".stats").getByRole("status")).toBeVisible();
+    expect([await top(page, ".stage"), await top(page, ".row.head")]).toEqual(
+      before,
+    );
+    await push(page, inside());
+    await expect(progress(page)).toHaveCount(0);
+  });
+
+  test(`nothing moves while Docker is read, ${width} wide`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await open(page);
+    const before = [await top(page, ".vmstrip"), await top(page, ".headbar")];
+    const status = {
+      ...page_().status,
+      reading: { phase: "reading image layers", done: 12, total: 400 },
+    };
+    await push(page, dockerSnap({ status }));
+    await expect(progress(page)).toContainText("reading image layers 12/400");
+    await expect(progress(page)).toBeInViewport({ ratio: 1 });
+    expect([await top(page, ".vmstrip"), await top(page, ".headbar")]).toEqual(
+      before,
+    );
+  });
+}
+
+test("the first read of Docker has its line ready", async ({ page }) => {
+  const status = { reading: null, error: null, warning: null, totals: null };
+  const bare = { strip: null, band: null, lines: [], graph: [] };
+  await open(page, dockerSnap({ status, ...bare }));
+  const before = await top(page, ".headbar");
+  const reading = { phase: "connecting to Docker", done: 0, total: 0 };
+  await push(page, dockerSnap({ status: { ...status, reading }, ...bare }));
+  await expect(progress(page)).toContainText("connecting to Docker");
+  expect(await top(page, ".headbar")).toEqual(before);
+});
+
+test("narrow with details open: the progress takes the totals' place", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 700 });
+  await open(page, dockerSnap({ detail: detail() }));
+  const words = page.locator(".stats").getByText("in use inside Docker");
+  await expect(words).toBeInViewport({ ratio: 1 });
+  const before = await top(page, ".headbar");
+  const reading = { phase: "reading image layers", done: 12, total: 400 };
+  await push(
+    page,
+    dockerSnap({ detail: detail(), status: { ...page_().status, reading } }),
+  );
+  await expect(progress(page)).toBeInViewport({ ratio: 1 });
+  // Never half covered: the old figures step aside while it reads.
+  await expect(words).toBeHidden();
+  expect(await top(page, ".headbar")).toEqual(before);
+  await push(page, dockerSnap({ detail: detail() }));
+  await expect(words).toBeVisible();
+});
+
+test("the browser's totals and its progress sit side by side", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 700 });
+  await open(page, inside({ items: 5000, total: 888_000_000_000 }));
+  await push(
+    page,
+    inside({ loading: true, items: 5000, total: 888_000_000_000 }),
+  );
+  const box = await progress(page).boundingBox();
+  const words = await page
+    .locator(".stats")
+    .getByText("folders counted with everything inside")
+    .boundingBox();
+  expect(words!.x + words!.width).toBeLessThanOrEqual(box!.x);
+});

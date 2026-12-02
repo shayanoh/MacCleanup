@@ -3,6 +3,7 @@
   import { count, date, humanSize, pageTitles } from "./format";
   import Icon from "./Icon.svelte";
   import Marked from "./Marked.svelte";
+  import Reading from "./Reading.svelte";
   import { move, player } from "./navigate";
   import Treemap from "./Treemap.svelte";
   import type { BrowseView, RowView, Send, Snapshot, SortKey } from "./types";
@@ -184,16 +185,16 @@
 
   <div class="scroll">
     {#if view.error}<p class="warnbar">{view.error}</p>{/if}
-    {#if view.loading}
-      <div class="progress" role="status" aria-label="Progress">
-        <span>reading the folder… <progress></progress></span>
-      </div>
-    {/if}
-    <div class="stats">
+    <div class="stats steady">
       <span><b>{count(view.items, "item")}</b></span>
       <span>
         <b>{humanSize(view.total)}</b>folders counted with everything inside
       </span>
+      <Reading
+        work={view.loading
+          ? { phase: "reading the folder", done: 0, total: 0 }
+          : null}
+      />
     </div>
 
     <div class="stage" bind:this={mapStage}>
