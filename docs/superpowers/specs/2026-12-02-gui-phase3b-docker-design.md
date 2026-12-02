@@ -87,9 +87,9 @@ before (`tests/render.rs`, `smoke_pty.py`):
 - The strip replaces the VM DISK section and is always visible, whatever tab or
   filter: `Docker.raw` on disk, in use inside, not given back, the trim's
   checkbox and "≤" figure. It is built from the analysis and the marks, not from
-  the filtered lines (the filter can hide the trim line). (proposal) It says when the trim came along with
-  marked removals. Clicking it shows its details in the inspector. Without the
-  trim item (no VM disk found) there is no strip.
+  the filtered lines (the filter can hide the trim line). (proposal) It says
+  when the trim came along with marked removals. Clicking it shows its details
+  in the inspector. Without the trim item (no VM disk found) there is no strip.
 - Each tab keeps its section band, which marks in bulk (`mark_docker_bulk` with
   the keys of the bridge's own shown lines; Volumes refuses with its notice).
 - Columns: Name, Size, Frees, Last used (`~` when worked out), Created; no On
