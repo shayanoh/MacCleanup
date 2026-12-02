@@ -280,13 +280,13 @@ test("the inspector shows the details and acts on the row", async ({
 }) => {
   await open(page, listSnap({ detail: detail() }));
   const p = panel(page);
-  await expect(p).toContainText("comes back: the next install");
+  await expect(p).toContainText("the next install");
   await expect(p).toContainText("linked from two apps");
-  await expect(p).toContainText("frees now 1.0 KB");
-  await expect(p).toContainText("held by snapshots 2.0 KB");
-  await expect(p).toContainText("shared with other places 3.0 KB (stays)");
-  await expect(p).toContainText("with everything you marked: frees 7.0 KB");
-  await expect(p).toContainText("also holds this data (1 not marked)");
+  await expect(p).toContainText("Frees now");
+  await expect(p).toContainText("Shared elsewhere, stays");
+  await expect(p).toContainText("3.0 KB");
+  await expect(p).toContainText("Everything marked frees");
+  await expect(p).toContainText("1 not marked");
   await expect(p).toContainText("~/dev/old/node_modules");
   await p.getByRole("button", { name: "Mark related" }).click();
   await p.getByRole("button", { name: "Mark for cleanup" }).click();
@@ -314,9 +314,9 @@ test("a command row's details say what runs it; no related button elsewhere", as
     }),
   );
   const p = panel(page);
-  await expect(p).toContainText("cleaned with: pnpm store prune");
+  await expect(p.locator("code")).toHaveText("pnpm store prune");
   await expect(p).toContainText("via /opt/pnpm");
-  await expect(p).toContainText("outside the scan");
+  await expect(p).toContainText("Outside the scan");
   await expect(p).toContainText("it is running");
   await expect(p.getByRole("button", { name: "Mark related" })).toHaveCount(0);
   await expect(
@@ -408,4 +408,146 @@ test("coming from a list, the Explorer opens with the row selected", async ({
     }),
   );
   await expect(page.locator('.row[data-name="notes.txt"]')).toHaveClass(/sel/);
+});
+
+/** The next snapshot of a page that stayed where it was. */
+const again = (page: Page, s = listSnap()) => push(page, { ...s, seq: 9 });
+
+test("a selection survives the next snapshot", async ({ page }) => {
+  await open(page);
+  await page.locator('.row.band[data-name="PROJECTS"] .said').click();
+  await again(page);
+  await expect(panel(page)).toContainText("Marking this marks every folder");
+  const info = page.getByRole("button", { name: "Details of node_modules" });
+  await info.click();
+  await again(page, listSnap({ detail: detail() }));
+  await expect(info).toHaveAttribute("aria-pressed", "true");
+  await expect(row(page, "node_modules")).toHaveClass(/sel/);
+});
+
+test("a filter being typed survives the next snapshot", async ({ page }) => {
+  await open(page);
+  await page.getByLabel("Filter").fill("web");
+  await again(page);
+  await expect(page.getByLabel("Filter")).toHaveValue("web");
+});
+
+test("every cell of a row is on one line, under its header", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await open(page);
+  const item = row(page, "node_modules");
+  const cells = item.locator(":scope > *");
+  await expect(cells).toHaveCount(7);
+  const head = page.locator(".row.head > *");
+  const line = (await item.boundingBox())!;
+  for (const n of [2, 3, 4, 5]) {
+    const cell = (await cells.nth(n).boundingBox())!;
+    const above = (await head.nth(n).boundingBox())!;
+    expect(
+      Math.abs(cell.y + cell.height / 2 - (line.y + line.height / 2)),
+    ).toBeLessThan(4);
+    expect(
+      Math.abs(cell.x + cell.width - (above.x + above.width)),
+    ).toBeLessThan(4);
+  }
+});
+
+test("the fold control is a button big enough to hit", async ({ page }) => {
+  await open(page);
+  const box = (await page
+    .getByRole("button", { name: "Fold ~/dev/web" })
+    .boundingBox())!;
+  expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(28);
+});
+
+const long = () =>
+  listSnap({
+    graph: tiles,
+    lines: [
+      groupLine("g1", "~/dev/web"),
+      ...Array.from({ length: 40 }, (_, i) => rowLine(`r${i}`, `folder${i}`)),
+      groupLine("g2", "~/dev/old"),
+    ],
+  });
+
+test("the graph and the headers stay while the list scrolls", async ({
+  page,
+}) => {
+  await open(page, long());
+  const map = page.getByRole("group", { name: "Group sizes" });
+  const head = page.getByRole("columnheader", { name: "On disk" });
+  const before = [await map.boundingBox(), await head.boundingBox()];
+  await row(page, "folder39").scrollIntoViewIfNeeded();
+  await expect(row(page, "folder39")).toBeInViewport();
+  expect([await map.boundingBox(), await head.boundingBox()]).toEqual(before);
+});
+
+test("picking a box of the graph does not scroll the list", async ({
+  page,
+}) => {
+  await open(page, long());
+  await page.locator('.tile[data-name="old"]').click();
+  await expect(group(page, "~/dev/old")).toHaveClass(/sel/);
+  await expect(group(page, "~/dev/web")).toBeInViewport();
+  expect(await page.locator(".scroll").evaluate((el) => el.scrollTop)).toBe(0);
+});
+
+test("the graph can be hidden, and stays hidden", async ({ page }) => {
+  await open(page, listSnap({ graph: tiles }));
+  const map = page.locator(".graph");
+  await page.getByRole("button", { name: "Hide", exact: true }).click();
+  await expect(map).toHaveCount(0);
+  await page.reload();
+  await push(page, listSnap({ graph: tiles }));
+  await expect(page.locator(".row.head")).toBeVisible();
+  await expect(map).toHaveCount(0);
+  await page.getByRole("button", { name: "Treemap" }).click();
+  await expect(map).toHaveCount(1);
+});
+
+test("the details are laid out in sections with their figures", async ({
+  page,
+}) => {
+  await open(
+    page,
+    listSnap({ detail: detail({ command: "x prune", program: "/opt/x" }) }),
+  );
+  const p = panel(page);
+  for (const title of ["Space", "Comes back", "Cleaned with", "Shared with"])
+    await expect(p.getByRole("heading", { name: title })).toBeVisible();
+  const figure = (label: string) =>
+    p.locator(".figures div", { hasText: label }).locator("dd");
+  await expect(figure("Frees now")).toHaveText("1.0 KB");
+  await expect(figure("Held by snapshots")).toHaveText("2.0 KB");
+  await expect(figure("Everything marked frees")).toHaveText("7.0 KB");
+  // A size never breaks across two lines.
+  const size = p.locator(".holders li .size").first();
+  expect((await size.boundingBox())!.height).toBeLessThan(24);
+});
+
+test("the details panel is wide, can be resized and remembers it", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1300, height: 800 });
+  await open(page, listSnap({ detail: detail() }));
+  const width = async () => (await panel(page).boundingBox())!.width;
+  await expect.poll(width).toBe(360);
+  const handle = page.getByRole("separator", { name: "Resize details" });
+  await handle.focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect.poll(width).toBe(380);
+  const box = (await handle.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, 300);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 - 60, 300, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(width).toBe(440);
+  await page.reload();
+  await push(page, listSnap({ detail: detail() }));
+  await expect.poll(width).toBe(440);
+  await handle.focus();
+  for (let i = 0; i < 20; i++) await page.keyboard.press("ArrowRight");
+  await expect.poll(width).toBe(300);
 });

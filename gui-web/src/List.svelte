@@ -58,14 +58,29 @@
   // Selection is the page's own; the details are whatever the bridge sends.
   let selected = $state<string | null>(null);
   let pointed = $state<string | null>(null);
-  let graph = $state<"treemap" | "bars">("treemap");
+  type Graph = "treemap" | "bars" | "off";
+  const graphs: [Graph, string][] = [
+    ["treemap", "Treemap"],
+    ["bars", "Bars"],
+    ["off", "Hide"],
+  ];
+  const stored = localStorage.getItem("list-graph");
+  let graph = $state<Graph>(
+    graphs.find(([k]) => k === stored)?.[0] ?? "treemap",
+  );
+  function draw(kind: Graph) {
+    graph = kind;
+    localStorage.setItem("list-graph", kind);
+  }
   let chosen = $derived(list.lines.find((x) => x.id === selected) ?? null);
   let filter = $state("");
   let timer: ReturnType<typeof setTimeout> | undefined;
   let table = $state<HTMLElement>();
-  // Another page: its own selection and filter.
+  // Another page: its own selection and filter. Derived, so that only a new
+  // page runs this: every snapshot replaces the `snapshot` object itself.
+  let screen = $derived(snapshot.screen);
   $effect(() => {
-    void snapshot.screen;
+    void screen;
     untrack(() => {
       clearTimeout(timer);
       selected = null;
@@ -92,12 +107,9 @@
     selected = selected === line.id ? null : line.id;
     void send({ type: "inspect", id: selected });
   }
-  /** A box of the graph: select its header and bring it into view. */
+  /** A box of the graph selects its header; the list stays where it is. */
   function pick(id: string) {
     selected = id;
-    table
-      ?.querySelector(`[data-id="${CSS.escape(id)}"]`)
-      ?.scrollIntoView({ block: "nearest" });
     void send({ type: "inspect", id });
   }
   function click(line: LineView, event: MouseEvent) {
@@ -167,23 +179,16 @@
         />
       </label>
       <div class="seg" role="group" aria-label="Graph">
-        <button
-          aria-pressed={graph === "treemap"}
-          onclick={() => (graph = "treemap")}
-        >
-          Treemap
-        </button>
-        <button
-          aria-pressed={graph === "bars"}
-          onclick={() => (graph = "bars")}
-        >
-          Bars
-        </button>
+        {#each graphs as [kind, title] (kind)}
+          <button aria-pressed={graph === kind} onclick={() => draw(kind)}>
+            {title}
+          </button>
+        {/each}
       </div>
     </div>
   </div>
 
-  <div class="scroll">
+  <div class="pinned">
     <Warnings {status} />
     {#if status.scanning || works.length}
       <div class="progress" role="status" aria-label="Progress">
@@ -208,7 +213,7 @@
       {#if list.filter}<span>{list.shown} shown of {list.items}</span>{/if}
     </div>
 
-    {#if list.graph.length}
+    {#if list.graph.length && graph !== "off"}
       <div class="graph">
         <GroupMap
           groups={list.graph}
@@ -220,8 +225,10 @@
         />
       </div>
     {/if}
+  </div>
 
-    <div class="list" role="table" aria-label="List" bind:this={table}>
+  <div class="list" role="table" aria-label="List" bind:this={table}>
+    <div class="headbar">
       <div class="row head" role="row">
         <span></span>
         {#each columns as [k, title] (k)}
@@ -236,6 +243,8 @@
         {/each}
         <span></span>
       </div>
+    </div>
+    <div class="scroll">
       {#each blocks as block (block.id)}
         {#if "section" in block}
           {@const s = block.section}
@@ -305,13 +314,12 @@
                   <div class="line">
                     <button
                       class="fold"
-                      class:closed={!g.open}
                       tabindex="-1"
                       aria-label={`${g.open ? "Fold" : "Unfold"} ${g.title}`}
                       aria-expanded={g.open}
                       onclick={(e) => only(e, () => fold(g))}
                     >
-                      ▾
+                      <Icon name="open" />
                     </button>
                     <span class="t">
                       <Marked text={g.title} hits={g.hits} />
@@ -407,11 +415,11 @@
           </div>
         {/if}
       {/each}
+      {#if list.empty}<p class="empty">{list.empty}</p>{/if}
+      {#if list.more > 0}
+        <p class="empty">{list.more} more not shown. Filter to find them.</p>
+      {/if}
     </div>
-    {#if list.empty}<p class="empty">{list.empty}</p>{/if}
-    {#if list.more > 0}
-      <p class="empty">{list.more} more not shown. Filter to find them.</p>
-    {/if}
   </div>
   <Tray {snapshot} {send} />
 </section>

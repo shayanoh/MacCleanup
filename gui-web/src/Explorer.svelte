@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { date, humanSize, maybeSize } from "./format";
+  import Grip from "./Grip.svelte";
   import Icon from "./Icon.svelte";
   import {
     cover,
@@ -420,6 +421,7 @@
 
 <aside class="inspector" aria-label="Details">
   {#if current}
+    <Grip />
     <div class="in s-{current.safety}">
       <h2>{current.name}</h2>
       <div class="path">{view.path}/{current.name}</div>
