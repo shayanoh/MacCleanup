@@ -92,8 +92,8 @@ Split in four (owner agreed 2026-12-02); only Docker and Home get new mockups.
 
 - **3a** (built 2026-12-02): the native-question fix, no "Reload" menu, and the
   shared list page (Caches & Projects, Runtimes, Uninstall, Leftovers).
-- **3b**: Docker (one tab per section; the VM disk is a strip above the tabs)
-  and the file browser. Design: `../specs/2026-12-02-gui-phase3b-docker-design.md`.
+- **3b** (built 2026-12-02): Docker (one tab per section; the VM disk is a strip
+  above the tabs) and the file browser. Design: `../specs/2026-12-02-gui-phase3b-docker-design.md`.
 - **3c**: Time Machine and Home.
 - **3d**: confetti and the rest of the motion; reduced motion; a parity pass
   against `docs/features.md` and `docs/keys.md` (includes the Explorer's graph:

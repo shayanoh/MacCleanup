@@ -43,7 +43,7 @@ A single click on a folder row or box waits 500 ms (the macOS default double-cli
 The window always loads the committed `gui-web/dist`, so rebuild it after
 changing the page (CI fails when it differs from a rebuild).
 
-A snapshot arrives up to ten times a second, so drawing it must stay cheap: the page keeps it in `$state.raw`, `gui-web/src/share.ts` reuses every unchanged part (list items by `id`), and nothing per row may build a formatter or similar. An id names a thing, never its position. A list page is destroyed when another page is shown: what must survive (selection and scroll per page and tab) lives in `List.svelte`'s module script, filter and inspected line in the bridge (`Bridge::places`). `Grip.svelte` is the resize handle of the details column (width in `--details`, 300 to 560 px).
+A snapshot arrives up to ten times a second, so drawing it must stay cheap: the page keeps it in `$state.raw`, `gui-web/src/share.ts` reuses every unchanged part (list items by `id`), and nothing per row may build a formatter or similar. An id names a thing, never its position. A list page is destroyed when another page is shown: what must survive (selection and scroll per page and tab) lives in `List.svelte`'s (or `Docker.svelte`'s) module script, filter and inspected line in the bridge (`Bridge::places`). `Grip.svelte` is the resize handle of the details column (width in `--details`, 300 to 560 px).
 
 Rules the front end must keep:
 

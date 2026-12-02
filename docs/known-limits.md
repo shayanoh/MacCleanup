@@ -19,8 +19,9 @@
 
 ## Desktop app (experimental)
 
-- Home, Docker and Time Machine are not built yet and are dimmed. There is no release download: build it from source.
-- A cleanup list shows up to 5000 lines, then says how many more there are; filter to reach them.
+- Home and Time Machine are not built yet and are dimmed. There is no release download: build it from source.
+- A cleanup list, a Docker tab or a folder in the file browser shows up to 5000 lines, then says how many more there are; filter to reach them.
+- The Docker page and its file browser have been tested with recorded Docker answers and in a browser, not yet by hand in the real window with a running Docker Desktop.
 - A review that only moves folders, with no password step, has no macOS alert: the page's own button confirms it, as Enter does in the terminal app.
 - The macOS alert names the first 20 commands; the rest are only counted (the review in the window lists them all).
 - The pinned graph, its Hide button and columns that give way in a narrow window are only on the cleanup lists, not yet in the Explorer.

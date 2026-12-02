@@ -326,6 +326,22 @@ mod tests {
         (d, b)
     }
 
+    /// The page's JSON, as `gui-web/src/types.ts` spells it.
+    #[test]
+    fn the_pages_docker_commands_are_read() {
+        for json in [
+            r#"{"type":"look_inside","id":"d1"}"#,
+            r#"{"type":"browse_to","id":"f1"}"#,
+            r#"{"type":"browse_back"}"#,
+            r#"{"type":"mark_needed","id":"d1","marked":true}"#,
+            r#"{"type":"set_sort","by":"last_used"}"#,
+            r#"{"type":"set_sort","by":"created"}"#,
+            r#"{"type":"show","page":"docker"}"#,
+        ] {
+            assert!(serde_json::from_str::<Command>(json).is_ok(), "{json}");
+        }
+    }
+
     #[test]
     fn look_inside_lists_a_volume() {
         let (_d, mut b) = inside();

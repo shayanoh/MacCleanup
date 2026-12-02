@@ -6,6 +6,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Added
 
+- Desktop app: the Docker page (a tab each for images, volumes and build cache, and the VM disk above them) with marking, details, review and result, and a read-only file browser to look inside images and volumes.
 - Desktop app: Caches & Projects is split into Projects and Tools & caches tabs; after Show in Explorer a button leads back, and a list page is as you left it (filter, details, scroll).
 - Desktop app lists: double click an item, or click its name, to show it in the Explorer; a single click shows its details.
 - GUI lists: the graph and column headers stay while the list scrolls, the graph can be hidden, and the details panel is wider, laid out in sections and resizable.
