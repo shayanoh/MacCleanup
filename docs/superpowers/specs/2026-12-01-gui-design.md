@@ -210,9 +210,18 @@ Add a file lock around each manifest read-modify-write.
 
 ### Look
 
-Not designed yet. Before any real page is built, the owner approves clickable
-mockups (Explorer with graph, one list page, the review dialog, light and/or
-dark). This is a gate.
+Approved on 2026-12-02 from the clickable mockups in `gui-web/mockups/`
+(treemap above the list, an inspector on the right, a selection tray showing
+the space you would get back, night and day themes). Added at approval:
+hovering a list row highlights its treemap tile and the reverse, without
+scrolling; and an app icon, used for the Dock and later the app bundle.
+
+Decided while building (2b): the page is not trusted. It names things only by
+ids from the last snapshot and sends no path or command text; whatever needs
+`y` in the TUI is confirmed in a native alert opened from Rust, the only place
+`Consent::Explicit` is given; the page has no dialog permission. The command
+handler is `async`, because a blocking alert on the main thread freezes the
+app (found in the real window; the tests use a fake asker).
 
 ### Parity (decided)
 

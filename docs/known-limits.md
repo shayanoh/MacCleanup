@@ -16,3 +16,11 @@
 - The second whole-branch code review was not repeated after the last round of changes (progress display, preferences files, tags, fold all).
 
 **ToBeDeleted, known gap:** a `manifest.lock` or `manifest.json` that you cannot read at all (a root-owned file with mode 0600, left by a `sudo` run) still makes the list read as empty, because the callers turn the error into an empty list. Next step: show the error instead.
+
+## Desktop app (experimental)
+
+- Only the Explorer, the dialogs and ToBeDeleted exist; the other pages are dimmed. There is no release download: build it from source.
+- In the macOS alert that confirms an irreversible step, the yes button is the default, so a stray `Return` confirms. The dialog library cannot make Cancel the default.
+- The alert is a system alert, not a sheet attached to the window, so it can end up behind other windows.
+- Quitting from the Dock while a delete runs cannot be cancelled: the window freezes, without progress, until the running move or delete is finished, then the app quits. Force Quit, logout and shutdown can cut it off (section 12 of the GUI design).
+- The `.svelte` files are not formatted by a tool yet (prettier needs its Svelte plugin).

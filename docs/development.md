@@ -19,12 +19,16 @@ Built with `--features gui`; a default build compiles no Tauri crate and needs
 no Node.
 
 ```bash
-pnpm -C gui-web install && pnpm -C gui-web build        # the page; gui-web/dist is committed
-pnpm -C gui-web check && pnpm -C gui-web test           # types and Playwright (fake transport)
+(cd gui-web && pnpm install && pnpm build)              # the page; gui-web/dist is committed
+(cd gui-web && pnpm check && pnpm test)                 # types and Playwright (fake transport)
 cargo run --release --features gui --bin maccleanup-gui # the real window
 cargo clippy --all-targets --features gui -- -D warnings && cargo test --features gui
 node scripts/make-icons.mjs                             # icons/ from icons/icon.svg
 ```
+
+Run pnpm from inside `gui-web` (as above): from the repository root Corepack picks another pnpm version than the one `gui-web/package.json` pins and refuses.
+
+Only a real window shows threading, the macOS alert, the Dock icon and the security policy as the app applies it; the tests use a fake asker and a browser. Check those by hand after changing `src/bin/maccleanup-gui/` or the policy, always with a throwaway `HOME`.
 
 The window always loads the committed `gui-web/dist`, so rebuild it after
 changing the page (CI fails when it differs from a rebuild).

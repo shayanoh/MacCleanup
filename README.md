@@ -48,6 +48,15 @@ cargo install --path .
 
 Either way the `maccleanup` command lands in `~/.cargo/bin`, which `rustup` normally puts on your `PATH`.
 
+### The desktop app (experimental)
+
+A window with the Explorer, a treemap, the review dialogs and ToBeDeleted; the other pages are only in the terminal app so far. It is not in the releases yet: build it from a clone (no Node needed).
+
+```bash
+cargo install --path . --features gui   # installs maccleanup and maccleanup-gui
+maccleanup-gui
+```
+
 ### Download a binary
 
 Each [release](https://github.com/shayanoh/MacCleanup/releases) has a `.tar.gz` for Apple Silicon (`aarch64-apple-darwin`) and for Intel (`x86_64-apple-darwin`), with a `.sha256` file to check it. The binaries are not signed or notarized, so if you downloaded one in a browser, macOS will block it until you remove the quarantine flag:

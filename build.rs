@@ -5,7 +5,7 @@ fn main() {
     {
         // The web files are committed; only a deleted `dist/` gets here.
         if !std::path::Path::new("gui-web/dist/index.html").exists() {
-            panic!("build gui-web first: pnpm -C gui-web install && pnpm -C gui-web build");
+            panic!("build gui-web first: cd gui-web && pnpm install && pnpm build");
         }
         tauri_build::build();
     }

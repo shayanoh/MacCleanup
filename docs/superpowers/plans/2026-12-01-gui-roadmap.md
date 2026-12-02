@@ -60,6 +60,14 @@ right, and a selection tray that shows the space you would get back.
    list page, the review dialog, light and/or dark) before any real page.
 3. Bridge: view snapshots over a channel, ids checked against session state,
    a TypeScript transport interface with a fake for Playwright.
+2b status (2026-12-02): items 3 to 6 are built (Explorer, treemap and bars,
+inspector, dialogs, ToBeDeleted, quit routes, Dock icon). On the owner's word
+("merge back to main when you're done") `gui` is merged into `main` now, as an
+experimental app built from source; this replaces "only merged if the result is
+better" and "merge `gui` in phase 4". Not checked by hand yet: clicking the
+alert's buttons in the real window, the Dock icon, Cmd+Q, the close button and
+Dock Quit.
+
 4. Quit wiring: custom Quit item, **Edit and Window menus kept**, close
    button, signals, `finish_now()` inside `RunEvent::Exit` (decision A), one
    "finishing" line, the summary printed once and only with `writeln!`; one
@@ -69,14 +77,14 @@ right, and a selection tray that shows the space you would get back.
 6. Review, irreversible, working, finish, manual and quit-warning dialogs
    with the consent rules; ToBeDeleted; flags.
 
-## Phase 3: the other pages (branch `gui`)
+## Phase 3: the other pages
 
 Home; the shared list page (Caches & Projects, Runtimes, Uninstall,
 Leftovers); Docker and the file browser; Time Machine; confetti and the rest
 of the motion; reduced motion; a parity pass against `docs/features.md` and
 `docs/keys.md`. TUI changes made on `main` meanwhile are brought over.
 
-## Phase 4: CI, release and docs, then merge `gui`
+## Phase 4: CI, release and docs
 
 1. CI `verify`: pnpm build, front-end checks and Playwright; clippy and tests
    with and without `--features gui`; rebuilt `gui-web/dist` and `gen/schemas`
@@ -98,6 +106,6 @@ of the motion; reduced motion; a parity pass against `docs/features.md` and
    - **From source:** `cargo run --release`;
      `cargo run --release --features gui --bin maccleanup-gui`;
      `cargo install --path . --features gui`; no Node needed unless the front
-     end changes, and then `pnpm -C gui-web install && pnpm -C gui-web build`.
+     end changes, and then `cd gui-web && pnpm install && pnpm build`.
 5. `CLAUDE.md` (commands, code map, parity rule, release step 6 now expects
    two `tar.gz`, two `zip` and four `.sha256`), `docs/`, `CHANGELOG.md`.

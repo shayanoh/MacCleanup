@@ -4,6 +4,10 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+### Added
+
+- An experimental desktop app, `maccleanup-gui`, built from source with `--features gui`: the Explorer with a nested treemap (or bars), marking, sort and filter, an inspector, the review and delete dialogs, and ToBeDeleted, in a night and a day theme. Steps that cannot be undone are confirmed in a macOS alert. The other pages are only in the terminal app so far; releases still ship the terminal app only.
+
 ### Changed
 
 - `y` on a review that runs commands now waits until the window has finished opening and the end of the list has actually been drawn. `x` (move, then delete for good) waits for the same, so it can no longer run commands you have not seen.
