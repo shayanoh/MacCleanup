@@ -228,6 +228,33 @@ impl Bridge {
         self.animate = animate;
     }
 
+    /// Take in finished background work without building a snapshot.
+    pub fn tick(&mut self) {
+        let changes = self.session.poll();
+        self.apply(changes);
+    }
+
+    /// The session decided the app should end.
+    pub fn should_quit(&self) -> bool {
+        self.session.should_quit
+    }
+
+    /// Is a move, delete or command still running?
+    pub fn busy(&self) -> bool {
+        self.session.job.is_some() || self.session.cmd_job.is_some()
+    }
+
+    /// The last thing before the process ends, also on a quit that cannot be
+    /// cancelled: block until no job runs, then say what the session did.
+    pub fn finish_for_exit(&mut self) -> String {
+        self.session.finish_now();
+        let free = crate::volume::free_space(&self.stack[0].path).unwrap_or(self.session.free_now);
+        self.session
+            .accounting
+            .summary(free)
+            .unwrap_or_else(|| "MacCleanup: nothing was deleted this session.".to_string())
+    }
+
     fn current(&self) -> &Arc<Node> {
         &self.stack[self.stack.len() - 1]
     }
@@ -940,6 +967,20 @@ mod tests {
         assert!(!b.session.should_quit);
         b.confirm_after_native(d.id).unwrap();
         assert!(b.session.should_quit);
+    }
+
+    #[test]
+    fn finish_for_exit_waits_for_the_job_and_summarises() {
+        let (_d, home, mut b) = bridge(&["a.txt"]);
+        mark(&mut b, "a.txt");
+        b.handle(Command::OpenReview).unwrap();
+        let id = b.snapshot().dialog.unwrap().id;
+        b.handle(Command::Confirm { dialog: id }).unwrap();
+        let summary = b.finish_for_exit();
+        assert!(!b.busy());
+        assert!(b.should_quit());
+        assert!(!home.join("a.txt").exists());
+        assert!(!summary.contains("nothing was deleted"), "{summary}");
     }
 
     #[test]

@@ -1,10 +1,14 @@
 //! The desktop front end (built with `--features gui`).
 
 mod glue;
+mod menu;
 mod native;
+mod quit;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use anyhow::{Context, Result};
 use clap::Parser;
@@ -53,17 +57,52 @@ fn run(cli: Cli) -> Result<()> {
     let root = scanner.scan_root(&paths.root);
     let free = volume::free_space(&paths.root).context("cannot read the free disk space")?;
     let session = Session::new(scanner, root, policy, holding, Accounting::new(free));
-    // `--no-animation` is read by the page in phase 2b.
-    let _ = cli.no_animation;
-    let shared = glue::Shared::new(Bridge::new(session));
+    let mut bridge = Bridge::new(session);
+    bridge.set_animate(!cli.no_animation);
+    let shared = glue::Shared::new(bridge);
+    let bridge = Arc::clone(&shared.bridge);
+    let on_menu = Arc::clone(&shared.bridge);
+    let watched = Arc::clone(&shared.bridge);
+    let on_close = Arc::clone(&shared.bridge);
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(shared)
+        .menu(menu::build)
+        .on_menu_event(move |_app, event| {
+            if event.id() == menu::QUIT {
+                quit::request(&on_menu);
+            }
+        })
+        .on_window_event(move |_window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                quit::request(&on_close);
+            }
+        })
+        .setup(move |app| {
+            quit::watch(app.handle().clone(), watched)?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             glue::command,
             glue::start_snapshots
         ])
-        .run(tauri::generate_context!())
-        .context("cannot start the window")
+        .build(tauri::generate_context!())
+        .context("cannot start the window")?;
+
+    let finished = AtomicBool::new(false);
+    app.run(move |_app, event| match event {
+        // No window left but nobody called `exit`: ask the session instead.
+        tauri::RunEvent::ExitRequested {
+            api, code: None, ..
+        } => {
+            api.prevent_exit();
+            quit::request(&bridge);
+        }
+        // Also after `terminate:` (Dock Quit), where nothing after `run` runs.
+        tauri::RunEvent::Exit => quit::finish(&bridge, &finished, &mut std::io::stdout()),
+        _ => {}
+    });
+    Ok(())
 }

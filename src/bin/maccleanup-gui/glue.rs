@@ -93,7 +93,7 @@ pub fn start_snapshots(state: State<'_, Shared>, on_snapshot: Channel<Snapshot>)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use maccleanup::accounting::Accounting;
     use maccleanup::safety::Policy;
@@ -112,7 +112,7 @@ mod tests {
         Answer(yes, std::sync::atomic::AtomicUsize::new(0))
     }
 
-    fn sandbox() -> (tempfile::TempDir, std::path::PathBuf, Shared) {
+    pub(crate) fn sandbox() -> (tempfile::TempDir, std::path::PathBuf, Shared) {
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path().canonicalize().unwrap();
         let home = base.join("home");
