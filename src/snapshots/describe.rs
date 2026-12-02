@@ -97,13 +97,24 @@ fn plural(n: usize) -> &'static str {
 pub fn headline(state: &SnapState, size: SizeWords) -> String {
     let all = state.dates().len();
     if all == 0 {
-        return "no Time Machine snapshot".to_string();
+        // Not read yet, or the listing failed: nothing can be claimed.
+        return if state.loaded && state.error.is_none() {
+            "no Time Machine snapshot".to_string()
+        } else {
+            String::new()
+        };
     }
     let (sum, measured) = state.measured_total();
     if measured == 0 {
         return format!(
             "{all} {} \u{b7} what deleting them frees is not measured yet",
             plural(all)
+        );
+    }
+    if all == 1 {
+        return format!(
+            "1 snapshot \u{b7} deleting it frees about {}",
+            held_range(&sum, size)
         );
     }
     format!(
@@ -265,6 +276,28 @@ mod tests {
             "1 snapshot \u{b7} what deleting them frees is not measured yet"
         );
         s.items.clear();
+        assert_eq!(headline(&s, size), "no Time Machine snapshot");
+    }
+
+    #[test]
+    fn a_single_measured_snapshot_has_nothing_to_add_up() {
+        let mut s = state();
+        s.items.truncate(1);
+        s.sizes.insert(A.into(), held(100, 150));
+        assert_eq!(
+            headline(&s, size),
+            "1 snapshot \u{b7} deleting it frees about 100B - 150B"
+        );
+    }
+
+    #[test]
+    fn the_headline_claims_nothing_before_the_list_is_known() {
+        let mut s = SnapState::new();
+        assert_eq!(headline(&s, size), "");
+        s.loaded = true;
+        s.error = Some("boom".into());
+        assert_eq!(headline(&s, size), "");
+        s.error = None;
         assert_eq!(headline(&s, size), "no Time Machine snapshot");
     }
 

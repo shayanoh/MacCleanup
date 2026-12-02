@@ -54,13 +54,18 @@ let tick = 0;
 let measured = {};
 let queue = [];
 let running = null;
+let deleted = [];
 
 document.documentElement.dataset.theme =
   new URLSearchParams(location.search).get("theme") === "day"
     ? "light"
     : "dark";
 
-function enter(next) {
+// `keep` carries the marks and measurements from a button on the page; the
+// state picker starts fresh.
+function enter(next, keep = false) {
+  const had = keep ? [...marks] : [];
+  const known = keep ? measured : {};
   state = next;
   location.hash = next;
   tick = 0;
@@ -72,10 +77,14 @@ function enter(next) {
     running = D1;
     queue = [D2];
   }
+  deleted = [];
   if (["tm-marked", "tm-mixed", "tm-review", "tm-finish"].includes(next)) {
-    measured = { [D1]: [730, 1200], [D2]: [2400, 2700] };
-    marks = new Set([D1, D3]);
-    if (next === "tm-review") marks.add(D2);
+    measured = had.length ? known : { [D1]: [730, 1200], [D2]: [2400, 2700] };
+    marks = new Set(had.length ? had : [D1, D3]);
+  }
+  if (next === "tm-finish") {
+    deleted = [...marks];
+    marks = new Set();
   }
   render();
 }
@@ -194,11 +203,16 @@ function snapshotRow(date) {
     <span class="num">${cellOf(date)}</span><span class="num">Time Machine</span></div>`;
 }
 
+const left = () => [D1, D2, D3].filter((d) => !deleted.includes(d));
+
 function headline() {
-  const done = [D1, D2, D3].filter((d) => measured[d]);
+  const all = left().length;
+  if (!all) return "no Time Machine snapshot";
+  const done = left().filter((d) => measured[d]);
   if (!done.length)
-    return "3 snapshots · what deleting them frees is not measured yet";
-  return `measured ${done.length} of 3: about ${range(sum(done))} added up; deleting them can free more (data two share is in neither)`;
+    return `${all} snapshot${all === 1 ? "" : "s"} · what deleting them frees is not measured yet`;
+  if (all === 1) return `1 snapshot · deleting it frees about ${range(sum(done))}`;
+  return `measured ${done.length} of ${all}: about ${range(sum(done))} added up; deleting them can free more (data two share is in neither)`;
 }
 
 function marked() {
@@ -245,12 +259,12 @@ function timeMachine() {
       "No local snapshots. macOS makes them hourly while Time Machine is on.",
     ],
     "tm-error": [
-      "no Time Machine snapshot",
+      "",
       "tmutil could not list the snapshots: operation not permitted",
     ],
   }[state];
-  const dates = [D1, D2, D3];
-  const all = dates.every((d) => marks.has(d));
+  const dates = left();
+  const all = dates.length > 0 && dates.every((d) => marks.has(d));
   return `<div class="app">${side()}<section class="main">
     ${topbar("Time Machine", `<button class="btn" data-measure="all" ${bare ? "disabled" : ""}>Measure all</button><button class="btn" data-go="tm-reading">Rescan</button>`)}
     <div class="pinned">
@@ -266,7 +280,7 @@ function timeMachine() {
           bare
             ? `<p class="whole ${state === "tm-error" ? "bad" : ""}">${said[1]}</p>`
             : `<div class="row band" role="row"><input class="chk" type="checkbox" aria-label="Mark every Time Machine snapshot" data-all ${all ? "checked" : ""}>
-          <div class="said"><b>TIME MACHINE</b><span>3 snapshots</span>${marks.size ? `<span class="gain">${marks.size} marked</span>` : ""}</div></div>
+          <div class="said"><b>TIME MACHINE</b><span>${dates.length} snapshot${dates.length === 1 ? "" : "s"}</span>${marks.size ? `<span class="gain">${marks.size} marked</span>` : ""}</div></div>
         <div class="card">${dates.map(snapshotRow).join("")}
           <div class="row system" role="row"><span></span><div class="name"><div class="line"><i class="dot"></i><span class="t">${SYSTEM}</span></div></div><span class="num"><span class="cell">-</span></span><span class="num">system, kept</span></div></div>`
         }
@@ -275,30 +289,38 @@ function timeMachine() {
     ${state === "tm-review" ? review() : ""}${state === "tm-finish" ? finish() : ""}`;
 }
 
+const command = (d) =>
+  `/usr/bin/tmutil deletelocalsnapshots ${d.replace(" ", "-").replaceAll(":", "")}`;
+
 function review() {
   const { n, s } = marked();
   const cmds = [D1, D2, D3]
     .filter((d) => marks.has(d))
     .map((d) => {
-      const id = d.replace(" ", "-").replaceAll(":", "");
       const figure = measured[d]
         ? `holds about ${gb(measured[d][1])} of its own`
         : "size not measured";
-      return `<div class="cmdbox"><code>/usr/bin/tmutil deletelocalsnapshots ${id}</code><p>Time Machine: ${figure}, via /usr/bin/tmutil</p></div>`;
+      return `<div class="cmdbox"><code>${command(d)}</code><p>Time Machine: ${figure}, via /usr/bin/tmutil</p></div>`;
     });
-  return `<div class="scrim open"><div class="sheet" role="dialog" aria-label="Review"><header><h2>Review before anything is deleted</h2><p class="sub">Everything marked is listed here. Nothing happens until you confirm.</p></header>
+  return `<div class="scrim open"><div class="sheet" role="dialog" aria-label="Review"><header><h2>Review before anything moves</h2><p class="sub">Everything marked is listed here. Nothing happens until you confirm.</p></header>
     <div class="body"><div class="recap"><div><b>${n}</b><small>snapshots to delete</small></div>${s ? `<div class="gain"><b>${range(s)}</b><small>measured, added up</small></div>` : ""}</div>
-    <div class="h">Commands to run, in this order (oldest first)</div>${cmds.join("")}
+    <div class="h">Commands to run, in this order</div>${cmds.join("")}
     <p class="sub">Commands cannot be undone.</p></div>
-    <footer><span class="hint"></span><button class="btn" data-go="tm-marked">Cancel</button><button class="btn primary" data-go="tm-finish">Run commands</button></footer></div></div>`;
+    <footer><span class="hint"></span><button class="btn danger" data-toast="Asks once more, then runs the same commands">Delete for good…</button><button class="btn" data-go="tm-marked">Cancel</button><button class="btn primary" data-go="tm-finish">Run commands</button></footer></div></div>`;
 }
 
 function finish() {
   const settling = tick < 12;
   const free = (120 + Math.min(tick, 12) * 0.22).toFixed(1);
-  return `<div class="scrim open"><div class="sheet" role="dialog" aria-label="Finished"><header><h2>Cleanup finished</h2><p class="sub">2 commands ran, none failed.</p></header>
-    <div class="body"><div class="recap"><div class="gain"><b>${free} GB</b><small>free now, ${(free - 120).toFixed(1)} GB more than before</small></div></div>
-    <div class="settling">${settling ? '<i class="spinner"></i>space is being released, updating' : ""}</div></div>
+  const ran = deleted
+    .toSorted()
+    .map(
+      (d) =>
+        `<div class="cmdbox"><code>${command(d)}</code><p>Done.</p></div>`,
+    );
+  return `<div class="scrim open"><div class="sheet" role="dialog" aria-label="Finished"><header><h2>Commands finished</h2><p class="sub">${ran.length} of ${ran.length} succeeded</p></header>
+    <div class="body"><div class="recap"><div><b>120.0 GB</b><small>free before</small></div><div class="gain"><b>${free} GB</b><small>free now</small></div></div>
+    <div class="settling">${settling ? '<i class="spinner"></i>space is being released, updating' : ""}</div>${ran.join("")}</div>
     <footer><span class="hint"></span><button class="btn primary" data-go="tm-idle">Done</button></footer></div></div>`;
 }
 
@@ -342,7 +364,7 @@ document.addEventListener("click", (e) => {
     const d = el.dataset.mark;
     marks.has(d) ? marks.delete(d) : marks.add(d);
     render();
-  } else if ((el = at("go"))) enter(el.dataset.go);
+  } else if ((el = at("go"))) enter(el.dataset.go, true);
   else if ((el = at("nav"))) {
     const next = NAV[el.dataset.nav];
     if (next) enter(next);

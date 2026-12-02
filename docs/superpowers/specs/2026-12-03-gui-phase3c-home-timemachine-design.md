@@ -154,6 +154,9 @@ line's words, the empty-list reason, and:
 - Headline, some or all measured: "measured 2 of 3: about 3.1 - 3.9 GB added
   up; deleting them can free more (data two share is in neither)". (my call: a
   truthful form of the sketch's "deleting them would free")
+- With exactly one snapshot, measured: "1 snapshot · deleting it frees about
+  3.1 - 3.9 GB". The headline is empty while the list is unread or the listing
+  failed.
 - Under it: "38 GB of your files are also in snapshots: deleting those files
   frees nothing until the snapshots are gone". Omitted at zero.
 - A snapshot command's figure in a review: "holds about X of its own" (the high
