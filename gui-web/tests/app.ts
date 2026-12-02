@@ -1,6 +1,12 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { sample } from "../src/transport.fake";
-import type { LineView, ListView, ReviewView, Snapshot } from "../src/types";
+import type {
+  HomeView,
+  LineView,
+  ListView,
+  ReviewView,
+  Snapshot,
+} from "../src/types";
 
 /** Every test also fails on a page error or a policy violation. */
 export const test = base.extend<{ clean: void }>({
@@ -176,3 +182,40 @@ export const listSnap = (
   list: Partial<ListView> = {},
   patch: Partial<Snapshot> = {},
 ): Snapshot => snap({ screen: "caches", list: listView(list), ...patch });
+
+export const homeView = (patch: Partial<HomeView> = {}): HomeView => ({
+  total: 994e9,
+  free: 120e9,
+  yours: 410e9,
+  yours_label: "your folder",
+  also: 38e9,
+  other: 464e9,
+  scanning: false,
+  files: 2_100_000,
+  bytes: 430e9,
+  disk: 410e9,
+  denied: 0,
+  folders: ["Library", "Developer", "programming", "Movies", "Downloads"].map(
+    (name, i) => ({
+      id: `h${i}`,
+      name,
+      size: (70 - i * 12) * 1e9,
+      disk: (61 - i * 11) * 1e9,
+      share: 1 - i * 0.2,
+    }),
+  ),
+  reminders: [
+    { page: "time_machine", text: "38 GB of your files are also in snapshots" },
+    { page: "docker", text: "Docker's disk takes 64 GB on this Mac" },
+    {
+      page: "tobedeleted",
+      text: "To Be Deleted holds 4.2 GB, empty it to free the space",
+    },
+  ],
+  ...patch,
+});
+
+export const homeSnap = (
+  home: Partial<HomeView> = {},
+  patch: Partial<Snapshot> = {},
+): Snapshot => snap({ screen: "home", home: homeView(home), ...patch });

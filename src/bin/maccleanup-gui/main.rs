@@ -14,7 +14,7 @@ use std::sync::atomic::AtomicBool;
 use anyhow::{Context, Result};
 use clap::Parser;
 use maccleanup::accounting::Accounting;
-use maccleanup::bridge::Bridge;
+use maccleanup::bridge::{Bridge, Command, PageName};
 use maccleanup::safety::Policy;
 use maccleanup::scan::Scanner;
 use maccleanup::session::Session;
@@ -59,6 +59,12 @@ fn run(cli: Cli) -> Result<()> {
     let free = volume::free_space(&paths.root).context("cannot read the free disk space")?;
     let session = Session::new(scanner, root, policy, holding, Accounting::new(free));
     let mut bridge = Bridge::new(session);
+    // The app opens on Home, as the terminal app does.
+    bridge
+        .handle(Command::Show {
+            page: PageName::Home,
+        })
+        .context("cannot show Home")?;
     bridge.set_animate(!cli.no_animation);
     bridge.set_fda_missing(perms::full_disk_access_missing(&paths.home));
     let shared = glue::Shared::new(bridge);

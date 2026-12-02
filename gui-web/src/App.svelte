@@ -6,6 +6,7 @@
   import Explorer from "./Explorer.svelte";
   import { humanSize, maybeSize } from "./format";
   import Held from "./Held.svelte";
+  import Home from "./Home.svelte";
   import Icon from "./Icon.svelte";
   import List from "./List.svelte";
   import type { IconName } from "./icons";
@@ -48,7 +49,7 @@
     [
       "Browse",
       [
-        ["Home", "home", null],
+        ["Home", "home", "home"],
         ["Explorer", "explorer", "explorer"],
       ],
     ],
@@ -136,6 +137,8 @@
 
     {#if snapshot.screen === "explorer"}
       <Explorer {snapshot} {send} />
+    {:else if snapshot.home}
+      <Home {snapshot} {send} />
     {:else if snapshot.list}
       <List {snapshot} {send} />
     {:else if snapshot.browse}
