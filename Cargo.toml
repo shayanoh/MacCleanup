@@ -15,7 +15,7 @@ default-run = "maccleanup"
 include = [
     "/src", "/tests", "/build.rs", "/tauri.conf.json", "/capabilities",
     "/icons", "/gen/schemas", "/gui-web/dist", "/README.md", "/CHANGELOG.md",
-    "/LICENSE",
+    "/LICENSE", "!.DS_Store",
 ]
 
 [package.metadata.docs.rs]
