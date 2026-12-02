@@ -251,6 +251,12 @@ Same styling **(decided)**. Clickable mockups of Home and Time Machine in
 `gui-web/mockups/`, built on `app.css`, after the shared and terminal work.
 **No desktop page is built until the owner approves them.**
 
+Approved by the owner on 2026-12-03 as shown, which settles: Home's Full Disk
+Access warning sits at the top, as on the other pages (not last, as section 6
+lists it); the Time Machine headline keeps room for two lines; below 990 px the
+tray puts the figure above what it means and keeps every word; the review recap
+shows the measured range as the gain.
+
 ## 11. Testing
 
 - `session/home.rs`: clones counted once (an APFS `cp -c` sandbox), clamping,
