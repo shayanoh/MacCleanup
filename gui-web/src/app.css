@@ -1704,3 +1704,108 @@ html[data-resizing] * {
   font-size: 12px;
   font-weight: 600;
 }
+
+/* ---------- Docker ---------- */
+.vmstrip {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto 40px;
+  align-items: center;
+  min-height: 52px;
+  padding: 6px 14px 6px 8px;
+  margin-bottom: 12px;
+  background: var(--raise);
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  box-shadow: inset 4px 0 0 var(--caution);
+  cursor: pointer;
+}
+.vmstrip.sel {
+  background: color-mix(in srgb, var(--accent) 28%, var(--raise));
+}
+.vmstrip .why {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.vmstrip .auto {
+  color: var(--marked);
+  font-weight: 600;
+}
+.vmstrip .num {
+  font-family: var(--display);
+  font-size: 15px;
+  padding-right: 12px;
+}
+.vmstrip .info {
+  background: none;
+  border: 0;
+  color: var(--muted);
+}
+/* Docker's columns: Created gives way first, then Last used. */
+.list.docker .row {
+  grid-template-columns: 34px minmax(200px, 1fr) 76px 76px 88px 80px 36px;
+}
+.list.docker .name .icon {
+  flex: none;
+}
+@container (max-width: 700px) {
+  .list.docker .row {
+    grid-template-columns: 34px minmax(180px, 1fr) 76px 76px 88px 0 36px;
+  }
+  .list.docker .row > :nth-child(5) {
+    visibility: visible;
+  }
+}
+@container (max-width: 560px) {
+  .list.docker .row {
+    grid-template-columns: 34px minmax(160px, 1fr) 72px 72px 0 0 34px;
+  }
+  .list.docker .row > :nth-child(3) {
+    visibility: visible;
+  }
+  .list.docker .row > :nth-child(5) {
+    visibility: hidden;
+    overflow: hidden;
+  }
+}
+.list.docker .row.band {
+  grid-template-columns: 34px minmax(0, 1fr);
+}
+.list.docker .row.item .name {
+  padding-left: calc(var(--depth, 0) * 18px);
+}
+.row .nofold {
+  width: 28px;
+  flex: none;
+}
+.row.layer .name .t {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+  color: var(--muted);
+}
+.detail-lines {
+  margin-top: 12px;
+}
+.detail-lines p {
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+.detail-lines p.text,
+.detail-lines h3 {
+  color: var(--text);
+}
+.detail-lines p.good {
+  color: var(--safe);
+}
+.detail-lines p.warn {
+  color: var(--caution);
+}
+.detail-lines p.bad {
+  color: var(--guard);
+}
+.detail-lines p.dim {
+  color: var(--muted);
+}
+.detail-lines p.marked {
+  color: var(--marked);
+  font-weight: 600;
+}

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import Dialog from "./Dialog.svelte";
+  import Docker from "./Docker.svelte";
   import Explorer from "./Explorer.svelte";
   import { humanSize, maybeSize } from "./format";
   import Held from "./Held.svelte";
@@ -57,7 +58,7 @@
         ["Uninstall", "uninstall", "uninstall"],
         ["Caches & Projects", "caches", "caches"],
         ["Runtimes", "runtimes", "runtimes"],
-        ["Docker", "docker", null],
+        ["Docker", "docker", "docker"],
         ["Time Machine", "time", null],
       ],
     ],
@@ -136,6 +137,8 @@
       <Explorer {snapshot} {send} />
     {:else if snapshot.list}
       <List {snapshot} {send} />
+    {:else if snapshot.docker}
+      <Docker {snapshot} {send} />
     {:else}
       <Held {snapshot} {send} />
     {/if}
