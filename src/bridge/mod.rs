@@ -3,6 +3,7 @@
 //! things only by ids the last snapshot handed out, so the page can neither
 //! send a path nor reach a rule the session enforces.
 
+mod browse;
 mod dialogs;
 mod docker;
 mod lists;
@@ -25,6 +26,7 @@ use crate::session::{
 use crate::targets::{LineKey, Page, SectionKind};
 use crate::usage::Usage;
 
+pub use browse::{BrowseView, CrumbView, EntryView};
 pub use dialogs::{
     CommandView, DialogBody, DialogView, OutcomeView, REVIEW_CAP, ReviewItemView, ReviewView,
 };
@@ -145,6 +147,15 @@ pub enum Command {
         id: String,
         marked: bool,
     },
+    /// Docker: list the files of an image or volume, read-only.
+    LookInside {
+        id: String,
+    },
+    /// In the file browser: a folder, or a crumb above.
+    BrowseTo {
+        id: String,
+    },
+    BrowseBack,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -310,6 +321,7 @@ pub struct Bridge {
     /// Something happened that makes `rows` out of date.
     dirty: bool,
     docker: docker::DockerSide,
+    browse: browse::BrowseSide,
 }
 
 impl Bridge {
@@ -325,6 +337,7 @@ impl Bridge {
             reversed: false,
             column: SortBy::Disk,
             docker: docker::DockerSide::new(),
+            browse: browse::BrowseSide::default(),
             filter: String::new(),
             page: PageName::Explorer,
             animate: true,
@@ -362,6 +375,7 @@ impl Bridge {
     pub fn tick(&mut self) {
         let changes = self.session.poll();
         self.apply(changes);
+        self.poll_listing();
     }
 
     /// The session decided the app should end.
@@ -391,13 +405,13 @@ impl Bridge {
 
     /// Take in finished background work and say what the page should show.
     pub fn snapshot(&mut self) -> Snapshot {
-        let changes = self.session.poll();
-        self.apply(changes);
+        self.tick();
         let list = self.list_view();
         let focus = self.focus_view();
         let docker = self.docker_view();
-        // A list page lists no folder: nothing is read or sent for it.
-        let no_folder = list.is_some() || docker.is_some();
+        let browse = self.browse_view();
+        // Only the Explorer lists a folder: nothing is read or sent elsewhere.
+        let no_folder = list.is_some() || docker.is_some() || browse.is_some();
         if !no_folder {
             self.refresh_rows();
         }
@@ -455,6 +469,7 @@ impl Bridge {
             },
             list,
             docker,
+            browse,
             tray: TrayView {
                 marked: self.session.marks.len() + self.session.tool_marks.len(),
                 frees: self.session.joint_frees(),
@@ -529,6 +544,7 @@ impl Bridge {
         match self.page {
             PageName::Tobedeleted => return,
             // The Docker page is not built from the scan: read Docker again.
+            PageName::Docker if self.browsing() => return self.session.browse_reload(),
             PageName::Docker => return self.session.reload_docker(),
             _ => {}
         }
@@ -826,6 +842,11 @@ impl Bridge {
             }
             Command::Confirm { .. } => unreachable!("handled in `handle`"),
             Command::OpenReview => {
+                if self.browsing() {
+                    return Err(CommandError::Refused(
+                        "nothing is deleted from the file browser".into(),
+                    ));
+                }
                 self.session.open_review();
                 if matches!(self.session.dialog, Some(Dialog::Review(_))) {
                     Ok(())
@@ -865,6 +886,9 @@ impl Bridge {
                 Ok(())
             }
             Command::SetSort { by } => {
+                if self.browsing() {
+                    return self.sort_browse(by);
+                }
                 if self.page == PageName::Docker {
                     return self.sort_docker(by);
                 }
@@ -879,11 +903,17 @@ impl Bridge {
                 Ok(())
             }
             Command::SetFilter { text } => {
-                self.filter = text.chars().take(FILTER_MAX).collect();
-                self.dirty = true;
+                let text = text.chars().take(FILTER_MAX).collect();
+                if self.browsing() {
+                    self.filter_browse(text);
+                } else {
+                    self.filter = text;
+                    self.dirty = true;
+                }
                 Ok(())
             }
             Command::Show { page } => {
+                self.browse_back();
                 self.change_page(page);
                 if page == PageName::Tobedeleted {
                     self.session.refresh_held();
@@ -901,6 +931,12 @@ impl Bridge {
             }
             Command::Inspect { id } => self.inspect(id.as_deref()),
             Command::MarkNeeded { id, marked } => self.mark_needed(&id, marked),
+            Command::LookInside { id } => self.look_inside(&id),
+            Command::BrowseTo { id } => self.browse_to(&id),
+            Command::BrowseBack => {
+                self.browse_back();
+                Ok(())
+            }
             Command::MarkRelated { id } => self.mark_related(&id),
             Command::ShowInExplorer { id } => self.show_in_explorer(&id),
             Command::Rescan { all } => {

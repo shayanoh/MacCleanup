@@ -243,7 +243,7 @@ impl Bridge {
 
     /// The Docker page, if it is shown. Remembers the ids handed out.
     pub(super) fn docker_view(&mut self) -> Option<DockerPageView> {
-        if self.page != PageName::Docker {
+        if self.page != PageName::Docker || self.browsing() {
             return None;
         }
         if !self.docker.opened && self.session.dock.load.is_some() {
@@ -507,7 +507,7 @@ impl Bridge {
     }
 
     /// The line an id names, if the last snapshot handed it out.
-    fn resolve_docker(&self, id: &str) -> Result<DLine, CommandError> {
+    pub(super) fn resolve_docker(&self, id: &str) -> Result<DLine, CommandError> {
         self.docker
             .table
             .get(id)
@@ -586,7 +586,7 @@ impl Bridge {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -604,7 +604,7 @@ mod tests {
         };
     }
 
-    const CONTEXT: &str = fixture!("context_inspect.json");
+    pub(in crate::bridge) const CONTEXT: &str = fixture!("context_inspect.json");
 
     fn healthy() -> Arc<FakeRunner> {
         Arc::new(FakeRunner::new(&["docker"]).answering(&[
@@ -633,7 +633,7 @@ mod tests {
     }
 
     /// A bridge on the Docker page, everything read, with a VM disk file.
-    fn docker_with(runner: Arc<FakeRunner>) -> (TempDir, Bridge) {
+    pub(in crate::bridge) fn docker_with(runner: Arc<FakeRunner>) -> (TempDir, Bridge) {
         let (d, home, mut s) = session(&["a.txt"]);
         let raw = home.join("Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw");
         std::fs::create_dir_all(raw.parent().unwrap()).unwrap();
@@ -652,7 +652,7 @@ mod tests {
         docker_with(healthy())
     }
 
-    fn view(b: &mut Bridge) -> DockerPageView {
+    pub(in crate::bridge) fn view(b: &mut Bridge) -> DockerPageView {
         b.snapshot().docker.expect("the Docker page")
     }
 
@@ -661,7 +661,7 @@ mod tests {
         view(b)
     }
 
-    fn id_of(v: &DockerPageView, name: &str) -> String {
+    pub(in crate::bridge) fn id_of(v: &DockerPageView, name: &str) -> String {
         v.lines
             .iter()
             .find(|l| l.name == name)

@@ -356,6 +356,30 @@ export interface DockerDetailView {
   needed: boolean | null;
 }
 
+export interface BrowseView {
+  label: string;
+  /** The top first; the last is the folder shown. */
+  crumbs: { id: string; name: string }[];
+  loading: boolean;
+  error: string | null;
+  entries: {
+    id: string;
+    name: string;
+    hits: number[];
+    is_dir: boolean;
+    size: number;
+    mtime: number;
+    share: number;
+  }[];
+  more: number;
+  total: number;
+  items: number;
+  sort: SortKey;
+  reversed: boolean;
+  filter: string;
+  empty: string | null;
+}
+
 export interface Snapshot {
   seq: number;
   screen: PageName;
@@ -369,6 +393,8 @@ export interface Snapshot {
   list: ListView | null;
   /** Only on the Docker page. */
   docker: DockerPageView | null;
+  /** The Docker page's file browser, in place of `docker` while open. */
+  browse: BrowseView | null;
   tray: { marked: number; frees: number | null; up_to: number };
   gauge: {
     total: number;
@@ -406,6 +432,9 @@ export type Command =
   | { type: "restore"; id: string }
   | { type: "ask_delete_forever"; id: string }
   | { type: "ask_empty_all" }
-  | { type: "mark_needed"; id: string; marked: boolean };
+  | { type: "mark_needed"; id: string; marked: boolean }
+  | { type: "look_inside"; id: string }
+  | { type: "browse_to"; id: string }
+  | { type: "browse_back" };
 
 export type Send = (command: Command) => Promise<void>;

@@ -5,6 +5,7 @@ use std::ffi::OsStr;
 
 use serde::Serialize;
 
+use super::browse::BrowseView;
 use super::dialogs::DialogView;
 use super::docker::DockerPageView;
 use super::lists::ListView;
@@ -28,6 +29,8 @@ pub struct Snapshot {
     pub list: Option<ListView>,
     /// Only on the Docker page.
     pub docker: Option<DockerPageView>,
+    /// The Docker page's file browser, in place of `docker` while open.
+    pub browse: Option<BrowseView>,
     pub tray: TrayView,
     pub gauge: GaugeView,
     pub held: HeldView,

@@ -160,8 +160,13 @@ impl BrowseState {
     /// Next sort column (`s`): the same entries in a new order, the cursor
     /// still on the entry it was on. Nothing is listed again.
     pub fn cycle_sort(&mut self, query: &crate::filter::Query) {
+        self.set_sort(self.sort.next(), query);
+    }
+
+    /// Sort by one column, the cursor still on its entry.
+    pub fn set_sort(&mut self, sort: BrowseSort, query: &crate::filter::Query) {
         let keep = self.selected().map(|e| e.name.clone());
-        self.sort = self.sort.next();
+        self.sort = sort;
         sort_entries(&mut self.all, self.sort);
         self.refilter_keeping(query, keep);
     }
