@@ -86,6 +86,11 @@
   const open = (r: RowView) => {
     if (r.is_dir) go(r.key);
   };
+  /** A way up acts at the first click only: a listing outlasts a double click,
+   * and a second one would be refused or go up twice. */
+  function above(id: string, event: MouseEvent) {
+    if (event.detail <= 1) go(id);
+  }
   function back() {
     clearTimeout(timer);
     void send({ type: "browse_back" });
@@ -131,13 +136,17 @@
       ← Back to {pageTitles.docker}
     </button>
     <div class="crumbs">
-      <button class="btn up" disabled={!up} onclick={() => up && go(up.id)}>
+      <button
+        class="btn up"
+        disabled={!up}
+        onclick={(e) => up && above(up.id, e)}
+      >
         <Icon name="up" />Up
       </button>
       <button onclick={back}>{pageTitles.docker}</button>
       {#each view.crumbs as c (c.id)}
         <span>›</span>
-        <button onclick={() => go(c.id)}>{c.name}</button>
+        <button onclick={(e) => above(c.id, e)}>{c.name}</button>
       {/each}
     </div>
     <div class="tools">

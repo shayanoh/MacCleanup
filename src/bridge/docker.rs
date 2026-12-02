@@ -1007,6 +1007,50 @@ pub(super) mod tests {
         assert!(v.status.totals.is_none());
     }
 
+    #[test]
+    fn docker_stopping_while_the_page_is_open_leaves_nothing_to_mark() {
+        let (_d, mut b) = docker();
+        let old = id_of(&view(&mut b), "old");
+        b.session.runner =
+            Arc::new(FakeRunner::new(&["docker"]).answering(&[("context inspect", CONTEXT)]));
+        b.session.reload_docker();
+        for _ in 0..4000 {
+            b.session.poll_docker();
+            if b.session.dock.error.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The page still shows the old list: its ids must name nothing now.
+        let _ = mark(&mut b, &old);
+        assert!(marks(&b).is_empty(), "{:?}", marks(&b));
+        let v = view(&mut b);
+        assert!(v.status.error.is_some());
+        assert!(v.lines.is_empty() && v.strip.is_none() && v.detail.is_none());
+        assert_eq!(mark(&mut b, &old), Err(CommandError::UnknownRow));
+    }
+
+    #[test]
+    fn a_mark_made_before_docker_stopped_runs_nothing() {
+        let (_d, mut b) = docker();
+        let old = id_of(&view(&mut b), "old");
+        mark(&mut b, &old).unwrap();
+        b.session.runner =
+            Arc::new(FakeRunner::new(&["docker"]).answering(&[("context inspect", CONTEXT)]));
+        b.session.reload_docker();
+        for _ in 0..4000 {
+            b.session.poll_docker();
+            if b.session.dock.error.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = b.handle(Command::OpenReview);
+        if let Some(DialogBody::Review(r)) = b.snapshot().dialog.map(|d| d.body) {
+            assert!(r.commands.is_empty(), "{:?}", r.commands);
+        }
+    }
+
     fn finish(b: &mut Bridge) -> DialogBody {
         for _ in 0..4000 {
             if let Some(d) = b.snapshot().dialog

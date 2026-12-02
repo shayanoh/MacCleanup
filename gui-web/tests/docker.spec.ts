@@ -512,3 +512,19 @@ test("the rest of a double click that opened the browser opens nothing", async (
   await page.getByRole("button", { name: "base", exact: true }).waitFor();
   expect(await sent(page)).toEqual([]);
 });
+
+test("a double click on Up or a crumb goes up once", async ({ page }) => {
+  const crumbs = [
+    { id: "top", name: "volume pgdata" },
+    { id: "b", name: "base" },
+    { id: "c", name: "16384" },
+  ];
+  await open(page, inside({ crumbs }));
+  await page.getByRole("button", { name: "Up", exact: true }).dblclick();
+  expect(await sent(page)).toEqual([{ type: "browse_to", id: "b" }]);
+  await page.getByRole("button", { name: "volume pgdata" }).dblclick();
+  expect(await sent(page)).toEqual([
+    { type: "browse_to", id: "b" },
+    { type: "browse_to", id: "top" },
+  ]);
+});
