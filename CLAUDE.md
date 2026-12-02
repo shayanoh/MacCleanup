@@ -16,6 +16,8 @@ cargo test                                  # unit + integration tests (use `car
 cargo build && python3 -I scripts/smoke_pty.py target/debug/maccleanup   # end-to-end run in a pty (DUMP=1 prints screens)
 ```
 
+In `gui-web`, format with `pnpm format` (CI runs `pnpm format:check`). CI and release jobs run on Intel (`macos-15-intel`) for now.
+
 Add dependencies only with `cargo add`. Rust 2024 edition; ratatui 0.30 (use its re-exported `ratatui::crossterm`, not a separate crossterm dependency).
 
 ## Code map (`src/`)

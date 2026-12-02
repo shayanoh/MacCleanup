@@ -74,11 +74,19 @@
 <svelte:window onkeydown={key} />
 
 <div class="scrim open">
-  <div class="sheet" role="dialog" aria-modal="true" tabindex="-1" bind:this={sheet}>
+  <div
+    class="sheet"
+    role="dialog"
+    aria-modal="true"
+    tabindex="-1"
+    bind:this={sheet}
+  >
     {#if review}
       <header>
         <h2>
-          {review.kind === "review" ? "Review before anything moves" : "Delete for good?"}
+          {review.kind === "review"
+            ? "Review before anything moves"
+            : "Delete for good?"}
         </h2>
         <p class="sub">
           {review.kind === "review"
@@ -94,7 +102,11 @@
           <div><b>{humanSize(review.disk)}</b><small>on disk</small></div>
           <div>
             <b>{review.items.length + review.more}</b>
-            <small>{review.items.length + review.more === 1 ? "folder or file" : "folders and files"}</small>
+            <small>
+              {review.items.length + review.more === 1
+                ? "folder or file"
+                : "folders and files"}
+            </small>
           </div>
         </div>
         {#each review.problems as problem, i (i)}
@@ -103,11 +115,15 @@
         {#if review.items.length}<div class="h">To move</div>{/if}
         {#each review.items as item, i (i)}
           <div class="li">
-            <span>{item.path}{item.needs_admin ? " (asks for your password)" : ""}</span>
+            <span>
+              {item.path}{item.needs_admin ? " (asks for your password)" : ""}
+            </span>
             <span>{humanSize(item.disk)}</span>
           </div>
         {/each}
-        {#if review.more}<p class="sub">and {count(review.more, "more item")}</p>{/if}
+        {#if review.more}<p class="sub">
+            and {count(review.more, "more item")}
+          </p>{/if}
         {#if review.commands.length}
           <div class="h">Commands to run, in this order</div>
           {#each review.commands as c, i (i)}
@@ -131,7 +147,9 @@
         {#if review.kind === "review"}
           {#if review.commands.some((c) => c.can_force)}
             <button class="btn" disabled={waiting} onclick={force}>
-              {review.commands.some((c) => c.force) ? "Without --force" : "Use --force"}
+              {review.commands.some((c) => c.force)
+                ? "Without --force"
+                : "Use --force"}
             </button>
           {/if}
           <button
@@ -142,7 +160,11 @@
             Delete for good…
           </button>
         {/if}
-        <button class="btn" disabled={waiting} onclick={act({ type: "cancel" })}>
+        <button
+          class="btn"
+          disabled={waiting}
+          onclick={act({ type: "cancel" })}
+        >
           Cancel
         </button>
         <button
@@ -153,7 +175,7 @@
           {review.kind === "irreversible"
             ? "Delete for good"
             : review.items.length
-              ? 'Move to “To Be Deleted”'
+              ? "Move to “To Be Deleted”"
               : "Run commands"}
         </button>
       </footer>
@@ -161,7 +183,7 @@
       <header>
         <h2>
           {dialog.phase === "moving"
-            ? 'Moving to “To Be Deleted”'
+            ? "Moving to “To Be Deleted”"
             : dialog.phase === "deleting"
               ? "Deleting for good"
               : "Running commands"}
@@ -169,17 +191,29 @@
         <p class="sub">{dialog.done} of {dialog.total}</p>
       </header>
       <div class="body">
-        <div class="bar" role="progressbar" aria-valuenow={dialog.done} aria-valuemin="0" aria-valuemax={dialog.total}>
+        <div
+          class="bar"
+          role="progressbar"
+          aria-valuenow={dialog.done}
+          aria-valuemin="0"
+          aria-valuemax={dialog.total}
+        >
           <div
             class="would"
-            style:width="{dialog.of ? Math.min(100, (dialog.disk / dialog.of) * 100) : (dialog.done / Math.max(1, dialog.total)) * 100}%"
+            style:width="{dialog.of
+              ? Math.min(100, (dialog.disk / dialog.of) * 100)
+              : (dialog.done / Math.max(1, dialog.total)) * 100}%"
           ></div>
         </div>
         <p class="sub">{dialog.current}</p>
-        {#if dialog.last_line}<div class="cmdbox"><code>{dialog.last_line}</code></div>{/if}
+        {#if dialog.last_line}<div class="cmdbox">
+            <code>{dialog.last_line}</code>
+          </div>{/if}
       </div>
       <footer>
-        <span class="hint">{dialog.cancelling ? "Cancelling…" : "Working"}</span>
+        <span class="hint">
+          {dialog.cancelling ? "Cancelling…" : "Working"}
+        </span>
         <button
           class="btn"
           disabled={dialog.phase !== "command" || dialog.cancelling}
@@ -191,28 +225,37 @@
     {:else if dialog.kind === "finish"}
       <header>
         <h2>
-          {dialog.emptied ? `Deleted ${humanSize(dialog.emptied)}` : `Moved ${humanSize(dialog.moved)}`}
+          {dialog.emptied
+            ? `Deleted ${humanSize(dialog.emptied)}`
+            : `Moved ${humanSize(dialog.moved)}`}
         </h2>
         <p class="sub">
           {dialog.emptied
             ? "Gone for good."
-            : 'It is in “To Be Deleted”. Nothing is erased yet.'}
+            : "It is in “To Be Deleted”. Nothing is erased yet."}
         </p>
       </header>
       <div class="body">
         <div class="recap">
-          <div><b>{humanSize(dialog.free_before)}</b><small>free before</small></div>
-          <div class="gain"><b>{humanSize(dialog.free_after)}</b><small>free now</small></div>
+          <div>
+            <b>{humanSize(dialog.free_before)}</b><small>free before</small>
+          </div>
+          <div class="gain">
+            <b>{humanSize(dialog.free_after)}</b><small>free now</small>
+          </div>
         </div>
         {#if dialog.failures}
           <p class="warnline">
-            {count(dialog.failures, "item")} could not be moved. {dialog.first_failure ?? ""}
+            {count(dialog.failures, "item")} could not be moved. {dialog.first_failure ??
+              ""}
           </p>
         {/if}
         {#each dialog.commands as c, i (i)}
           <div class="cmdbox">
             <code>{c.line}</code>
-            <p>{c.ok ? "Done" : c.cancelled ? "Cancelled" : "Failed"}. {c.note}</p>
+            <p>
+              {c.ok ? "Done" : c.cancelled ? "Cancelled" : "Failed"}. {c.note}
+            </p>
           </div>
         {/each}
       </div>
@@ -223,7 +266,9 @@
             Retry with --force…
           </button>
         {/if}
-        <button class="btn primary" disabled={waiting} onclick={confirm}>Done</button>
+        <button class="btn primary" disabled={waiting} onclick={confirm}>
+          Done
+        </button>
       </footer>
     {:else if dialog.kind === "confirm_forever"}
       <header>
@@ -234,22 +279,42 @@
         </p>
       </header>
       <footer>
-        <span class="hint" role="status">{waiting ? "Waiting for your answer" : ""}</span>
-        <button class="btn" disabled={waiting} onclick={act({ type: "cancel" })}>Cancel</button>
-        <button class="btn danger" disabled={waiting} onclick={confirm}>Delete for good</button>
+        <span class="hint" role="status">
+          {waiting ? "Waiting for your answer" : ""}
+        </span>
+        <button
+          class="btn"
+          disabled={waiting}
+          onclick={act({ type: "cancel" })}
+        >
+          Cancel
+        </button>
+        <button class="btn danger" disabled={waiting} onclick={confirm}>
+          Delete for good
+        </button>
       </footer>
     {:else if dialog.kind === "quit_warning"}
       <header>
         <h2>Items are still waiting</h2>
         <p class="sub">
-          {count(dialog.count, "item")}, {humanSize(dialog.disk)}, in “To Be Deleted”
-          still take up space. They stay there if you quit.
+          {count(dialog.count, "item")}, {humanSize(dialog.disk)}, in “To Be
+          Deleted” still take up space. They stay there if you quit.
         </p>
       </header>
       <footer>
-        <span class="hint" role="status">{waiting ? "Waiting for your answer" : ""}</span>
-        <button class="btn" disabled={waiting} onclick={act({ type: "cancel" })}>Stay</button>
-        <button class="btn" disabled={waiting} onclick={confirm}>Quit anyway</button>
+        <span class="hint" role="status">
+          {waiting ? "Waiting for your answer" : ""}
+        </span>
+        <button
+          class="btn"
+          disabled={waiting}
+          onclick={act({ type: "cancel" })}
+        >
+          Stay
+        </button>
+        <button class="btn" disabled={waiting} onclick={confirm}>
+          Quit anyway
+        </button>
       </footer>
     {:else if dialog.kind === "manual"}
       <header>
@@ -265,7 +330,9 @@
         <span class="hint">{dialog.copied ? "Copied" : ""}</span>
         <button class="btn" onclick={act({ type: "cancel" })}>Cancel</button>
         <button class="btn" onclick={act({ type: "manual_copy" })}>Copy</button>
-        <button class="btn primary" onclick={act({ type: "manual_ran" })}>I ran the commands</button>
+        <button class="btn primary" onclick={act({ type: "manual_ran" })}>
+          I ran the commands
+        </button>
       </footer>
     {:else if dialog.kind === "notice"}
       <header>
@@ -274,7 +341,9 @@
       </header>
       <footer>
         <span class="hint"></span>
-        <button class="btn primary" disabled={waiting} onclick={confirm}>OK</button>
+        <button class="btn primary" disabled={waiting} onclick={confirm}>
+          OK
+        </button>
       </footer>
     {/if}
   </div>

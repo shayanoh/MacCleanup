@@ -31,7 +31,9 @@
 
   let tiles = $derived(
     squarify(
-      [...rows].sort((a, b) => b.disk - a.disk).map((row) => ({ row, v: row.disk })),
+      [...rows]
+        .sort((a, b) => b.disk - a.disk)
+        .map((row) => ({ row, v: row.disk })),
       PAD,
       PAD,
       width - PAD * 2,
@@ -121,7 +123,9 @@
     style:top="{tip.y + 16}px"
   >
     <b>{tip.row.name}</b>
-    <span>{humanSize(tip.row.size)} of files, {humanSize(tip.row.disk)} on disk</span>
+    <span>
+      {humanSize(tip.row.size)} of files, {humanSize(tip.row.disk)} on disk
+    </span>
     <br />
     <span>
       {tip.row.safety === "guard"

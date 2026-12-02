@@ -21,7 +21,9 @@
   </div>
   <div class="scroll">
     <div class="stats">
-      <span><b>{humanSize(held.disk)}</b>kept until you delete it for good</span>
+      <span>
+        <b>{humanSize(held.disk)}</b>kept until you delete it for good
+      </span>
     </div>
     {#each held.items as item (item.id)}
       <div class="held-item">
@@ -30,7 +32,10 @@
           <small>from {item.original}, moved {date(item.deleted_at)}</small>
         </div>
         <span>{humanSize(item.disk)}</span>
-        <button class="btn" onclick={() => send({ type: "restore", id: item.id })}>
+        <button
+          class="btn"
+          onclick={() => send({ type: "restore", id: item.id })}
+        >
           Restore
         </button>
         <button
@@ -41,7 +46,9 @@
         </button>
       </div>
     {:else}
-      <p class="empty">Nothing is waiting. What you move out of a folder lands here.</p>
+      <p class="empty">
+        Nothing is waiting. What you move out of a folder lands here.
+      </p>
     {/each}
   </div>
 </section>

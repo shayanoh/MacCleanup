@@ -20,7 +20,7 @@ no Node.
 
 ```bash
 (cd gui-web && pnpm install && pnpm build)              # the page; gui-web/dist is committed
-(cd gui-web && pnpm check && pnpm test)                 # types and Playwright (fake transport)
+(cd gui-web && pnpm check && pnpm format:check && pnpm test) # types, format, Playwright
 cargo run --release --features gui --bin maccleanup-gui # the real window
 cargo clippy --all-targets --features gui -- -D warnings && cargo test --features gui
 node scripts/make-icons.mjs                             # icons/ from icons/icon.svg
@@ -28,7 +28,7 @@ node scripts/make-icons.mjs                             # icons/ from icons/icon
 
 Run pnpm from inside `gui-web` (as above): from the repository root Corepack picks another pnpm version than the one `gui-web/package.json` pins and refuses.
 
-The `.svelte` files are not formatted by a tool yet: prettier needs `prettier-plugin-svelte`, which is not a dependency.
+Format the web files with `pnpm format` (inside `gui-web`); CI runs `pnpm format:check`, which covers the `.svelte` files too.
 
 Playwright runs in Chromium; the window is WebKit, so after changing motion or layout also run `pnpm exec playwright install webkit && pnpm exec playwright test --browser webkit`.
 
@@ -62,11 +62,13 @@ Rules the front end must keep:
 A release is an annotated version tag. Pushing `vX.Y.Z` runs `.github/workflows/release.yml`:
 
 1. **verify**: the tag must equal the `Cargo.toml` version, point at a commit on `main` and have a `CHANGELOG.md` entry; then fmt, clippy, tests and the smoke script run again.
-2. **build**: release binaries for `aarch64-apple-darwin` and `x86_64-apple-darwin` (the Intel one is cross-compiled on the Apple Silicon runner, so it is built but never run in CI), each as a `.tar.gz` with a `.sha256` file.
+2. **build**: release binaries for `aarch64-apple-darwin` and `x86_64-apple-darwin` (the Apple Silicon one is cross-compiled on the Intel runner, so it is built but never run in CI), each as a `.tar.gz` with a `.sha256` file.
 3. **publish**: `cargo publish` to crates.io. This job uses the `release` environment, so it can wait for your approval. A crates.io version can be yanked but never reused, which is why it comes after everything that can fail.
 4. **release**: a GitHub release whose notes are the version's `CHANGELOG.md` section, with the binaries attached.
 
 Each job needs the one before it, so a failure stops everything after it.
+
+CI and the release jobs run on `macos-15-intel` for now: Apple Silicon runners were often too crowded to start a job. GitHub ends Intel macOS runners in late 2027, so this has to move back before then.
 
 ### The changelog
 

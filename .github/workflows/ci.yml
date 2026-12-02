@@ -11,7 +11,9 @@ env:
 
 jobs:
   test:
-    runs-on: macos-latest
+    # Intel for now: Apple Silicon runners were too crowded to get one.
+    # GitHub ends Intel macOS runners in late 2027.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -33,6 +35,7 @@ jobs:
       - run: pnpm -C gui-web install --frozen-lockfile
       - run: pnpm -C gui-web build
       - run: pnpm -C gui-web check
+      - run: pnpm -C gui-web format:check
       - run: pnpm -C gui-web exec playwright install chromium
       - run: pnpm -C gui-web test
       # the committed web files and schemas must match a fresh build

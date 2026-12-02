@@ -97,12 +97,21 @@
           <span>{humanSize(gauge.free_now)}</span><small>free</small>
         </div>
         <div class="sub">
-          of {humanSize(gauge.total)}, {humanSize(gauge.pending)} waiting in “To Be Deleted”
+          of {humanSize(gauge.total)}, {humanSize(gauge.pending)} waiting in “To Be
+          Deleted”
         </div>
         <div class="bar" role="img" aria-label="Disk use">
-          <div class="used" style:width="{percent(gauge.total - gauge.free_now - gauge.pending)}%"></div>
+          <div
+            class="used"
+            style:width="{percent(
+              gauge.total - gauge.free_now - gauge.pending,
+            )}%"
+          ></div>
           <div class="held" style:width="{percent(gauge.pending)}%"></div>
-          <div class="would" style:width="{percent(tray.marked ? (tray.frees ?? 0) : 0)}%"></div>
+          <div
+            class="would"
+            style:width="{percent(tray.marked ? (tray.frees ?? 0) : 0)}%"
+          ></div>
         </div>
         <div class="legend">
           <span>{tray.marked ? "If cleaned" : "Nothing marked"}</span>
@@ -110,8 +119,12 @@
         </div>
       </div>
       <div class="theme" role="group" aria-label="Appearance">
-        <button aria-pressed={theme === "night"} onclick={() => pick("night")}>Night</button>
-        <button aria-pressed={theme === "day"} onclick={() => pick("day")}>Day</button>
+        <button aria-pressed={theme === "night"} onclick={() => pick("night")}>
+          Night
+        </button>
+        <button aria-pressed={theme === "day"} onclick={() => pick("day")}>
+          Day
+        </button>
       </div>
     </aside>
 
@@ -120,7 +133,6 @@
     {:else}
       <Held {snapshot} {send} />
     {/if}
-
   </div>
 
   {#if snapshot.dialog}

@@ -188,10 +188,16 @@
         />
       </label>
       <div class="seg" role="group" aria-label="Graph">
-        <button aria-pressed={graph === "treemap"} onclick={() => (graph = "treemap")}>
+        <button
+          aria-pressed={graph === "treemap"}
+          onclick={() => (graph = "treemap")}
+        >
           Treemap
         </button>
-        <button aria-pressed={graph === "bars"} onclick={() => (graph = "bars")}>
+        <button
+          aria-pressed={graph === "bars"}
+          onclick={() => (graph = "bars")}
+        >
           Bars
         </button>
       </div>
@@ -206,141 +212,155 @@
     </div>
 
     <div class="stage" bind:this={mapStage}>
-    {#if graph === "treemap"}
-      <Treemap
-        {rows}
-        {selected}
-        {hovered}
-        onhover={(n) => (hovered = n)}
-        onclick={click}
-        onopen={doubleClick}
-      />
-    {:else}
-      <div class="map bars">
-        {#each rows.slice(0, 40) as r (r.key)}
-          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-          <div
-            class="bar-row"
-            class:sel={selected === r.key}
-            class:hov={hovered === r.key}
-            data-name={r.name}
-            onclick={(e) => click(r, e)}
-            ondblclick={() => doubleClick(r)}
-            onmouseenter={() => (hovered = r.key)}
-            onmouseleave={() => (hovered = null)}
-          >
-            <span class="label">{r.name}</span>
-            <div class="track">
-              <div class="fill s-{r.safety}" style:width="{(r.disk / max) * 100}%"></div>
+      {#if graph === "treemap"}
+        <Treemap
+          {rows}
+          {selected}
+          {hovered}
+          onhover={(n) => (hovered = n)}
+          onclick={click}
+          onopen={doubleClick}
+        />
+      {:else}
+        <div class="map bars">
+          {#each rows.slice(0, 40) as r (r.key)}
+            <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+            <div
+              class="bar-row"
+              class:sel={selected === r.key}
+              class:hov={hovered === r.key}
+              data-name={r.name}
+              onclick={(e) => click(r, e)}
+              ondblclick={() => doubleClick(r)}
+              onmouseenter={() => (hovered = r.key)}
+              onmouseleave={() => (hovered = null)}
+            >
+              <span class="label">{r.name}</span>
+              <div class="track">
+                <div
+                  class="fill s-{r.safety}"
+                  style:width="{(r.disk / max) * 100}%"
+                ></div>
+              </div>
+              <span class="num">{humanSize(r.disk)}</span>
             </div>
-            <span class="num">{humanSize(r.disk)}</span>
-          </div>
-        {/each}
-      </div>
-    {/if}
+          {/each}
+        </div>
+      {/if}
     </div>
 
     <div class="legend-row">
-      <span><i class="s-safe" style="background: var(--safe)"></i>Safe to remove</span>
+      <span>
+        <i class="s-safe" style="background: var(--safe)"></i>Safe to remove
+      </span>
       <span><i style="background: var(--caution)"></i>Needs your call</span>
       <span><i style="background: var(--guard)"></i>Protected</span>
       <span><i style="background: var(--marked)"></i>Marked</span>
     </div>
 
     <div class="stage" bind:this={listStage}>
-    <div class="table" role="table" aria-label="Folder contents">
-      <div class="row head" role="row">
-        {#if view.can_go_up}
-          <button class="upper" aria-label="Go up a folder" title="Go up a folder" onclick={up}>
-            <Icon name="up" />
-          </button>
-        {:else}
+      <div class="table" role="table" aria-label="Folder contents">
+        <div class="row head" role="row">
+          {#if view.can_go_up}
+            <button
+              class="upper"
+              aria-label="Go up a folder"
+              title="Go up a folder"
+              onclick={up}
+            >
+              <Icon name="up" />
+            </button>
+          {:else}
+            <span></span>
+          {/if}
+          {#each columns as [k, title] (k)}
+            <button
+              class={k === "name" ? "left" : ""}
+              role="columnheader"
+              aria-sort={ariaSort(k)}
+              onclick={() => send({ type: "set_sort", by: k })}
+            >
+              {title}
+            </button>
+          {/each}
           <span></span>
-        {/if}
-        {#each columns as [k, title] (k)}
-          <button
-            class={k === "name" ? "left" : ""}
-            role="columnheader"
-            aria-sort={ariaSort(k)}
-            onclick={() => send({ type: "set_sort", by: k })}
-          >
-            {title}
-          </button>
-        {/each}
-        <span></span>
-      </div>
-      {#each rows as r (r.key)}
-        <div
-          class="row"
-          class:sel={selected === r.key}
-          class:hov={hovered === r.key}
-          role="row"
-          tabindex="0"
-          data-name={r.name}
-          onclick={(e) => click(r, e)}
-          ondblclick={() => doubleClick(r)}
-          onkeydown={(e) => key(e, r)}
-          onmouseenter={() => (hovered = r.key)}
-          onmouseleave={() => (hovered = null)}
-        >
-          <input
-            class="chk"
-            type="checkbox"
-            tabindex="-1"
-            aria-label={`Mark ${r.name}`}
-            checked={r.mark !== "unmarked"}
-            disabled={r.safety === "guard" || r.mark === "covered"}
-            onclick={(e) => {
-              // The box shows the session's answer, not the click.
-              e.preventDefault();
-              e.stopPropagation();
-              mark(r);
-            }}
-          />
-          <div class="name s-{r.safety}" role="cell">
-            <div class="line">
-              <i class="dot"></i>
-              {#if r.is_dir}
-                <button
-                  class="go"
-                  tabindex="-1"
-                  title="Open this folder"
-                  onclick={(e) => enter(r, e)}
-                  ondblclick={stop}
-                >
-                  <span class="t">{r.name}</span><Icon name="open" />
-                </button>
-              {:else}
-                <span class="t">{r.name}</span>
-              {/if}
-            </div>
-            <div class="share"><i style:width="{(r.disk / max) * 100}%"></i></div>
-          </div>
-          <span class="num" role="cell">{humanSize(r.size)}</span>
-          <span class="num strong" role="cell">
-            {r.queued ? "queued" : humanSize(r.disk)}
-          </span>
-          <span class="num" role="cell">
-            {r.safety === "guard" ? "0 B" : maybeSize(r.frees)}
-          </span>
-          <span class="num" role="cell">{date(r.mtime)}</span>
-          <button
-            class="info"
-            aria-label={`Details of ${r.name}`}
-            aria-pressed={selected === r.key}
-            title="Show or hide details"
-            onclick={(e) => details(r, e)}
-            ondblclick={stop}
-          >
-            <Icon name="info" />
-          </button>
         </div>
-      {:else}
-        <p class="empty">
-          {view.filter ? "Nothing matches the filter." : "This folder is empty."}
-        </p>
-      {/each}
-    </div>
+        {#each rows as r (r.key)}
+          <div
+            class="row"
+            class:sel={selected === r.key}
+            class:hov={hovered === r.key}
+            role="row"
+            tabindex="0"
+            data-name={r.name}
+            onclick={(e) => click(r, e)}
+            ondblclick={() => doubleClick(r)}
+            onkeydown={(e) => key(e, r)}
+            onmouseenter={() => (hovered = r.key)}
+            onmouseleave={() => (hovered = null)}
+          >
+            <input
+              class="chk"
+              type="checkbox"
+              tabindex="-1"
+              aria-label={`Mark ${r.name}`}
+              checked={r.mark !== "unmarked"}
+              disabled={r.safety === "guard" || r.mark === "covered"}
+              onclick={(e) => {
+                // The box shows the session's answer, not the click.
+                e.preventDefault();
+                e.stopPropagation();
+                mark(r);
+              }}
+            />
+            <div class="name s-{r.safety}" role="cell">
+              <div class="line">
+                <i class="dot"></i>
+                {#if r.is_dir}
+                  <button
+                    class="go"
+                    tabindex="-1"
+                    title="Open this folder"
+                    onclick={(e) => enter(r, e)}
+                    ondblclick={stop}
+                  >
+                    <span class="t">{r.name}</span><Icon name="open" />
+                  </button>
+                {:else}
+                  <span class="t">{r.name}</span>
+                {/if}
+              </div>
+              <div class="share">
+                <i style:width="{(r.disk / max) * 100}%"></i>
+              </div>
+            </div>
+            <span class="num" role="cell">{humanSize(r.size)}</span>
+            <span class="num strong" role="cell">
+              {r.queued ? "queued" : humanSize(r.disk)}
+            </span>
+            <span class="num" role="cell">
+              {r.safety === "guard" ? "0 B" : maybeSize(r.frees)}
+            </span>
+            <span class="num" role="cell">{date(r.mtime)}</span>
+            <button
+              class="info"
+              aria-label={`Details of ${r.name}`}
+              aria-pressed={selected === r.key}
+              title="Show or hide details"
+              onclick={(e) => details(r, e)}
+              ondblclick={stop}
+            >
+              <Icon name="info" />
+            </button>
+          </div>
+        {:else}
+          <p class="empty">
+            {view.filter
+              ? "Nothing matches the filter."
+              : "This folder is empty."}
+          </p>
+        {/each}
+      </div>
     </div>
     {#if view.total_rows > rows.length}
       <p class="empty">
@@ -348,7 +368,12 @@
       </p>
     {/if}
   </div>
-  <div class="tray" class:on={tray.marked > 0} role="region" aria-label="Selection">
+  <div
+    class="tray"
+    class:on={tray.marked > 0}
+    role="region"
+    aria-label="Selection"
+  >
     {#if tray.marked > 0}
       <div class="eq">
         <span class="gain">+{maybeSize(tray.frees)}</span>
@@ -381,10 +406,14 @@
         </div>
       </div>
       {#if current.mark === "covered"}
-        <p class="note">A folder above it is marked, so it goes with that one.</p>
+        <p class="note">
+          A folder above it is marked, so it goes with that one.
+        </p>
       {/if}
       {#if current.is_dir}
-        <button class="btn wide" onclick={() => open(current)}>Open folder</button>
+        <button class="btn wide" onclick={() => open(current)}>
+          Open folder
+        </button>
       {/if}
       {#if current.safety === "guard"}
         <button class="btn wide" disabled>Protected</button>

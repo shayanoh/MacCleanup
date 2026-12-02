@@ -16,7 +16,9 @@ permissions:
 
 jobs:
   verify:
-    runs-on: macos-latest
+    # Intel for now: Apple Silicon runners were too crowded to get one.
+    # GitHub ends Intel macOS runners in late 2027.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v7
         with:
@@ -44,7 +46,7 @@ jobs:
 
   build:
     needs: verify
-    runs-on: macos-latest # Apple Silicon; builds both targets
+    runs-on: macos-15-intel # builds both targets
     strategy:
       matrix:
         target: [aarch64-apple-darwin, x86_64-apple-darwin]
@@ -77,7 +79,7 @@ jobs:
   # (Settings > Environments > release > Required reviewers).
   publish:
     needs: build
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     environment: release
     steps:
       - uses: actions/checkout@v7
