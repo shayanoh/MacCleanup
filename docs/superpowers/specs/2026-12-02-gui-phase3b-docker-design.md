@@ -86,7 +86,8 @@ before (`tests/render.rs`, `smoke_pty.py`):
   terminal), **Build cache**. Same tab styling as Caches & Projects.
 - The strip replaces the VM DISK section and is always visible, whatever tab or
   filter: `Docker.raw` on disk, in use inside, not given back, the trim's
-  checkbox and "≤" figure. (proposal) It says when the trim came along with
+  checkbox and "≤" figure. It is built from the analysis and the marks, not from
+  the filtered lines (the filter can hide the trim line). (proposal) It says when the trim came along with
   marked removals. Clicking it shows its details in the inspector. Without the
   trim item (no VM disk found) there is no strip.
 - Each tab keeps its section band, which marks in bulk (`mark_docker_bulk` with
@@ -118,7 +119,8 @@ Inspector: everything the terminal's details pane says for the line (image,
 container, volume, build record, layer, trim, section), full commands wrapped.
 Buttons: "Look inside" (image, volume) and, where an item needs stopped
 containers removed first, "Mark the containers it needs" / "Unmark them"
-(sends the wanted state).
+(sends the wanted state to a new session method that takes it;
+`docker_mark_needed_by` toggles and stays for `m`).
 
 ### Look inside (decided: like "Show in Explorer")
 
@@ -126,7 +128,9 @@ containers removed first, "Mark the containers it needs" / "Unmark them"
   click on the row goes in, with the same click timing as the list pages. The
   fold arrow only folds. Containers, layers and cache records get no chevron.
 - Keyboard (proposal): `Enter` on an image or volume goes in; right and left
-  arrows unfold and fold; `Enter` on any other foldable line folds it.
+  arrows unfold and fold; `Enter` on any other foldable line folds it. This
+  differs from the terminal, where `Enter` unfolds first and goes in only when
+  there is nothing to unfold; it matches the list pages and the double click.
 
 ## 7. The file browser
 
@@ -189,7 +193,10 @@ app's own styles. Nothing else of the GUI is built until the owner approves them
 
 ## 11. Testing
 
-- Moved logic: unit tests in `src/docker/`; terminal tests unchanged.
+- Moved logic: unit tests in `src/docker/`. Before moving anything, add terminal
+  render tests for any details pane not covered yet (`tests/render.rs` has layer,
+  image, container, volume and cache; check trim and section), so the move is
+  shown to draw the same. Cutting to width and glyph mode stay in each front end.
 - Bridge: lines per tab match `DockerView::lines`; ids (unknown, old, after a
   reload of Docker); marking, bulk refusal, trim added and declined,
   `mark_needed` twice; folds, filter, sort, reverse; browsing into, out, back
