@@ -23,4 +23,3 @@
 - The macOS alert that confirms an irreversible step names the first 8 paths only. `Return` presses Cancel.
 - The alert is a system alert, not a sheet attached to the window, so it can end up behind other windows.
 - Quitting from the Dock while a delete runs cannot be cancelled: the window freezes, without progress, until the running move or delete is finished, then the app quits. Force Quit, logout and shutdown can cut it off (section 12 of the GUI design).
-- The `.svelte` files are not formatted by a tool yet (prettier needs its Svelte plugin).

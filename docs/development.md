@@ -28,6 +28,8 @@ node scripts/make-icons.mjs                             # icons/ from icons/icon
 
 Run pnpm from inside `gui-web` (as above): from the repository root Corepack picks another pnpm version than the one `gui-web/package.json` pins and refuses.
 
+The `.svelte` files are not formatted by a tool yet: prettier needs `prettier-plugin-svelte`, which is not a dependency.
+
 Only a real window shows threading, the macOS alert, the Dock icon and the security policy as the app applies it; the tests use a fake asker and a browser. Check those by hand after changing `src/bin/maccleanup-gui/` or the policy, always with a throwaway `HOME`.
 
 The window always loads the committed `gui-web/dist`, so rebuild it after
