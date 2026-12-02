@@ -10,6 +10,7 @@ use super::dialogs::DialogView;
 use super::docker::DockerPageView;
 use super::home::HomeView;
 use super::lists::ListView;
+use super::timemachine::TimeMachineView;
 use crate::session::MarkState;
 
 /// Everything the page needs to draw one frame.
@@ -35,6 +36,8 @@ pub struct Snapshot {
     pub browse: Option<BrowseView>,
     /// Only on Home.
     pub home: Option<HomeView>,
+    /// Only on the Time Machine page.
+    pub time_machine: Option<TimeMachineView>,
     pub tray: TrayView,
     pub gauge: GaugeView,
     pub held: HeldView,
@@ -54,6 +57,11 @@ pub struct TrayView {
     pub docker_frees: Option<u64>,
     /// The VM-disk trim is marked: the most it can give back to the Mac.
     pub trim: Option<u64>,
+    /// Marked snapshots. What they would free is never part of `frees`: the
+    /// figure is a floor in words (`≥ 2.1 GB` or `not measured`).
+    pub snapshots: usize,
+    pub snapshot_gain: Option<String>,
+    pub snapshot_note: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]

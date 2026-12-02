@@ -10,6 +10,7 @@ use serde::Serialize;
 use super::dialogs::safety_name;
 use super::lists::{GraphGroupView, LINE_CAP};
 use super::snapshot::{TrayView, WorkView, clean_text, page_size};
+use super::timemachine::{marked_among, marked_note};
 use super::{Bridge, CommandError, PageName, SortKey};
 use crate::docker::analysis::TRIM_ITEM;
 use crate::docker::describe::{self, Detail, RowFrees};
@@ -440,6 +441,7 @@ impl Bridge {
         let marked = s.docker_marked();
         let trim = marked.contains(TRIM_ITEM);
         let docker = marked.len() - usize::from(trim);
+        let snaps = marked_among(s, &s.tool_marks);
         TrayView {
             marked: s.marks.len() + s.tool_marks.len(),
             frees: s.joint_frees(),
@@ -447,6 +449,12 @@ impl Bridge {
             docker,
             docker_frees: (docker > 0).then(|| s.docker_frees()).flatten(),
             trim: trim.then(|| s.dock.facts(TRIM_ITEM).map_or(0, |f| f.frees_alone)),
+            snapshots: snaps.as_ref().map_or(0, |m| m.items),
+            snapshot_gain: snaps.as_ref().map(|m| match m.measured {
+                Some(_) => format!("\u{2265} {}", page_size(m.low)),
+                None => "not measured".into(),
+            }),
+            snapshot_note: snaps.as_ref().map(marked_note),
         }
     }
 

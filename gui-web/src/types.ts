@@ -85,7 +85,43 @@ export interface HomeView {
   reminders: { page: PageName; text: string }[];
 }
 
+export interface TimeMachineView {
+  /** Empty while the list is unread or could not be read. */
+  headline: string;
+  also: string | null;
+  work: WorkView | null;
+  free_now: number;
+  free_start: number;
+  settling: boolean;
+  count: number;
+  marked: number;
+  rows: {
+    id: string;
+    when: string;
+    kind: string;
+    markable: boolean;
+    marked: boolean;
+    state:
+      | "blank"
+      | "not_measured"
+      | "queued"
+      | "waiting"
+      | "measuring"
+      | "measured";
+    text: string;
+  }[];
+  empty: string | null;
+  failed: boolean;
+}
+
 export interface ReviewView {
+  /** Only when the review deletes snapshots. */
+  snapshots: {
+    items: number;
+    measured: string | null;
+    note: string;
+    only: boolean;
+  } | null;
   /** Only when the review holds Docker commands. */
   docker: {
     frees: number | null;
@@ -106,6 +142,8 @@ export interface ReviewView {
     line: string;
     program: string;
     up_to: number;
+    /** Said instead of "frees up to": what a snapshot holds, if measured. */
+    figure: string | null;
     warn: string | null;
     can_force: boolean;
     force: boolean;
@@ -144,6 +182,8 @@ export type DialogBody =
       emptied: number;
       free_before: number;
       free_after: number;
+      /** Free space is still watched after a delete; `free_after` follows. */
+      settling: boolean;
       failures: number;
       first_failure: string | null;
       commands: {
@@ -435,6 +475,8 @@ export interface Snapshot {
   browse: BrowseView | null;
   /** Only on Home. */
   home: HomeView | null;
+  /** Only on the Time Machine page. */
+  time_machine: TimeMachineView | null;
   tray: {
     marked: number;
     frees: number | null;
@@ -445,6 +487,11 @@ export interface Snapshot {
     docker_frees: number | null;
     /** The VM-disk trim is marked: the most it can give back to the Mac. */
     trim: number | null;
+    /** Marked snapshots; their figure (a floor, in words) is never part of
+     * `frees`. */
+    snapshots: number;
+    snapshot_gain: string | null;
+    snapshot_note: string | null;
   };
   gauge: {
     total: number;
@@ -467,6 +514,8 @@ export type Command =
   | { type: "mark_related"; id: string }
   | { type: "show_in_explorer"; id: string }
   | { type: "open_home_folder"; id: string }
+  | { type: "mark_snapshots"; marked: boolean }
+  | { type: "measure"; id: string | null }
   | { type: "commands_shown"; dialog: number }
   | { type: "to_irreversible"; dialog: number }
   | { type: "confirm"; dialog: number }

@@ -78,6 +78,7 @@ export const sample: Snapshot = {
   docker: null,
   browse: null,
   home: null,
+  time_machine: null,
   tray: {
     marked: 0,
     frees: 0,
@@ -85,6 +86,9 @@ export const sample: Snapshot = {
     docker: 0,
     docker_frees: null,
     trim: null,
+    snapshots: 0,
+    snapshot_gain: null,
+    snapshot_note: null,
   },
   gauge: {
     total: 494_000_000_000,

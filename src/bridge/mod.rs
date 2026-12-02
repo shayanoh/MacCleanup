@@ -9,6 +9,7 @@ mod docker;
 mod home;
 mod lists;
 mod snapshot;
+mod timemachine;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -28,6 +29,7 @@ use crate::targets::{LineKey, Page, SectionKind};
 use crate::usage::Usage;
 
 pub use browse::{BrowseView, CrumbView, EntryView};
+pub use dialogs::SnapshotFigureView;
 pub use dialogs::{
     CommandView, DialogBody, DialogView, DockerFigureView, OutcomeView, REVIEW_CAP, ReviewItemView,
     ReviewView,
@@ -44,6 +46,7 @@ pub use snapshot::{
     ExplorerView, Focus, GaugeView, HeldItemView, HeldView, KidView, MarkView, RowView, Snapshot,
     StatusView, TrayView, WorkView, clean_name,
 };
+pub use timemachine::{SnapRowView, TimeMachineView};
 
 /// Rows sent per snapshot. (shortcut: the first rows only; windows over long
 /// folders come with the real Explorer.)
@@ -133,6 +136,15 @@ pub enum Command {
     /// Open the Explorer where a list row's folder is.
     ShowInExplorer {
         id: String,
+    },
+    /// Time Machine: mark every snapshot, or unmark them all.
+    MarkSnapshots {
+        marked: bool,
+    },
+    /// Time Machine: work out what one snapshot (or, with no id, each of
+    /// them) holds.
+    Measure {
+        id: Option<String>,
     },
     /// Open the Explorer inside one of Home's folders.
     OpenHomeFolder {
@@ -330,6 +342,8 @@ pub struct Bridge {
     line_table: HashMap<String, LineKey>,
     /// The folders Home last listed: all a Home folder id can name.
     home_table: Vec<PathBuf>,
+    /// The snapshots Time Machine last listed: all a snapshot id can name.
+    snap_table: Vec<crate::snapshots::Snapshot>,
     /// The paths the last snapshot listed: all a row id can name.
     table: Vec<PathBuf>,
     seq: u64,
@@ -374,6 +388,7 @@ impl Bridge {
             line_table: HashMap::new(),
             table: Vec::new(),
             home_table: Vec::new(),
+            snap_table: Vec::new(),
             seq: 0,
             last_json: None,
             rows: Vec::new(),
@@ -432,6 +447,7 @@ impl Bridge {
         let docker = self.docker_view();
         let browse = self.browse_view();
         let home = self.home_view();
+        let time_machine = self.time_machine_view();
         // Only the Explorer lists a folder: nothing is read or sent elsewhere.
         let no_folder = list.is_some()
             || docker.is_some()
@@ -496,6 +512,7 @@ impl Bridge {
             docker,
             browse,
             home,
+            time_machine,
             tray: self.tray_view(),
             gauge: GaugeView {
                 total: self.disk_total,
@@ -519,6 +536,7 @@ impl Bridge {
             (self.filter, self.inspected) = self.places.remove(page.name()).unwrap_or_default();
             self.line_table.clear();
             self.home_table.clear();
+            self.snap_table.clear();
             self.docker.forget_ids();
             self.back = None;
         }
@@ -569,6 +587,7 @@ impl Bridge {
             // The Docker page is not built from the scan: read Docker again.
             PageName::Docker if self.browsing() => return self.session.browse_reload(),
             PageName::Docker => return self.session.reload_docker(),
+            PageName::TimeMachine => return self.session.reload_snapshots(),
             _ => {}
         }
         if !self.session.scanner.is_idle() {
@@ -827,6 +846,12 @@ impl Bridge {
                 Ok(())
             }
             Command::ToggleMark { page, id } => {
+                if self.page == PageName::TimeMachine {
+                    if page != self.page.name() {
+                        return Err(CommandError::WrongPage);
+                    }
+                    return self.toggle_snapshot_row(&id);
+                }
                 if self.page == PageName::Docker {
                     if page != self.page.name() {
                         return Err(CommandError::WrongPage);
@@ -977,6 +1002,8 @@ impl Bridge {
             Command::MarkRelated { id } => self.mark_related(&id),
             Command::ShowInExplorer { id } => self.show_in_explorer(&id),
             Command::OpenHomeFolder { id } => self.open_home_folder(&id),
+            Command::MarkSnapshots { marked } => self.mark_snapshots(marked),
+            Command::Measure { id } => self.measure_snapshot(id.as_deref()),
             Command::Rescan { all } => {
                 self.rescan(all);
                 Ok(())

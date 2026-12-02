@@ -2,11 +2,13 @@
 
 use serde::Serialize;
 
-use super::snapshot::{clean_name, clean_text};
+use super::snapshot::{clean_name, clean_text, page_size};
+use super::timemachine::{marked_among, marked_note};
 use crate::docker::analysis::TRIM_ITEM;
 use crate::jobs::Phase;
 use crate::safety::Safety;
-use crate::session::{Dialog, ForeverTarget, Review, Session, is_docker_id};
+use crate::session::{Dialog, ForeverTarget, Review, Session, is_docker_id, is_snapshot_id};
+use crate::snapshots::describe::command_figure;
 
 /// Review rows sent; a longer review says how many more there are.
 // shortcut: the rest cannot be scrolled to in the page; window them if
@@ -54,6 +56,9 @@ pub enum DialogBody {
         first_failure: Option<String>,
         commands: Vec<OutcomeView>,
         can_retry: bool,
+        /// Free space is still being watched after a delete; `free_after`
+        /// follows it.
+        settling: bool,
         /// `Docker.raw` on the Mac before and after Docker commands.
         vm_disk: Option<(u64, u64)>,
     },
@@ -87,6 +92,29 @@ pub struct ReviewView {
     pub commands_shown: bool,
     /// Only when the review holds Docker commands.
     pub docker: Option<DockerFigureView>,
+    /// Only when the review deletes snapshots.
+    pub snapshots: Option<SnapshotFigureView>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct SnapshotFigureView {
+    pub items: usize,
+    /// The measured ones added up, as a range.
+    pub measured: Option<String>,
+    pub note: String,
+    /// Nothing but snapshots is reviewed.
+    pub only: bool,
+}
+
+fn snapshot_figure(r: &Review, session: &Session) -> Option<SnapshotFigureView> {
+    let ids = r.commands.iter().map(|c| c.id.clone()).collect();
+    let marked = marked_among(session, &ids)?;
+    Some(SnapshotFigureView {
+        items: marked.items,
+        note: marked_note(&marked),
+        measured: marked.measured,
+        only: r.items.is_empty() && r.commands.iter().all(|c| is_snapshot_id(&c.id)),
+    })
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -131,6 +159,8 @@ pub struct CommandView {
     /// The install that runs it: two can show the same line.
     pub program: String,
     pub up_to: u64,
+    /// Said instead of "frees up to": what a snapshot holds, if measured.
+    pub figure: Option<String>,
     pub warn: Option<String>,
     pub can_force: bool,
     pub force: bool,
@@ -175,6 +205,7 @@ fn review_view(r: &Review, session: &Session) -> ReviewView {
                 line: clean_text(&c.line),
                 program: clean_text(&c.spec.program),
                 up_to: c.up_to,
+                figure: command_figure(&session.snaps, &c.id, page_size),
                 warn: c.warn.as_deref().map(clean_text),
                 can_force: c.can_force,
                 force: c.force,
@@ -187,6 +218,7 @@ fn review_view(r: &Review, session: &Session) -> ReviewView {
         problems: r.problems.iter().map(|p| clean_text(p)).collect(),
         commands_shown: session.commands_shown,
         docker: docker_figure(r, session),
+        snapshots: snapshot_figure(r, session),
     }
 }
 
@@ -232,8 +264,9 @@ pub(super) fn dialog_view(dialog: &Dialog, session: &Session) -> DialogView {
             moved: f.moved.disk,
             emptied: f.emptied.disk,
             free_before: f.free_before,
-            // The footer's figure keeps following the disk afterwards.
-            free_after: f.free_after,
+            // Free space can lag a delete: the figure follows the disk.
+            free_after: session.free_now,
+            settling: session.snaps.settle.active(session.tick),
             failures: f.failures,
             first_failure: f.first_failure.as_deref().map(clean_text),
             commands: f

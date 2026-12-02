@@ -61,6 +61,7 @@ export const review = (
   problems: [],
   commands_shown: false,
   docker: null,
+  snapshots: null,
   ...patch,
 });
 
@@ -74,6 +75,7 @@ export const command = (n: number) => ({
   line: `pnpm store prune ${n}`,
   program: "/opt/pnpm",
   up_to: 1000,
+  figure: null,
   warn: null,
   can_force: false,
   force: false,
