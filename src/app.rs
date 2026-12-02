@@ -9,7 +9,7 @@ use crate::catalog::CommandRunner;
 use crate::filter;
 use crate::glyphs::Glyphs;
 use crate::safety::Policy;
-use crate::scan::{Node, Row, Scanner, Space, file_space};
+use crate::scan::{Node, Row, Scanner, Space, chain_to, file_space};
 use crate::softdelete::Holding;
 use crate::targets::{Line, TRow};
 use crate::usage::Usage;
@@ -1470,7 +1470,7 @@ impl App {
 
     /// Go to the Explorer showing `path`'s folder with `path` selected.
     fn show_in_explorer(&mut self, path: &Path) {
-        let Some(stack) = path.parent().and_then(|dir| self.stack_to(dir)) else {
+        let Some(stack) = path.parent().and_then(|dir| chain_to(&self.stack[0], dir)) else {
             self.notice = Some("That folder is not in the scan".to_string());
             return;
         };
@@ -1481,19 +1481,6 @@ impl App {
         self.rows.clear();
         self.goto(Screen::Explorer);
         self.focus = Focus::Main;
-    }
-
-    /// The chain of scanned folders from the scan root down to `dir`.
-    fn stack_to(&self, dir: &Path) -> Option<Vec<Arc<Node>>> {
-        let root = &self.stack[0];
-        let rel = dir.strip_prefix(&root.path).ok()?;
-        let mut chain = vec![Arc::clone(root)];
-        for c in rel.components() {
-            let cur = chain.last()?;
-            let next = cur.subdir(&cur.path.join(c))?;
-            chain.push(next);
-        }
-        Some(chain)
     }
 
     // --- soft delete -------------------------------------------------

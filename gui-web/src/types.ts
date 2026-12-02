@@ -42,6 +42,8 @@ export interface ExplorerView {
   scanning: boolean;
   total_rows: number;
   rows: RowView[];
+  /** A row another page asked to select; apply once per `seq`. */
+  focus: { key: string; seq: number } | null;
 }
 
 export interface ReviewView {
@@ -148,7 +150,38 @@ export interface ListView {
   lines: LineView[];
   more: number;
   empty: string | null;
+  detail: DetailView | null;
 }
+
+export interface DetailView {
+  id: string;
+  name: string;
+  path: string;
+  safety: Safety;
+  regen: string;
+  note: string | null;
+  command: string | null;
+  program: string | null;
+  mark: MarkView;
+  locked: string | null;
+  space: SpaceViewOut;
+  set_frees: number | null;
+  any_marked: boolean;
+  holders: { path: string; disk: number; mark: MarkView }[];
+  can_relate: boolean;
+}
+
+export type SpaceViewOut =
+  | {
+      kind: "measured";
+      frees_now: number;
+      snapshots: number;
+      shared_outside: number;
+      shared_inside: number;
+      saved: number;
+    }
+  | { kind: "outside"; disk: number }
+  | { kind: "scanning"; files: number };
 
 export type LineView =
   | {
@@ -226,6 +259,9 @@ export type Command =
   | { type: "set_fold"; id: string; open: boolean }
   | { type: "fold_all"; open: boolean }
   | { type: "rescan"; all: boolean }
+  | { type: "inspect"; id: string | null }
+  | { type: "mark_related"; id: string }
+  | { type: "show_in_explorer"; id: string }
   | { type: "commands_shown"; dialog: number }
   | { type: "to_irreversible"; dialog: number }
   | { type: "confirm"; dialog: number }

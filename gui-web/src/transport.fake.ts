@@ -71,6 +71,7 @@ export const sample: Snapshot = {
       row("1:2", ".cargo", 12_000_000_000, { safety: "safe" }),
       row("1:3", "notes.txt", 4096, { is_dir: false, size: 1200 }),
     ],
+    focus: null,
   },
   list: null,
   tray: { marked: 0, frees: 0, up_to: 0 },

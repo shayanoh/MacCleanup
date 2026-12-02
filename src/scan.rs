@@ -506,6 +506,19 @@ impl CloneTable {
     }
 }
 
+/// The chain of scanned folders from `root` down to `dir`, both included;
+/// `None` if `dir` is not a folder of that tree.
+pub fn chain_to(root: &Arc<Node>, dir: &Path) -> Option<Vec<Arc<Node>>> {
+    let rel = dir.strip_prefix(&root.path).ok()?;
+    let mut chain = vec![Arc::clone(root)];
+    for c in rel.components() {
+        let cur = chain.last()?;
+        let next = cur.subdir(&cur.path.join(c))?;
+        chain.push(next);
+    }
+    Some(chain)
+}
+
 /// Find the scanned folder node for `dir`, walking down from `root`.
 pub fn locate(root: &Arc<Node>, dir: &Path) -> Option<Arc<Node>> {
     let rel = dir.strip_prefix(&root.path).ok()?;

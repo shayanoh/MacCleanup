@@ -27,9 +27,9 @@ use crate::usage::Usage;
 pub use dialogs::{
     CommandView, DialogBody, DialogView, OutcomeView, REVIEW_CAP, ReviewItemView, ReviewView,
 };
-pub use lists::{LINE_CAP, LineView, ListView};
+pub use lists::{DetailView, HolderView, LINE_CAP, LineView, ListView, SpaceViewOut};
 pub use snapshot::{
-    ExplorerView, GaugeView, HeldItemView, HeldView, KidView, MarkView, RowView, Snapshot,
+    ExplorerView, Focus, GaugeView, HeldItemView, HeldView, KidView, MarkView, RowView, Snapshot,
     StatusView, TrayView, WorkView, clean_name,
 };
 
@@ -105,6 +105,18 @@ pub enum Command {
     },
     FoldAll {
         open: bool,
+    },
+    /// Show the details of a list line, or of none.
+    Inspect {
+        id: Option<String>,
+    },
+    /// Mark a row's folder and every folder sharing its data.
+    MarkRelated {
+        id: String,
+    },
+    /// Open the Explorer where a list row's folder is.
+    ShowInExplorer {
+        id: String,
     },
     /// Scan again: everything, or (in the Explorer) the folder shown.
     Rescan {
@@ -244,6 +256,11 @@ pub struct Bridge {
     /// The ids of held items the last snapshot listed, and which listing.
     held_table: Vec<String>,
     held_epoch: u64,
+    /// The list line whose details are wanted.
+    inspected: Option<LineKey>,
+    /// The folder and row the Explorer was asked to select.
+    focus: Option<(PathBuf, Focus)>,
+    focus_seq: u64,
     /// Full Disk Access is off, so some folders cannot be read.
     fda_missing: bool,
     /// The list lines the last snapshot named.
@@ -278,6 +295,9 @@ impl Bridge {
             disk_total,
             held_table: Vec::new(),
             held_epoch: 0,
+            inspected: None,
+            focus: None,
+            focus_seq: 0,
             fda_missing: false,
             line_table: HashMap::new(),
             table: Vec::new(),
@@ -336,6 +356,7 @@ impl Bridge {
         let changes = self.session.poll();
         self.apply(changes);
         let list = self.list_view();
+        let focus = self.focus_view();
         // A list page lists no folder: nothing is read or sent for it.
         if list.is_none() {
             self.refresh_rows();
@@ -393,6 +414,7 @@ impl Bridge {
                 scanning: !self.session.scanner.is_idle(),
                 total_rows,
                 rows: views,
+                focus,
             },
             list,
             tray: TrayView {
@@ -408,6 +430,27 @@ impl Bridge {
             },
             held,
         }
+    }
+
+    fn change_page(&mut self, page: PageName) {
+        // A filter and the inspected line belong to the page they were on.
+        if page != self.page {
+            self.filter.clear();
+            self.line_table.clear();
+            self.inspected = None;
+        }
+        self.page = page;
+        self.dirty = true;
+        self.session.show(page.screen());
+    }
+
+    /// The row asked for, until another folder is shown.
+    fn focus_view(&mut self) -> Option<Focus> {
+        let here = &self.stack[self.stack.len() - 1].path;
+        if self.focus.as_ref().is_some_and(|(dir, _)| dir != here) {
+            self.focus = None;
+        }
+        self.focus.as_ref().map(|(_, f)| f.clone())
     }
 
     fn status_view(&self) -> StatusView {
@@ -781,20 +824,16 @@ impl Bridge {
                 Ok(())
             }
             Command::Show { page } => {
-                // A filter belongs to the page it was typed on.
-                if page != self.page {
-                    self.filter.clear();
-                    self.line_table.clear();
-                }
-                self.page = page;
-                self.dirty = true;
-                self.session.show(page.screen());
+                self.change_page(page);
                 if page == PageName::Tobedeleted {
                     self.session.refresh_held();
                 }
                 Ok(())
             }
             Command::SetFold { id, open } => self.set_fold(&id, open),
+            Command::Inspect { id } => self.inspect(id.as_deref()),
+            Command::MarkRelated { id } => self.mark_related(&id),
+            Command::ShowInExplorer { id } => self.show_in_explorer(&id),
             Command::Rescan { all } => {
                 self.rescan(all);
                 Ok(())

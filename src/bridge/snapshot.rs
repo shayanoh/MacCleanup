@@ -116,6 +116,16 @@ pub struct ExplorerView {
     /// How many rows the folder has; `rows` holds at most [`super::ROW_CAP`].
     pub total_rows: usize,
     pub rows: Vec<RowView>,
+    /// A row another page asked the Explorer to select.
+    pub focus: Option<Focus>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Focus {
+    /// The row's [`RowView::key`].
+    pub key: String,
+    /// Grows with each request, so the page applies each once.
+    pub seq: u64,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]

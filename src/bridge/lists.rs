@@ -6,8 +6,9 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use serde::Serialize;
 
+use super::PageName;
 use super::dialogs::safety_name;
-use super::snapshot::{MarkView, clean_name, clean_text};
+use super::snapshot::{Focus, MarkView, clean_name, clean_text, row_key};
 use super::{Bridge, CommandError};
 use crate::session::{ListEmpty, MarkState};
 use crate::targets::{Group, Line, LineKey, Page, RowKind, SectionKind, weight};
@@ -32,6 +33,57 @@ pub struct ListView {
     pub more: usize,
     /// Why there are no lines, in words.
     pub empty: Option<String>,
+    /// The inspected row, while it is among the lines.
+    pub detail: Option<DetailView>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct DetailView {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub safety: &'static str,
+    pub regen: String,
+    pub note: Option<String>,
+    pub command: Option<String>,
+    /// The install that runs the command.
+    pub program: Option<String>,
+    pub mark: MarkView,
+    /// Why it cannot be marked.
+    pub locked: Option<String>,
+    pub space: SpaceViewOut,
+    /// What deleting everything marked frees.
+    pub set_frees: Option<u64>,
+    pub any_marked: bool,
+    /// Other folders that also hold this data.
+    pub holders: Vec<HolderView>,
+    pub can_relate: bool,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SpaceViewOut {
+    Measured {
+        frees_now: u64,
+        snapshots: u64,
+        shared_outside: u64,
+        shared_inside: u64,
+        saved: u64,
+    },
+    /// Outside the scanned folder: a plain size, clones not checked.
+    Outside {
+        disk: u64,
+    },
+    Scanning {
+        files: u64,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct HolderView {
+    pub path: String,
+    pub disk: u64,
+    pub mark: MarkView,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -156,6 +208,7 @@ impl Bridge {
         }
         self.line_table = table;
         let empty = views.is_empty().then(|| self.empty_words(page));
+        let detail = self.detail_view(page);
         let on_page = || self.groups_of(page);
         Some(ListView {
             sort: self.sort.name(),
@@ -168,7 +221,117 @@ impl Bridge {
             lines: views,
             more,
             empty,
+            detail,
         })
+    }
+
+    fn detail_view(&mut self, page: Page) -> Option<DetailView> {
+        let key = self.inspected.clone()?;
+        let id = line_id(&key);
+        // Folded away, filtered out or gone: nothing to show.
+        if !self.line_table.contains_key(&id) {
+            return None;
+        }
+        let Some(Line::Row { group, row }) = self.session.targets.resolve(&key) else {
+            return None;
+        };
+        let path = self.session.targets.row(group, row).row.path.clone();
+        self.session.request_holders(&path);
+        let s = &self.session;
+        let t = s.targets.row(group, row);
+        let r = &t.row;
+        let (command, program) = match &t.kind {
+            RowKind::Command { spec, .. } => (
+                Some(clean_text(&spec.display())),
+                Some(clean_text(&spec.program)),
+            ),
+            RowKind::Folder => (None, None),
+        };
+        let space = match r.space {
+            Some(sp) => SpaceViewOut::Measured {
+                frees_now: sp.frees_now,
+                snapshots: sp.snapshots,
+                shared_outside: sp.shared_outside,
+                shared_inside: sp.shared_inside,
+                saved: sp.saved,
+            },
+            None if r.node.is_none() => SpaceViewOut::Outside { disk: r.disk },
+            None => SpaceViewOut::Scanning {
+                files: s.scanner.stats().files,
+            },
+        };
+        Some(DetailView {
+            id,
+            name: clean_name(&r.name),
+            path: clean_name(r.path.as_os_str()),
+            safety: safety_name(t.safety),
+            regen: clean_text(&t.regen),
+            note: t.note.as_deref().map(clean_text),
+            command,
+            program,
+            mark: (&s.row_mark(t)).into(),
+            locked: t.locked.as_deref().map(clean_text),
+            space,
+            set_frees: s.joint_frees(),
+            any_marked: !s.marks.is_empty() || !s.tool_marks.is_empty(),
+            holders: s
+                .holders_view(&r.path)
+                .into_iter()
+                .map(|h| HolderView {
+                    path: clean_text(&crate::targets::display_path(s.policy.home(), &h.path)),
+                    disk: h.usage.disk,
+                    mark: (&h.state).into(),
+                })
+                .collect(),
+            can_relate: page == Page::Caches,
+        })
+    }
+
+    pub(super) fn inspect(&mut self, id: Option<&str>) -> Result<(), CommandError> {
+        if self.page.list().is_none() {
+            return Err(CommandError::WrongPage);
+        }
+        self.inspected = id.map(|id| self.resolve_line(id)).transpose()?;
+        Ok(())
+    }
+
+    pub(super) fn mark_related(&mut self, id: &str) -> Result<(), CommandError> {
+        if self.page.list() != Some(Page::Caches) {
+            return Err(CommandError::WrongPage);
+        }
+        let key = self.resolve_line(id)?;
+        self.session.mark_related(&key);
+        Ok(())
+    }
+
+    /// Open the Explorer on the folder holding the row, with the row named.
+    pub(super) fn show_in_explorer(&mut self, id: &str) -> Result<(), CommandError> {
+        if self.page.list().is_none() {
+            return Err(CommandError::WrongPage);
+        }
+        let key = self.resolve_line(id)?;
+        let Some(Line::Row { group, row }) = self.session.targets.resolve(&key) else {
+            return Err(CommandError::Refused("only an item can be shown".into()));
+        };
+        let path = self.session.targets.row(group, row).row.path.clone();
+        let chain = path
+            .parent()
+            .and_then(|dir| crate::scan::chain_to(&self.stack[0], dir));
+        let Some(chain) = chain else {
+            self.session.notice = Some("That folder is not in the scan".into());
+            return Ok(());
+        };
+        self.stack = chain;
+        self.change_page(PageName::Explorer);
+        self.focus_seq += 1;
+        self.focus = Some((
+            self.current().path.clone(),
+            Focus {
+                key: row_key(&path),
+                seq: self.focus_seq,
+            },
+        ));
+        Ok(())
     }
 
     fn empty_words(&self, page: Page) -> String {
@@ -751,5 +914,154 @@ mod tests {
         assert!(status.fda_missing && !status.scanning);
         assert_eq!(status.root_note, None);
         assert!(status.tools.is_none() && status.apps.is_none() && status.building.is_none());
+    }
+
+    fn inspect(b: &mut Bridge, id: &str) {
+        b.handle(Command::Inspect {
+            id: Some(id.to_string()),
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn inspecting_a_row_gives_its_details() {
+        let (_d, home, mut b) = caches();
+        let id = id_of_row(&view(&mut b), "web");
+        assert_eq!(view(&mut b).detail, None);
+        inspect(&mut b, &id);
+        let d = view(&mut b).detail.expect("details");
+        assert_eq!(
+            (d.id.as_str(), d.name.as_str()),
+            (id.as_str(), "node_modules")
+        );
+        assert_eq!(d.path, home.join("web/node_modules").display().to_string());
+        assert!(d.can_relate && !d.any_marked);
+        assert_eq!(
+            (d.mark, d.locked, d.command),
+            (MarkView::Unmarked, None, None)
+        );
+        assert!(
+            matches!(d.space, SpaceViewOut::Measured { .. }),
+            "{:?}",
+            d.space
+        );
+        b.handle(Command::Inspect { id: None }).unwrap();
+        assert_eq!(view(&mut b).detail, None);
+    }
+
+    #[test]
+    fn details_vanish_with_the_line() {
+        let (_d, _home, mut b) = caches();
+        let id = id_of_row(&view(&mut b), "web");
+        inspect(&mut b, &id);
+        b.handle(Command::SetFilter {
+            text: "proj".into(),
+        })
+        .unwrap();
+        assert_eq!(view(&mut b).detail, None);
+        b.handle(Command::SetFilter { text: "".into() }).unwrap();
+        assert!(view(&mut b).detail.is_some(), "the line is back");
+        b.handle(Command::Show {
+            page: PageName::Runtimes,
+        })
+        .unwrap();
+        assert_eq!(view(&mut b).detail, None);
+        b.handle(Command::Show {
+            page: PageName::Caches,
+        })
+        .unwrap();
+        settle(&mut b);
+        assert_eq!(view(&mut b).detail, None, "leaving the page forgets it");
+        inspect(&mut b, &id);
+        assert!(view(&mut b).detail.is_some());
+        b.session.targets.groups.clear();
+        b.session.targets_synced = true;
+        assert_eq!(view(&mut b).detail, None);
+    }
+
+    /// Two projects whose build folders share one cloned file.
+    fn cloned() -> (TempDir, PathBuf, Bridge) {
+        let (d, home, mut b) = caches();
+        crate::testutil::write(&home.join("proj/node_modules/big"), 1 << 20);
+        crate::testutil::clone_file(
+            &home.join("proj/node_modules/big"),
+            &home.join("web/node_modules/big"),
+        );
+        b.handle(Command::Rescan { all: true }).unwrap();
+        assert!(b.session.scanner.wait_idle(Duration::from_secs(20)));
+        settle(&mut b);
+        (d, home, b)
+    }
+
+    fn holders(b: &mut Bridge) -> Vec<HolderView> {
+        for _ in 0..2000 {
+            settle(b);
+            if let Some(d) = view(b).detail
+                && !d.holders.is_empty()
+            {
+                return d.holders;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("no related folders");
+    }
+
+    #[test]
+    fn holders_arrive_and_mark_related_marks_them() {
+        let (_d, home, mut b) = cloned();
+        let id = id_of_row(&view(&mut b), "web");
+        inspect(&mut b, &id);
+        let found = holders(&mut b);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].path.ends_with("proj/node_modules"), "{found:?}");
+        assert_eq!(found[0].mark, MarkView::Unmarked);
+        b.handle(Command::MarkRelated { id: id.clone() }).unwrap();
+        assert_eq!(
+            b.session.marks.keys().collect::<Vec<_>>(),
+            [
+                &home.join("proj/node_modules"),
+                &home.join("web/node_modules")
+            ]
+        );
+        assert_eq!(holders(&mut b)[0].mark, MarkView::Marked);
+    }
+
+    #[test]
+    fn mark_related_is_only_for_caches() {
+        let (_d, _home, mut b) = caches();
+        b.handle(Command::Show {
+            page: PageName::Runtimes,
+        })
+        .unwrap();
+        assert_eq!(
+            b.handle(Command::MarkRelated { id: "x".into() })
+                .unwrap_err(),
+            CommandError::WrongPage
+        );
+        assert!(b.session.marks.is_empty());
+    }
+
+    #[test]
+    fn show_in_explorer_opens_the_parent_and_names_the_row() {
+        let (_d, home, mut b) = caches();
+        let id = id_of_row(&view(&mut b), "web");
+        b.handle(Command::ShowInExplorer { id }).unwrap();
+        let snap = b.snapshot();
+        assert_eq!(snap.screen, "explorer");
+        assert!(snap.explorer.path.ends_with("web"));
+        let row = snap
+            .explorer
+            .rows
+            .iter()
+            .find(|r| r.name == "node_modules")
+            .unwrap();
+        let focus = snap.explorer.focus.expect("focus");
+        assert_eq!(focus.key, row.key);
+        b.handle(Command::Up).unwrap();
+        assert_eq!(b.snapshot().explorer.focus, None);
+        assert!(
+            home.join("web/node_modules").exists(),
+            "nothing was touched"
+        );
     }
 }
