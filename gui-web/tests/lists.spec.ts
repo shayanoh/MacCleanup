@@ -390,3 +390,22 @@ test("the Explorer selects the row asked for, once", async ({ page }) => {
   await expect(page.locator('.row[data-name=".cargo"]')).toHaveClass(/sel/);
   await expect(notes).not.toHaveClass(/sel/);
 });
+
+test("coming from a list, the Explorer opens with the row selected", async ({
+  page,
+}) => {
+  await open(page);
+  const base = snap().explorer;
+  await push(
+    page,
+    snap({
+      explorer: {
+        ...base,
+        path: "/Users/demo/dev",
+        can_go_up: true,
+        focus: { key: "notes.txt", seq: 1 },
+      },
+    }),
+  );
+  await expect(page.locator('.row[data-name="notes.txt"]')).toHaveClass(/sel/);
+});
