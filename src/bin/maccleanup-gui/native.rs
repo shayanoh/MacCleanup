@@ -12,8 +12,8 @@ const YES: &str = "Yes, do it";
 const NO: &str = "Cancel";
 
 impl Asker for NativeAsker {
-    /// Blocks until answered, so it must run off the main thread: Tauri runs
-    /// command handlers on a worker thread. Only the yes button means yes;
+    /// Blocks until answered, so it must run off the main thread (the
+    /// `command` handler is `async` for that). Only the yes button means yes;
     /// closing the dialog or Esc means no.
     // shortcut: the yes button is the system's first (default) button, the
     // dialog crate cannot make Cancel the default; one stray Return confirms.

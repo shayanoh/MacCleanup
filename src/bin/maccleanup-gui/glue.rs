@@ -64,7 +64,9 @@ pub fn dispatch(shared: &Shared, asker: &dyn Asker, command: Command) -> Result<
 /// The real question: a native dialog (see `native.rs`).
 pub struct NativeAsker(pub tauri::AppHandle);
 
-#[tauri::command]
+/// `async`: a plain command runs on the main thread, where waiting for the
+/// native question freezes the app (the dialog needs that thread to appear).
+#[tauri::command(async)]
 pub fn command(
     state: State<'_, Shared>,
     app: tauri::AppHandle,
@@ -195,5 +197,11 @@ pub(crate) mod tests {
         )
         .unwrap_err();
         assert!(err.contains("not in the last list"), "{err}");
+    }
+
+    #[test]
+    fn the_command_that_asks_runs_off_the_main_thread() {
+        // Only a window could show the freeze, so pin the attribute.
+        assert!(include_str!("glue.rs").contains("#[tauri::command(async)]\npub fn command("));
     }
 }
