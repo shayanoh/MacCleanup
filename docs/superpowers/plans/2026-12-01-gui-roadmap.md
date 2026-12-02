@@ -88,10 +88,17 @@ question must show the command lines and their force state, or
 `confirm_after_native` must refuse when the review changed since the question
 (`toggle_force` keeps the dialog id).
 
-Home; the shared list page (Caches & Projects, Runtimes, Uninstall,
-Leftovers); Docker and the file browser; Time Machine; confetti and the rest
-of the motion; reduced motion; a parity pass against `docs/features.md` and
-`docs/keys.md`. TUI changes made on `main` meanwhile are brought over.
+Split in four (owner agreed 2026-12-02); only Docker and Home get new mockups.
+
+- **3a** (built 2026-12-02): the native-question fix, no "Reload" menu, and the
+  shared list page (Caches & Projects, Runtimes, Uninstall, Leftovers).
+- **3b**: Docker (one tab per section) and the file browser.
+- **3c**: Time Machine and Home.
+- **3d**: confetti and the rest of the motion; reduced motion; a parity pass
+  against `docs/features.md` and `docs/keys.md` (includes the Explorer's graph:
+  pinned and hideable, as on the lists).
+
+TUI changes made on `main` meanwhile are brought over.
 
 ## Phase 4: CI, release and docs
 

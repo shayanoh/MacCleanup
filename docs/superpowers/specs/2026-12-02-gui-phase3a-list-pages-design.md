@@ -1,6 +1,7 @@
 # GUI phase 3a: the four list pages
 
-Status: approved by the owner on 2026-12-02, including every (proposal).
+Status: approved by the owner on 2026-12-02, including every (proposal); built
+the same day, with the owner's review notes folded into section 6.
 
 Builds on `2026-12-01-gui-design.md` (the GUI design); everything there still
 holds. Marking: **(decided)** is the owner's decision; **(proposal)** is the
