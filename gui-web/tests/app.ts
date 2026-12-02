@@ -66,6 +66,7 @@ export const review = (
 export const command = (n: number) => ({
   tool: "pnpm",
   line: `pnpm store prune ${n}`,
+  program: "/opt/pnpm",
   up_to: 1000,
   warn: null,
   can_force: false,

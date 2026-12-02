@@ -184,3 +184,43 @@ test("To Be Deleted lists items and offers restore, delete and empty", async ({
     { type: "ask_empty_all" },
   ]);
 });
+
+test("a command says which install runs it", async ({ page }) => {
+  await page.goto("/");
+  await push(page, snap({ dialog: review({ commands: [command(1)] }) }));
+  await expect(page.getByRole("dialog")).toContainText("via /opt/pnpm");
+});
+
+test("a run of commands only is not called a move", async ({ page }) => {
+  await page.goto("/");
+  const outcome = (ok: boolean) => ({
+    line: `pnpm store prune ${ok}`,
+    ok,
+    cancelled: false,
+    note: "",
+  });
+  await push(
+    page,
+    snap({
+      dialog: {
+        id: 9,
+        needs_y: false,
+        kind: "finish",
+        moved: 0,
+        emptied: 0,
+        free_before: 1,
+        free_after: 2,
+        failures: 0,
+        first_failure: null,
+        commands: [outcome(true), outcome(false)],
+        can_retry: false,
+      },
+    }),
+  );
+  const dialog = page.getByRole("dialog");
+  await expect(
+    dialog.getByRole("heading", { name: "Commands finished" }),
+  ).toBeVisible();
+  await expect(dialog).toContainText("1 of 2 succeeded");
+  await expect(dialog).not.toContainText("To Be Deleted");
+});

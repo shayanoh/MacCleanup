@@ -13,9 +13,10 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::catalog::CommandSpec;
 use crate::scan::{Node, Row};
 use crate::session::{
-    Change, Consent, Dialog, DialogId, ForeverTarget, ReviewItem, Session, SortBy, cmp_rows,
+    Change, Consent, Dialog, DialogId, ForeverTarget, Review, ReviewItem, Session, SortBy, cmp_rows,
 };
 use crate::usage::Usage;
 
@@ -155,6 +156,9 @@ pub struct NativePrompt {
     pub dialog: u64,
     pub title: String,
     pub body: String,
+    /// What the yes would run or delete. A yes is refused if this no longer
+    /// matches, whatever changed it while the question was open.
+    pub runs: String,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -439,13 +443,19 @@ impl Bridge {
     }
 
     /// The native yes arrived: confirm the dialog if it is still the one asked
-    /// about. The only place `Consent::Explicit` is given.
-    pub fn confirm_after_native(&mut self, dialog: u64) -> Result<(), CommandError> {
+    /// about and would still do the same. The only place `Consent::Explicit`
+    /// is given.
+    pub fn confirm_after_native(&mut self, asked: &NativePrompt) -> Result<(), CommandError> {
         // A job started now would be cut off by the exit.
         if self.session.should_quit {
             return Err(quitting());
         }
-        let id = self.dialog_named(dialog)?;
+        let id = self.dialog_named(asked.dialog)?;
+        if self.native_prompt(id).map(|p| p.runs) != Some(asked.runs.clone()) {
+            return Err(CommandError::Refused(
+                "what would run changed; look at it again".into(),
+            ));
+        }
         if self.session.confirm(id, Consent::Explicit) {
             Ok(())
         } else {
@@ -455,39 +465,57 @@ impl Bridge {
 
     /// Words for the native question when the dialog needs an explicit yes.
     fn native_prompt(&self, id: DialogId) -> Option<NativePrompt> {
-        let (title, body) = match self.session.dialog.as_ref()? {
+        let (title, body, runs) = match self.session.dialog.as_ref()? {
+            Dialog::Review(r) if r.needs_y() && r.commands.is_empty() => (
+                "Move with your password?".to_string(),
+                format!(
+                    "{} item(s) move to “To Be Deleted”. macOS will ask for your password for the ones you cannot move yourself.{}",
+                    r.items.len(),
+                    listing(&r.items)
+                ),
+                will_run(r),
+            ),
             Dialog::Review(r) if r.needs_y() => (
                 "Run these commands?".to_string(),
                 format!(
-                    "{} folder(s) move to “To Be Deleted” and {} command(s) run. Commands cannot be undone.{}",
+                    "{} folder(s) move to “To Be Deleted” and {} command(s) run. Commands cannot be undone.{}{}",
                     r.items.len(),
-                    r.commands.len(),
-                    listing(&r.items)
+                    command_count(r),
+                    listing(&r.items),
+                    command_listing(r)
                 ),
+                will_run(r),
             ),
             Dialog::Irreversible(r) => (
                 "Delete for good?".to_string(),
                 format!(
-                    "{} item(s), {} on disk, are deleted now. This cannot be undone.{}",
+                    "{} item(s), {} on disk, are deleted now. This cannot be undone.{}{}",
                     r.items.len(),
                     crate::fmt::human_size(r.total.disk),
-                    listing(&r.items)
+                    listing(&r.items),
+                    command_listing(r)
                 ),
+                will_run(r),
             ),
-            Dialog::ConfirmForever(target) => (
-                "Delete for good?".to_string(),
-                match target {
-                    ForeverTarget::Item { name, usage, .. } => format!(
+            Dialog::ConfirmForever(target) => match target {
+                ForeverTarget::Item { id, name, usage } => (
+                    "Delete for good?".to_string(),
+                    format!(
                         "{} ({}) in “To Be Deleted” is deleted now. This cannot be undone.",
                         snapshot::clean_text(name),
                         crate::fmt::human_size(usage.disk)
                     ),
-                    ForeverTarget::All { count, usage } => format!(
+                    format!("held {id}"),
+                ),
+                ForeverTarget::All { count, usage } => (
+                    "Delete for good?".to_string(),
+                    format!(
                         "All {count} item(s) in “To Be Deleted” ({}) are deleted now. This cannot be undone.",
                         crate::fmt::human_size(usage.disk)
                     ),
-                },
-            ),
+                    format!("all {count}"),
+                ),
+            },
             Dialog::QuitWarning(w) => (
                 "Quit and leave items waiting?".to_string(),
                 format!(
@@ -495,6 +523,7 @@ impl Bridge {
                     w.count,
                     crate::fmt::human_size(w.usage.disk)
                 ),
+                "quit".to_string(),
             ),
             _ => return None,
         };
@@ -502,6 +531,7 @@ impl Bridge {
             dialog: id.raw(),
             title,
             body,
+            runs,
         })
     }
 
@@ -751,6 +781,8 @@ fn parse_id(id: &str) -> Result<(u64, usize), CommandError> {
 
 /// Paths named in the native question: it is the one list the page cannot fake.
 const PROMPT_PATHS: usize = 8;
+/// Command lines named there; the rest are only counted.
+const PROMPT_COMMANDS: usize = 20;
 
 fn listing(items: &[ReviewItem]) -> String {
     let mut text = String::from("\n");
@@ -764,6 +796,56 @@ fn listing(items: &[ReviewItem]) -> String {
     text
 }
 
+/// Every command a review would run, in its forced form if chosen, with the
+/// ones grouped under one row; `true` marks a forced one.
+fn effective_commands(r: &Review) -> impl Iterator<Item = (bool, CommandSpec)> + '_ {
+    r.commands.iter().flat_map(|c| {
+        std::iter::once((c.force, c.effective_spec()))
+            .chain(c.group.iter().map(|(_, spec)| (false, spec.clone())))
+    })
+}
+
+fn command_count(r: &Review) -> usize {
+    effective_commands(r).count()
+}
+
+/// One line per command with the install that runs it. Forced ones come first
+/// and say so at the start, so neither a cut list nor a long line hides them.
+fn command_listing(r: &Review) -> String {
+    let mut commands: Vec<(bool, CommandSpec)> = effective_commands(r).collect();
+    if commands.is_empty() {
+        return String::new();
+    }
+    commands.sort_by_key(|(forced, _)| !forced);
+    let mut text = String::from("\n");
+    for (forced, spec) in commands.iter().take(PROMPT_COMMANDS) {
+        text.push('\n');
+        if *forced {
+            text.push_str("[--force] ");
+        }
+        text.push_str(&snapshot::clean_text(&format!(
+            "{}  via {}",
+            spec.display(),
+            spec.program
+        )));
+    }
+    if let Some(rest) = commands.get(PROMPT_COMMANDS..).filter(|r| !r.is_empty()) {
+        let forced = rest.iter().filter(|(f, _)| *f).count();
+        text.push_str(&format!(
+            "\nand {} more ({forced} of them forced)",
+            rest.len()
+        ));
+    }
+    text
+}
+
+/// What a yes to this review would do, with no figure that fills in later.
+fn will_run(r: &Review) -> String {
+    let items: Vec<&std::path::Path> = r.items.iter().map(|i| i.path.as_path()).collect();
+    let commands: Vec<(bool, CommandSpec)> = effective_commands(r).collect();
+    format!("{items:?} {commands:?}")
+}
+
 fn quitting() -> CommandError {
     CommandError::Refused("the app is quitting".into())
 }
@@ -771,7 +853,10 @@ fn quitting() -> CommandError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::command::FakeRunner;
+    use crate::scan::Space;
     use crate::session::MarkState;
+    use crate::session::ReviewCommand;
     use crate::testutil::session;
 
     fn bridge(files: &[&str]) -> (tempfile::TempDir, PathBuf, Bridge) {
@@ -937,8 +1022,8 @@ mod tests {
         let review = b.snapshot().dialog.unwrap().id;
         b.handle(Command::ToIrreversible { dialog: review })
             .unwrap();
-        let id = b.snapshot().dialog.unwrap().id;
-        b.confirm_after_native(id).unwrap();
+        let p = ask(&mut b);
+        b.confirm_after_native(&p).unwrap();
         // The move ran (a job now holds the dialog or it already finished).
         for _ in 0..200 {
             b.snapshot();
@@ -958,12 +1043,12 @@ mod tests {
         let review = b.snapshot().dialog.unwrap().id;
         b.handle(Command::ToIrreversible { dialog: review })
             .unwrap();
-        let asked = b.snapshot().dialog.unwrap().id;
+        let asked = ask(&mut b);
         // The dialog is replaced while the native question is open.
         b.handle(Command::Cancel).unwrap();
         b.handle(Command::OpenReview).unwrap();
         assert_eq!(
-            b.confirm_after_native(asked),
+            b.confirm_after_native(&asked),
             Err(CommandError::StaleDialog)
         );
         assert!(home.join("a.txt").exists());
@@ -1009,9 +1094,11 @@ mod tests {
         let d = b.snapshot().dialog.expect("quit warning");
         assert!(matches!(d.body, DialogBody::QuitWarning { .. }));
         let r = b.handle(Command::Confirm { dialog: d.id });
-        assert!(matches!(r, Ok(Outcome::AskNative(_))), "{r:?}");
+        let Ok(Outcome::AskNative(p)) = r else {
+            panic!("{r:?}");
+        };
         assert!(!b.session.should_quit);
-        b.confirm_after_native(d.id).unwrap();
+        b.confirm_after_native(&p).unwrap();
         assert!(b.session.should_quit);
     }
 
@@ -1047,6 +1134,201 @@ mod tests {
         again.sort();
         keys.sort();
         assert_eq!(again, keys);
+    }
+
+    fn spec(program: &str, args: &[&str]) -> CommandSpec {
+        CommandSpec::new(program, args)
+    }
+
+    fn forcible(program: &str, n: usize) -> ReviewCommand {
+        let mut s = spec(program, &["cache", "clean", &n.to_string()]);
+        s.force_args = vec!["--force".to_string()];
+        let mut c = review_command(s);
+        c.can_force = true;
+        c
+    }
+
+    fn review_command(s: CommandSpec) -> ReviewCommand {
+        ReviewCommand {
+            id: s.display(),
+            tool: "tool".into(),
+            line: s.display(),
+            spec: s,
+            up_to: 0,
+            path: PathBuf::from("/nowhere"),
+            can_force: false,
+            force: false,
+            group: Vec::new(),
+            warn: None,
+        }
+    }
+
+    /// A review dialog holding exactly these, with a runner that runs nothing.
+    fn command_review(b: &mut Bridge, items: Vec<ReviewItem>, commands: Vec<ReviewCommand>) {
+        b.session.runner = Arc::new(FakeRunner::new(&[]));
+        b.session.open_dialog(Dialog::Review(Review {
+            items,
+            commands,
+            total: Usage::default(),
+            space_ready: false,
+            space: Space::default(),
+            problems: Vec::new(),
+        }));
+    }
+
+    /// Show the commands, say yes in the page, and take the native question.
+    fn ask(b: &mut Bridge) -> NativePrompt {
+        let dialog = b.snapshot().dialog.unwrap().id;
+        b.handle(Command::CommandsShown { dialog }).unwrap();
+        match b.handle(Command::Confirm { dialog }) {
+            Ok(Outcome::AskNative(p)) => p,
+            other => panic!("no question: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_question_names_each_command_and_its_program() {
+        let (_d, _home, mut b) = bridge(&["a.txt"]);
+        let commands =
+            ["/a/bin/pnpm", "/b/bin/pnpm"].map(|p| review_command(spec(p, &["store", "prune"])));
+        command_review(&mut b, Vec::new(), commands.into());
+        let p = ask(&mut b);
+        assert!(
+            p.body.contains("pnpm store prune  via /a/bin/pnpm"),
+            "{}",
+            p.body
+        );
+        assert!(
+            p.body.contains("pnpm store prune  via /b/bin/pnpm"),
+            "{}",
+            p.body
+        );
+        assert_eq!(p.title, "Run these commands?");
+    }
+
+    #[test]
+    fn forced_commands_come_first_and_a_cut_list_counts_them() {
+        let (_d, _home, mut b) = bridge(&["a.txt"]);
+        let mut commands: Vec<_> = (0..25).map(|n| forcible("/bin/uv", n)).collect();
+        for c in commands.iter_mut().skip(22) {
+            c.force = true;
+        }
+        command_review(&mut b, Vec::new(), commands);
+        let p = ask(&mut b);
+        let first = p.body.lines().find(|l| l.contains(" via ")).unwrap();
+        assert!(first.starts_with("[--force] "), "{}", p.body);
+        assert_eq!(p.body.lines().filter(|l| l.contains(" via ")).count(), 20);
+        assert!(
+            p.body.contains("and 5 more (0 of them forced)"),
+            "{}",
+            p.body
+        );
+
+        let mut commands: Vec<_> = (0..25).map(|n| forcible("/bin/uv", n)).collect();
+        for c in &mut commands {
+            c.force = true;
+        }
+        command_review(&mut b, Vec::new(), commands);
+        let p = ask(&mut b);
+        assert!(
+            p.body.contains("and 5 more (5 of them forced)"),
+            "{}",
+            p.body
+        );
+    }
+
+    #[test]
+    fn commands_grouped_under_one_row_are_each_named_and_counted() {
+        let (_d, _home, mut b) = bridge(&["a.txt"]);
+        let mut c = review_command(spec("/bin/docker", &["builder", "prune", "one"]));
+        c.group = vec![(
+            "two".into(),
+            spec("/bin/docker", &["builder", "prune", "two"]),
+        )];
+        command_review(&mut b, Vec::new(), vec![c]);
+        let p = ask(&mut b);
+        assert!(
+            p.body.contains("builder prune two  via /bin/docker"),
+            "{}",
+            p.body
+        );
+        assert!(p.body.contains("2 command(s) run"), "{}", p.body);
+    }
+
+    #[test]
+    fn a_yes_is_refused_when_force_changed_while_it_was_asked() {
+        let (_d, _home, mut b) = bridge(&["a.txt"]);
+        command_review(&mut b, Vec::new(), vec![forcible("/bin/uv", 1)]);
+        let p = ask(&mut b);
+        b.handle(Command::ToggleForce).unwrap();
+        // Without this the commands-shown gate would refuse on its own.
+        b.handle(Command::CommandsShown { dialog: p.dialog })
+            .unwrap();
+        assert!(matches!(
+            b.confirm_after_native(&p),
+            Err(CommandError::Refused(_))
+        ));
+        assert!(b.session.cmd_job.is_none() && b.session.job.is_none());
+        assert!(matches!(b.session.dialog, Some(Dialog::Review(_))));
+    }
+
+    #[test]
+    fn an_unchanged_question_confirms_even_after_figures_fill_in() {
+        let (_d, _home, mut b) = bridge(&["a.txt"]);
+        command_review(&mut b, Vec::new(), vec![forcible("/bin/uv", 1)]);
+        let p = ask(&mut b);
+        if let Some(Dialog::Review(r)) = &mut b.session.dialog {
+            r.space_ready = true;
+            r.total = Usage::new(5, 5);
+        }
+        b.snapshot();
+        assert_eq!(b.confirm_after_native(&p), Ok(()));
+    }
+
+    #[test]
+    fn a_password_only_review_is_not_called_a_command_review() {
+        let (_d, home, mut b) = bridge(&["a.txt"]);
+        let item = ReviewItem {
+            path: home.join("a.txt"),
+            usage: Usage::new(1, 1),
+            safety: crate::safety::Safety::Caution,
+            needs_admin: true,
+        };
+        command_review(&mut b, vec![item], Vec::new());
+        let p = ask(&mut b);
+        assert_eq!(p.title, "Move with your password?");
+        assert!(!p.body.contains("command"), "{}", p.body);
+    }
+
+    #[test]
+    fn the_irreversible_question_lists_the_commands_too() {
+        let (_d, _home, mut b) = bridge(&["a.txt"]);
+        command_review(&mut b, Vec::new(), vec![forcible("/bin/uv", 7)]);
+        let dialog = b.snapshot().dialog.unwrap().id;
+        b.handle(Command::CommandsShown { dialog }).unwrap();
+        b.handle(Command::ToIrreversible { dialog }).unwrap();
+        let p = ask(&mut b);
+        assert!(
+            p.body.contains("uv cache clean 7  via /bin/uv"),
+            "{}",
+            p.body
+        );
+    }
+
+    #[test]
+    fn bidi_in_a_program_path_is_cleaned_in_the_question() {
+        let (_d, _home, mut b) = bridge(&["a.txt"]);
+        let c = review_command(spec("/bin/\u{202e}uv", &["cache", "clean"]));
+        command_review(&mut b, Vec::new(), vec![c]);
+        let p = ask(&mut b);
+        assert!(!p.body.contains('\u{202e}'), "{:?}", p.body);
+        assert_eq!(
+            b.snapshot().dialog.map(|d| match d.body {
+                DialogBody::Review(r) => r.commands[0].program.contains('\u{202e}'),
+                _ => true,
+            }),
+            Some(false)
+        );
     }
 
     #[test]
@@ -1094,10 +1376,11 @@ mod tests {
         let review = b.snapshot().dialog.unwrap().id;
         b.handle(Command::ToIrreversible { dialog: review })
             .unwrap();
-        let id = b.snapshot().dialog.unwrap().id;
+        let p = ask(&mut b);
+        let id = p.dialog;
         b.session.should_quit = true;
         assert!(matches!(
-            b.confirm_after_native(id),
+            b.confirm_after_native(&p),
             Err(CommandError::Refused(_))
         ));
         assert!(matches!(

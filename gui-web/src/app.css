@@ -1063,6 +1063,7 @@ button {
 }
 .sheet .cmdbox p {
   margin: 4px 0 0;
+  overflow-wrap: anywhere;
   color: var(--muted);
   font-size: 12.5px;
 }

@@ -50,6 +50,7 @@ export interface ReviewView {
   commands: {
     tool: string;
     line: string;
+    program: string;
     up_to: number;
     warn: string | null;
     can_force: boolean;

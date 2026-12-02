@@ -64,7 +64,7 @@ pub fn dispatch(shared: &Shared, asker: &dyn Asker, command: Command) -> Result<
         .bridge
         .lock()
         .map_err(|_| lock_err())?
-        .confirm_after_native(prompt.dialog)
+        .confirm_after_native(&prompt)
         .map_err(|e| e.to_string())
 }
 

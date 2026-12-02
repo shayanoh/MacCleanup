@@ -129,7 +129,7 @@
           {#each review.commands as c, i (i)}
             <div class="cmdbox">
               <code>{c.line}</code>
-              <p>{c.tool}: frees up to {humanSize(c.up_to)}.</p>
+              <p>{c.tool}: frees up to {humanSize(c.up_to)}, via {c.program}</p>
               {#if c.warn}<p class="warnline">{c.warn}</p>{/if}
             </div>
           {/each}
@@ -223,16 +223,22 @@
         </button>
       </footer>
     {:else if dialog.kind === "finish"}
+      {@const only =
+        !dialog.emptied && !dialog.moved && dialog.commands.length > 0}
       <header>
         <h2>
-          {dialog.emptied
-            ? `Deleted ${humanSize(dialog.emptied)}`
-            : `Moved ${humanSize(dialog.moved)}`}
+          {only
+            ? "Commands finished"
+            : dialog.emptied
+              ? `Deleted ${humanSize(dialog.emptied)}`
+              : `Moved ${humanSize(dialog.moved)}`}
         </h2>
         <p class="sub">
-          {dialog.emptied
-            ? "Gone for good."
-            : "It is in “To Be Deleted”. Nothing is erased yet."}
+          {only
+            ? `${dialog.commands.filter((c) => c.ok).length} of ${dialog.commands.length} succeeded`
+            : dialog.emptied
+              ? "Gone for good."
+              : "It is in “To Be Deleted”. Nothing is erased yet."}
         </p>
       </header>
       <div class="body">

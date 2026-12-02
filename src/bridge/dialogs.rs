@@ -97,6 +97,8 @@ pub struct ReviewItemView {
 pub struct CommandView {
     pub tool: String,
     pub line: String,
+    /// The install that runs it: two can show the same line.
+    pub program: String,
     pub up_to: u64,
     pub warn: Option<String>,
     pub can_force: bool,
@@ -140,6 +142,7 @@ fn review_view(r: &Review, session: &Session) -> ReviewView {
             .map(|c| CommandView {
                 tool: clean_text(&c.tool),
                 line: clean_text(&c.line),
+                program: clean_text(&c.spec.program),
                 up_to: c.up_to,
                 warn: c.warn.as_deref().map(clean_text),
                 can_force: c.can_force,
