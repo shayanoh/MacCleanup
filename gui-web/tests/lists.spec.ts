@@ -723,5 +723,5 @@ test("a tab shows the details of the row it has selected", async ({ page }) => {
   await page.getByRole("button", { name: "Details of cache" }).click();
   // Back again: the bridge still has the row of the other tab.
   await push(page, { ...tabbed("projects"), seq: 4 });
-  await expect.poll(async () => (await sent(page)).at(-1)).toEqual(first);
+  await expect.poll(async () => (await sent(page))?.at(-1)).toEqual(first);
 });
