@@ -73,6 +73,14 @@ impl Glyphs {
     pub fn star(&self) -> &'static str {
         self.pick("★", "*")
     }
+    /// Home's disk bar, one glyph per slice: your folder, the part of it
+    /// snapshots also hold, everything else, free.
+    pub fn slices(&self) -> [&'static str; 4] {
+        match self.mode {
+            GlyphMode::Nerd => ["█", "▓", "▒", "░"],
+            GlyphMode::Ascii => ["#", "%", "=", "."],
+        }
+    }
     pub fn dot(&self) -> &'static str {
         self.pick("·", "|")
     }

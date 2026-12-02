@@ -255,6 +255,17 @@ if os.environ.get("DUMP"):
     print("=== EXPLORER (treemap) ==="); print(screen.text())
     send(b"t"); send(b"t"); pump(0.3)
 
+step("home: Enter opens the folder under the cursor, h goes back out")
+send(b"1")
+wait_for("Biggest folders")
+send(b"\r")
+wait_for("marked: 0 items")
+wait_gone("Biggest folders")
+send(b"h")
+wait_for("note.txt")
+send(b"\x1b[H")
+pump(0.4)
+
 step("mark proj and open the review dialog")
 send(b" ")
 wait_for("marked: 1 items")

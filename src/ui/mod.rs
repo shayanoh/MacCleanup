@@ -212,6 +212,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     app.layout.list_top = 0;
     app.layout.list_rows = 0;
     app.graph_hits.clear();
+    app.home_hits.clear();
     app.graph_tips.clear();
     app.layout.review_rows = match &app.dialog {
         Some(crate::app::Dialog::Review(r)) => dialogs::review_layout(area, r).body_rows,
@@ -313,8 +314,9 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
     } else {
         match app.screen {
             Screen::Home => &[
+                "enter open",
                 "2 explorer",
-                "8 ToBeDeleted",
+                "9 ToBeDeleted",
                 "r/R rescan",
                 "tab menu",
                 "q quit",

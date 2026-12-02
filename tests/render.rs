@@ -176,6 +176,52 @@ fn home_shows_free_space_and_pending() {
 }
 
 #[test]
+fn home_splits_the_disk_and_names_the_slices() {
+    let mut e = make_app(FILES, GlyphMode::Nerd);
+    let text = render(&mut e.app, 120, 30);
+    for words in ["your folder", "everything else", "free", "Biggest folders"] {
+        assert!(text.contains(words), "{words}:\n{text}");
+    }
+    assert!(!text.contains("ToBeDeleted holds"), "{text}");
+}
+
+#[test]
+fn home_reminds_of_what_to_be_deleted_holds() {
+    let mut e = make_app(FILES, GlyphMode::Nerd);
+    e.app
+        .accounting
+        .record_soft_delete(maccleanup::usage::Usage::new(5000, 8192));
+    let text = render(&mut e.app, 120, 30);
+    assert!(text.contains("ToBeDeleted holds 8.2 KB"), "{text}");
+}
+
+#[test]
+fn home_in_ascii_draws_the_bar_with_its_own_glyphs() {
+    let mut e = make_app(FILES, GlyphMode::Ascii);
+    let text = render(&mut e.app, 120, 30);
+    assert!(text.is_ascii(), "{text}");
+    let bar = text
+        .lines()
+        .find(|l| l.matches('.').count() > 10 && l.contains('#') || l.matches('=').count() > 10)
+        .unwrap_or_else(|| panic!("no split bar:\n{text}"));
+    assert!(bar.contains('.'), "{bar}");
+    assert!(text.contains("# your folder"), "{text}");
+    assert!(text.contains(". free"), "{text}");
+}
+
+#[test]
+fn a_short_home_keeps_the_reminder_and_the_warning() {
+    let mut e = make_app(FILES, GlyphMode::Nerd);
+    e.app.fda_missing = true;
+    e.app
+        .accounting
+        .record_soft_delete(maccleanup::usage::Usage::new(5000, 8192));
+    let text = render(&mut e.app, ui::MIN_WIDTH, ui::MIN_HEIGHT);
+    assert!(text.contains("ToBeDeleted holds"), "{text}");
+    assert!(text.contains("Full Disk Access"), "{text}");
+}
+
+#[test]
 fn home_lists_biggest_folders() {
     let mut e = make_app(FILES, GlyphMode::Nerd);
     let text = render(&mut e.app, 100, 30);

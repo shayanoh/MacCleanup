@@ -13,7 +13,6 @@ use crate::scan::{Node, Row, Scanner, Space, chain_to, file_space};
 use crate::softdelete::Holding;
 use crate::targets::{Line, TRow};
 use crate::usage::Usage;
-use crate::volume;
 
 mod dockerpage;
 pub use crate::session::*;
@@ -33,6 +32,8 @@ impl std::ops::DerefMut for App {
     }
 }
 
+mod homepage;
+pub use homepage::HomeRow;
 mod snappage;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -267,7 +268,10 @@ pub struct App {
     pub held_offset: usize,
     /// `free_now` glided toward, for the animated gauge.
     pub free_shown: Smooth,
-    pub total_space: u64,
+    /// What Home's cursor is on (`None`: the first row).
+    pub home_sel: Option<HomeRow>,
+    /// Home's rows in drawn order, written by the UI every frame.
+    pub home_hits: Vec<(Rect, HomeRow)>,
     pub layout: UiLayout,
     /// First item of the review list that is shown (the list scrolls).
     pub review_scroll: usize,
@@ -330,7 +334,6 @@ impl App {
         let mut session = Session::new(scanner, Arc::clone(&root), policy, holding, accounting);
         session.blocker_hint = " (m marks them)";
         let free_now = session.free_now;
-        let total_space = volume::total_space(&root.path).unwrap_or(0);
         let mut app = App {
             session,
             screen: Screen::Home,
@@ -352,7 +355,8 @@ impl App {
             held_cursor: 0,
             held_offset: 0,
             free_shown: Smooth::new(free_now as f64),
-            total_space,
+            home_sel: None,
+            home_hits: Vec::new(),
             layout: UiLayout::default(),
             graph_hits: Vec::new(),
             graph_tips: Vec::new(),
@@ -990,6 +994,7 @@ impl App {
                 self.held_cursor = step(self.held_cursor, delta, self.held.len());
                 self.ensure_visible();
             }
+            (_, Screen::Home) => self.home_move(delta),
             (_, Screen::Docker) => self.docker_move(delta),
             (_, Screen::Snapshots) => self.snap_move(delta),
             (_, Screen::DockerFiles) => self.browse_move(delta),
@@ -998,7 +1003,6 @@ impl App {
                 self.ensure_visible();
                 self.request_holders();
             }
-            _ => {}
         }
     }
 
@@ -1076,6 +1080,10 @@ impl App {
     fn enter(&mut self) {
         if self.focus == Focus::Sidebar {
             self.focus = Focus::Main;
+            return;
+        }
+        if self.screen == Screen::Home {
+            self.home_into();
             return;
         }
         if self.on_targets() {
@@ -1248,6 +1256,12 @@ impl App {
         let inside = |r: Rect| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
         if let Some(&(_, key)) = self.graph_hits.iter().find(|(r, _)| inside(*r)) {
             self.select_from_graph(key);
+        } else if self.screen == Screen::Home
+            && let Some((_, row)) = self.home_hits.iter().find(|(r, _)| inside(*r))
+        {
+            let row = row.clone();
+            self.focus = Focus::Main;
+            self.open_home_row(row);
         } else if inside(l.sidebar) {
             if y <= l.sidebar.y {
                 return;

@@ -14,6 +14,7 @@ Press `1` to `9` to open a page; `Tab` switches between the menu and the list.
 | `[` / `]` | Grow / shrink the graph panel |
 | `r` / `R` | Rescan the folder you are viewing / rescan everything (refused while a scan is running; on the ToBeDeleted screen `r` is restore) |
 | `s` | Cycle sort in header order: name, size, on-disk size (the default), frees, modified. The sorted column is white with an arrow in the header |
+| `j` / `k`, `Enter` or `l`, one click (Home) | Choose a folder or reminder; open it |
 | `Tab` | Switch focus between the menu and the list (the menu has focus at startup: `j`/`k` choose a screen, `Enter` opens it) |
 | `1` to `9` | Open the page at that position in the menu (the number is shown beside each entry; a planned page says it is coming) |
 | `h` / `l` (Caches & Projects, Runtimes, Uninstall, Leftovers, Docker) | Fold / open the group; `l` or `Enter` on a row shows it in the Explorer |
