@@ -418,32 +418,53 @@ impl Session {
             })
             .filter_map(|r| r.row.node.clone())
             .collect();
-        // Which section each marked folder belongs to (by the rows it covers).
-        let (mut projects, mut tools) = (Vec::new(), Vec::new());
-        for n in &nodes {
-            let section = self
-                .targets
-                .groups
-                .iter()
-                .find(|g| {
-                    g.rows
-                        .iter()
-                        .any(|r| r.row.path.starts_with(&n.path) || n.path.starts_with(&r.row.path))
-                })
-                .map(|g| g.section);
-            match section {
-                Some(SectionKind::Projects) => projects.push(Arc::clone(n)),
-                Some(_) => tools.push(Arc::clone(n)),
-                None => {}
-            }
-        }
         JointInputs {
-            projects,
-            tools,
+            sections: SectionKind::ALL.map(|kind| self.section_marks(kind)),
             nodes,
             files,
             tool_nodes,
         }
+    }
+
+    /// What the marks take from one section: every marked path that is a row
+    /// of it or lies inside one, and every row of it inside a marked folder
+    /// (the row, not the folder above). Outermost only.
+    fn section_marks(&self, kind: SectionKind) -> Picked {
+        let mut found: BTreeMap<PathBuf, Usage> = BTreeMap::new();
+        if !self.marks.is_empty() {
+            let rows = self
+                .targets
+                .groups
+                .iter()
+                .filter(|g| g.section == kind)
+                .flat_map(|g| g.rows.iter());
+            for r in rows {
+                let row = Usage::new(r.row.size, r.row.disk);
+                for (p, u) in &self.marks {
+                    if *p == r.row.path {
+                        found.insert(p.clone(), row);
+                    } else if p.starts_with(&r.row.path) {
+                        found.insert(p.clone(), *u);
+                    } else if r.row.path.starts_with(p) {
+                        found.insert(r.row.path.clone(), row);
+                    }
+                }
+            }
+        }
+        // Sorted by path, so a folder comes before what is inside it.
+        let mut outer: Vec<PathBuf> = Vec::new();
+        let mut picked = Picked::default();
+        for (p, u) in found {
+            if outer.iter().any(|o| p.starts_with(o)) {
+                continue;
+            }
+            outer.push(p.clone());
+            match locate(&self.root, &p) {
+                Some(n) => picked.nodes.push(n),
+                None => picked.files.push((p, u)),
+            }
+        }
+        picked
     }
 
     /// What deleting everything marked frees, as a set; `None` while it is
@@ -460,10 +481,8 @@ impl Session {
         if self.set_space.pending {
             return None;
         }
-        self.set_space.value.map(|j| match section {
-            SectionKind::Projects => j.projects.frees_all(),
-            _ => j.tools.frees_all(),
-        })
+        let at = SectionKind::ALL.iter().position(|k| *k == section)?;
+        self.set_space.value.map(|j| j.sections[at].frees_all())
     }
 
     /// What the marked tool commands might add on top (an upper bound).
@@ -581,39 +600,57 @@ impl Session {
 }
 
 /// Move `pos` by `delta` within `0..len` (len 0 stays 0), without overflow.
-/// The folders and files whose space is worked out together.
+/// Marked things to measure together: scanned folders, and what lies outside
+/// the scan tree.
+#[derive(Default)]
+struct Picked {
+    nodes: Vec<Arc<Node>>,
+    files: Vec<(PathBuf, Usage)>,
+}
+
 struct JointInputs {
-    /// The marked folders in each section (other marks belong to neither).
-    projects: Vec<Arc<Node>>,
-    tools: Vec<Arc<Node>>,
+    sections: [Picked; SectionKind::ALL.len()],
     nodes: Vec<Arc<Node>>,
     files: Vec<(PathBuf, Usage)>,
     tool_nodes: Vec<Arc<Node>>,
 }
 
+/// Add what lies outside the scan. A folder there counts as the size it was
+/// measured at: asking the file system would give the folder entry alone.
+fn add_outside(mut sp: Space, files: &[(PathBuf, Usage)]) -> Space {
+    for (f, usage) in files {
+        let measured = Space {
+            footprint: usage.disk,
+            frees_now: usage.disk,
+            ..Space::default()
+        };
+        sp = sp
+            + if f.is_dir() {
+                measured
+            } else {
+                file_space(f).unwrap_or(measured)
+            };
+    }
+    sp
+}
+
 fn joint_of(view: &crate::scan::SpaceView, inputs: JointInputs) -> JointSpace {
-    let add_files = |mut sp: Space| {
-        for (f, usage) in &inputs.files {
-            sp = sp
-                + file_space(f).unwrap_or(Space {
-                    footprint: usage.disk,
-                    frees_now: usage.disk,
-                    ..Space::default()
-                });
+    let base = add_outside(view.space_of_set(&inputs.nodes), &inputs.files);
+    // An empty section costs nothing: no pass over the clone tables.
+    let sections = inputs.sections.map(|p| {
+        if p.nodes.is_empty() && p.files.is_empty() {
+            Space::default()
+        } else {
+            add_outside(view.space_of_set(&p.nodes), &p.files)
         }
-        sp
-    };
-    let base = add_files(view.space_of_set(&inputs.nodes));
-    let projects = view.space_of_set(&inputs.projects);
-    let tools = view.space_of_set(&inputs.tools);
+    });
     let mut all = inputs.nodes.clone();
     all.extend(inputs.tool_nodes.iter().cloned());
-    let with_tools = add_files(view.space_of_set(&outermost(all)));
+    let with_tools = add_outside(view.space_of_set(&outermost(all)), &inputs.files);
     JointSpace {
         base,
         with_tools,
-        projects,
-        tools,
+        sections,
     }
 }
 
@@ -759,5 +796,82 @@ mod tests {
         s.marks.clear();
         s.toggle_target(&row_key(&s, 1, 0), Page::Caches);
         assert_eq!(s.marks.keys().collect::<Vec<_>>(), [&home.join("B")]);
+    }
+
+    fn settle(s: &mut Session) {
+        for _ in 0..4000 {
+            s.set_space.poll();
+            if !s.set_space.pending {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the space figures did not arrive");
+    }
+
+    fn section(kind: SectionKind, title: &str, rows: Vec<TRow>) -> Group {
+        Group {
+            section: kind,
+            ..group(title, rows)
+        }
+    }
+
+    /// What one folder of the sandbox frees on its own.
+    fn alone(s: &mut Session, path: &Path) -> u64 {
+        s.marks.clear();
+        s.insert_mark(path.to_path_buf(), Usage::new(1, 1));
+        s.marks_changed();
+        settle(s);
+        let frees = s.joint_frees().unwrap();
+        s.marks.clear();
+        frees
+    }
+
+    #[test]
+    fn each_section_counts_only_its_own_marks() {
+        let (_dir, home, mut s) = session(&["a/f", "a/g", "b/f"]);
+        let (a, b) = (home.join("a"), home.join("b"));
+        let (a_disk, b_disk) = (alone(&mut s, &a), alone(&mut s, &b));
+        assert!(a_disk > b_disk && b_disk > 0);
+        s.targets.groups = vec![
+            section(SectionKind::NodeVersions, "node", vec![folder_row(&a)]),
+            section(SectionKind::UvTools, "uv", vec![folder_row(&b)]),
+        ];
+        s.insert_mark(a, Usage::new(1, 1));
+        s.insert_mark(b, Usage::new(1, 1));
+        s.marks_changed();
+        settle(&mut s);
+        assert_eq!(s.section_frees(SectionKind::NodeVersions), Some(a_disk));
+        assert_eq!(s.section_frees(SectionKind::UvTools), Some(b_disk));
+        assert_eq!(s.section_frees(SectionKind::Projects), Some(0));
+    }
+
+    #[test]
+    fn a_marked_parent_counts_only_the_rows_under_it() {
+        let (_dir, home, mut s) = session(&["x/a/f", "x/other/f", "x/other/g"]);
+        let inner = home.join("x/a");
+        let a_disk = alone(&mut s, &inner);
+        s.targets.groups = vec![section(SectionKind::Tools, "t", vec![folder_row(&inner)])];
+        s.insert_mark(home.join("x"), Usage::new(1, 1));
+        s.marks_changed();
+        settle(&mut s);
+        assert_eq!(s.section_frees(SectionKind::Tools), Some(a_disk));
+        assert!(s.joint_frees().unwrap() > a_disk);
+    }
+
+    #[test]
+    fn a_marked_folder_outside_the_scan_counts_its_row_size() {
+        let (_dir, _home, mut s) = session(&["a.txt"]);
+        let outside = tempfile::tempdir().unwrap();
+        let app = outside.path().join("App.app");
+        std::fs::create_dir(&app).unwrap();
+        let mut row = folder_row(&app);
+        row.row.disk = 1_000_000;
+        s.targets.groups = vec![section(SectionKind::Apps, "App", vec![row])];
+        s.insert_mark(app, Usage::new(900_000, 1_000_000));
+        s.marks_changed();
+        settle(&mut s);
+        assert_eq!(s.section_frees(SectionKind::Apps), Some(1_000_000));
+        assert_eq!(s.joint_frees(), Some(1_000_000));
     }
 }

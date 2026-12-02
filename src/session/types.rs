@@ -1,5 +1,6 @@
 //! Plain data both front ends show.
 
+use crate::targets::SectionKind;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -291,10 +292,9 @@ pub struct JointSpace {
     pub base: Space,
     /// The same plus the folders behind marked tool commands.
     pub with_tools: Space,
-    /// Just the marked folders that belong to the Projects section.
-    pub projects: Space,
-    /// Just the marked folders that belong to the Tools & Caches section.
-    pub tools: Space,
+    /// What the marks take from each list section on its own, indexed by the
+    /// section's place in [`SectionKind::ALL`].
+    pub sections: [Space; SectionKind::ALL.len()],
 }
 
 /// The order the explorer (and every screen like it) puts rows in: biggest

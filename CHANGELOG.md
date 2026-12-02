@@ -14,6 +14,8 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Fixed
 
+- Each section of the cleanup lists now shows what its own marks free (Runtimes, Uninstall and Leftovers sections used to show one combined figure).
+- A marked folder outside your home folder (an app in `/Applications`) now counts with its measured size in the "frees" totals and the review, not as the folder entry alone.
 - Desktop app: the right-click menu no longer offers "Reload" (text fields keep their own menu).
 - Desktop app: the macOS confirmation now lists every command (and the install that runs it, forced ones first), refuses a yes if what would run changed while it was open, and a finished run of commands is no longer called a move.
 - Building from source no longer shows Cargo's warning about a redundant `homepage` field.
