@@ -201,8 +201,14 @@ test("a filter typed just before leaving a folder is not sent to the next", asyn
 }) => {
   await page.goto("/");
   await page.getByLabel("Filter").fill("dev");
-  await row(page, "Developer").dblclick();
+  // Without Playwright's waits before a click, which in WebKit outlast the
+  // filter's 150 ms delay: the text is then rightly sent before the folder is
+  // left.
+  await row(page, "Developer").dispatchEvent("dblclick");
   await page.waitForTimeout(300);
+  expect(await sent(page)).toContainEqual(
+    expect.objectContaining({ type: "open_folder" }),
+  );
   expect(await sent(page)).not.toContainEqual({
     type: "set_filter",
     text: "dev",
