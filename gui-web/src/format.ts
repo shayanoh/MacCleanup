@@ -14,13 +14,17 @@ export function humanSize(bytes: number): string {
 export const maybeSize = (bytes: number | null) =>
   bytes === null ? "…" : humanSize(bytes);
 
+// One formatter: `toLocaleDateString` builds a new one on every call.
+const day = new Intl.DateTimeFormat(undefined, {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+});
+
 export function date(seconds: number): string {
-  if (seconds <= 0) return "";
-  return new Date(seconds * 1000).toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
+  // Beyond what a Date holds, `format` throws.
+  if (!(seconds > 0 && seconds < 8.64e12)) return "";
+  return day.format(seconds * 1000);
 }
 
 export const count = (n: number, word: string) =>

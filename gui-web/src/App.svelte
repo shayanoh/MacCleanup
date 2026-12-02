@@ -7,17 +7,20 @@
   import Icon from "./Icon.svelte";
   import List from "./List.svelte";
   import type { IconName } from "./icons";
+  import { share } from "./share";
   import { applyTheme, getTheme, setTheme, type Theme } from "./theme";
   import type { Transport } from "./transport";
   import type { Command, PageName, Snapshot } from "./types";
 
   let { transport }: { transport: Transport } = $props();
-  let snapshot = $state<Snapshot | null>(null);
+  // Raw: a snapshot is replaced, never edited, and proxying thousands of rows
+  // ten times a second kept clicks waiting.
+  let snapshot = $state.raw<Snapshot | null>(null);
   let error = $state<string | null>(null);
   let theme = $state<Theme>(getTheme());
   applyTheme(getTheme());
 
-  onMount(() => transport.subscribe((s) => (snapshot = s)));
+  onMount(() => transport.subscribe((s) => (snapshot = share(snapshot, s))));
 
   async function send(command: Command) {
     error = null;

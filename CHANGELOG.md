@@ -17,6 +17,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Fixed
 
+- GUI: clicks no longer wait while a scan runs (long lists made the page redraw for longer than the time between updates), and a click on a row that has since moved in the Explorer reaches that row instead of saying it is not in the last list.
 - Each section of the cleanup lists now shows what its own marks free (Runtimes, Uninstall and Leftovers sections used to show one combined figure).
 - A marked folder outside your home folder (an app in `/Applications`) now counts with its measured size in the "frees" totals and the review, not as the folder entry alone.
 - Desktop app: the right-click menu no longer offers "Reload" (text fields keep their own menu).

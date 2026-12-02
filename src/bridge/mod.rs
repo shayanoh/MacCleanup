@@ -267,9 +267,8 @@ pub struct Bridge {
     fda_missing: bool,
     /// The list lines the last snapshot named.
     line_table: HashMap<String, LineKey>,
-    /// The paths the last snapshot listed, in order, and which listing it was.
+    /// The paths the last snapshot listed: all a row id can name.
     table: Vec<PathBuf>,
-    epoch: u64,
     seq: u64,
     last_json: Option<String>,
     /// The folder shown, listed and sorted, and when and how it was read.
@@ -303,7 +302,6 @@ impl Bridge {
             fda_missing: false,
             line_table: HashMap::new(),
             table: Vec::new(),
-            epoch: 0,
             seq: 0,
             last_json: None,
             rows: Vec::new(),
@@ -365,17 +363,13 @@ impl Bridge {
         }
         let rows: &[Row] = if list.is_some() { &[] } else { &self.rows };
         let table: Vec<PathBuf> = rows.iter().take(ROW_CAP).map(|r| r.path.clone()).collect();
-        // Ids stay valid while the listing does not change.
-        if table != self.table {
-            self.epoch += 1;
-            self.table = table;
-        }
+        self.table = table;
         let views = rows
             .iter()
             .take(ROW_CAP)
             .enumerate()
             .map(|(i, r)| RowView {
-                id: format!("{}:{i}", self.epoch),
+                id: row_id(&r.path),
                 key: snapshot::row_key(&r.path),
                 name: clean_name(&r.name),
                 is_dir: r.is_dir,
@@ -871,12 +865,9 @@ impl Bridge {
 
     /// The path a row id names, if the last snapshot handed it out.
     fn resolve(&self, id: &str) -> Result<PathBuf, CommandError> {
-        let (epoch, index) = parse_id(id)?;
-        if epoch != self.epoch {
-            return Err(CommandError::UnknownRow);
-        }
         self.table
-            .get(index)
+            .iter()
+            .find(|path| row_id(path) == id)
             .cloned()
             .ok_or(CommandError::UnknownRow)
     }
@@ -963,6 +954,12 @@ impl Bridge {
             }
         }
     }
+}
+
+/// Names the row itself, not its place: a running scan reorders the list all
+/// the time, and the page's list is always a little old.
+fn row_id(path: &std::path::Path) -> String {
+    format!("r{}", snapshot::row_key(path))
 }
 
 /// `"<epoch>:<index>"`.
@@ -1090,12 +1087,7 @@ mod tests {
         );
         assert_eq!(snap.explorer.total_rows, 2);
         for r in &snap.explorer.rows {
-            let (e, i) = r.id.split_once(':').unwrap();
-            assert!(
-                e.parse::<u64>().is_ok() && i.parse::<usize>().is_ok(),
-                "{}",
-                r.id
-            );
+            assert!(!r.id.contains(&r.name) && !r.id.contains('/'), "{}", r.id);
         }
     }
 
@@ -1128,6 +1120,26 @@ mod tests {
             Err(CommandError::UnknownRow)
         );
         assert!(b.session.marks.is_empty());
+    }
+
+    /// While a scan runs the rows change places twice a second: a click on the
+    /// list the page still shows must reach the row it was made on.
+    #[test]
+    fn a_row_id_still_names_its_row_after_the_list_changes() {
+        let (_d, home, mut b) = bridge(&["a.txt", "dir/b.txt"]);
+        let snap = b.snapshot();
+        let (file, dir) = (id_of(&snap, "a.txt"), id_of(&snap, "dir"));
+        std::fs::write(home.join("big.bin"), vec![1; 1 << 20]).unwrap();
+        b.handle(Command::SetSort { by: SortKey::Name }).unwrap();
+        b.snapshot();
+        b.handle(Command::ToggleMark {
+            page: "explorer".into(),
+            id: file,
+        })
+        .unwrap();
+        assert!(b.session.marks.contains_key(&home.join("a.txt")));
+        b.handle(Command::OpenFolder { id: dir }).unwrap();
+        assert_eq!(b.current().path, home.join("dir"));
     }
 
     #[test]
@@ -1689,11 +1701,14 @@ mod tests {
         let old = id_of(&snap, "aa");
         b.handle(Command::SetSort { by: SortKey::Name }).unwrap();
         assert_eq!(names(&b.snapshot()), ["cc", "bb", "aa"]);
-        // The id named another row in the old order.
-        assert_eq!(
-            b.handle(Command::OpenFolder { id: old }),
-            Err(CommandError::UnknownRow)
-        );
+        // The id still names the same row, wherever it moved.
+        b.handle(Command::ToggleMark {
+            page: "explorer".into(),
+            id: old,
+        })
+        .unwrap();
+        assert!(b.session.marks.keys().all(|p| p.ends_with("aa")));
+        assert_eq!(b.session.marks.len(), 1);
     }
 
     #[test]
