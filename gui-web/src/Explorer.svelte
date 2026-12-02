@@ -42,7 +42,9 @@
   let mapStage = $state<HTMLElement>();
   let listStage = $state<HTMLElement>();
   let shown = "";
-  let arrived = -Infinity;
+  // Led here from a list: the second click of a double click made there may
+  // still be on its way.
+  let arrived = untrack(() => view.back) ? performance.now() : -Infinity;
   let moves = 0;
   let moving = $state(false);
   // While a change of folder plays, nothing under the pointer lights up.

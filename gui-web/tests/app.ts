@@ -87,6 +87,7 @@ export const rowLine = (
   hits: [],
   safety: "safe",
   is_dir: true,
+  can_show: true,
   command: null,
   regen: "comes back on the next install",
   mark: "unmarked",

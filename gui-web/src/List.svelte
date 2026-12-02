@@ -82,6 +82,7 @@
   $effect(() => {
     const at = spot;
     untrack(() => {
+      clearTimeout(clicking);
       const was = places.get(at);
       selected = was?.selected ?? null;
       // The bridge keeps one inspected line a page: the other tab may have
@@ -131,19 +132,38 @@
   const fold = (g: Group) =>
     void send({ type: "set_fold", id: g.id, open: !g.open });
   const foldAll = (open: boolean) => void send({ type: "fold_all", open });
-  const show = (r: Row) => void send({ type: "show_in_explorer", id: r.id });
+  function show(r: Row) {
+    clearTimeout(clicking);
+    void send({ type: "show_in_explorer", id: r.id });
+  }
   function select(line: LineView) {
+    clearTimeout(clicking);
     choose(selected === line.id ? null : line.id);
     void send({ type: "inspect", id: selected });
   }
   /** A box of the graph selects its header; the list stays where it is. */
   function pick(id: string) {
+    clearTimeout(clicking);
     choose(id);
     void send({ type: "inspect", id });
   }
+  // As in the Explorer: an item that can be double clicked waits to see that
+  // no second click follows.
+  // shortcut: the macOS default; a slower system setting is not read.
+  const DOUBLE_CLICK = 500;
+  let clicking: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => () => clearTimeout(clicking));
   function click(line: LineView, event: MouseEvent) {
     if (event.metaKey) return mark(line);
-    select(line);
+    clearTimeout(clicking);
+    if (line.kind !== "row" || !line.can_show) return select(line);
+    if (event.detail > 1) return;
+    clicking = setTimeout(() => select(line), DOUBLE_CLICK);
+  }
+  /** The name and its chevron go there at the first click. */
+  function enter(r: Row, event: MouseEvent) {
+    if (event.metaKey) return mark(r);
+    if (event.detail <= 1) show(r);
   }
   /** A control inside a line acts alone: the line is not clicked too. */
   function only(event: MouseEvent, act: () => void) {
@@ -165,7 +185,8 @@
     else if (event.key === " ") mark(line);
     else if (event.key === "i") select(line);
     else if (event.key === "Enter" && line.kind === "group") fold(line);
-    else if (event.key === "Enter" && line.kind === "row") show(line);
+    else if (event.key === "Enter" && line.kind === "row" && line.can_show)
+      show(line);
     else return;
     event.preventDefault();
   }
@@ -402,6 +423,7 @@
                 data-line
                 data-name={r.name}
                 onclick={(e) => click(r, e)}
+                ondblclick={() => r.can_show && show(r)}
                 onkeydown={(e) => key(e, r)}
               >
                 <input
@@ -412,6 +434,7 @@
                   checked={r.mark !== "unmarked"}
                   disabled={!markable(r)}
                   onclick={(e) => only(e, () => mark(r))}
+                  ondblclick={(e) => e.stopPropagation()}
                 />
                 <div class="name s-{r.safety}" role="cell">
                   <div class="line">
@@ -423,9 +446,25 @@
                           ? "folder"
                           : "file"}
                     />
-                    <span class="t">
-                      <Marked text={r.name} hits={r.hits} />
-                    </span>
+                    {#if r.can_show}
+                      <button
+                        class="go"
+                        tabindex="-1"
+                        title="Show in Explorer"
+                        aria-label={r.name}
+                        onclick={(e) => only(e, () => enter(r, e))}
+                        ondblclick={(e) => e.stopPropagation()}
+                      >
+                        <span class="t">
+                          <Marked text={r.name} hits={r.hits} />
+                        </span>
+                        <Icon name="open" />
+                      </button>
+                    {:else}
+                      <span class="t">
+                        <Marked text={r.name} hits={r.hits} />
+                      </span>
+                    {/if}
                     {#if r.kept}<span class="kept">kept</span>{/if}
                     {#if r.locked}
                       <span class="tag">
@@ -459,6 +498,7 @@
                   aria-pressed={selected === r.id}
                   title="Show or hide details"
                   onclick={(e) => only(e, () => select(r))}
+                  ondblclick={(e) => e.stopPropagation()}
                 >
                   <Icon name="info" />
                 </button>

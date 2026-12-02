@@ -267,12 +267,15 @@ test("clicking a row asks for its details and clicking again drops them", async 
   page,
 }) => {
   await open(page);
-  await row(page, "node_modules").click();
-  await row(page, "node_modules").click();
-  expect(await sent(page)).toEqual([
-    { type: "inspect", id: "r1" },
-    { type: "inspect", id: null },
-  ]);
+  await row(page, "node_modules").locator(".why").click();
+  await expect.poll(async () => (await sent(page))?.length).toBe(1);
+  await row(page, "node_modules").locator(".why").click();
+  await expect
+    .poll(() => sent(page))
+    .toEqual([
+      { type: "inspect", id: "r1" },
+      { type: "inspect", id: null },
+    ]);
 });
 
 test("the inspector shows the details and acts on the row", async ({
@@ -724,4 +727,81 @@ test("a tab shows the details of the row it has selected", async ({ page }) => {
   // Back again: the bridge still has the row of the other tab.
   await push(page, { ...tabbed("projects"), seq: 4 });
   await expect.poll(async () => (await sent(page))?.at(-1)).toEqual(first);
+});
+
+const two = () =>
+  listSnap({
+    lines: [
+      groupLine("g1", "~/dev/web"),
+      rowLine("r1", "node_modules"),
+      rowLine("r2", "Toy.app", { can_show: false }),
+    ],
+  });
+const shown = { type: "show_in_explorer", id: "r1" };
+
+test("the name and its chevron show the item in the Explorer", async ({
+  page,
+}) => {
+  await open(page, two());
+  await row(page, "node_modules")
+    .getByRole("button", { name: "node_modules", exact: true })
+    .click();
+  await page.waitForTimeout(700);
+  expect(await sent(page)).toEqual([shown]);
+});
+
+test("a double click on an item shows it, and no details flash", async ({
+  page,
+}) => {
+  await open(page, two());
+  await row(page, "node_modules").locator(".why").dblclick();
+  await page.waitForTimeout(700);
+  expect(await sent(page)).toEqual([shown]);
+});
+
+test("a single click on an item waits, then shows its details", async ({
+  page,
+}) => {
+  await open(page, two());
+  await row(page, "node_modules").locator(".why").click();
+  expect(await sent(page)).toEqual([]);
+  await expect.poll(() => sent(page)).toEqual([{ type: "inspect", id: "r1" }]);
+});
+
+test("a click still waiting is dropped with the page it was made on", async ({
+  page,
+}) => {
+  await open(page, two());
+  await row(page, "node_modules").locator(".why").click();
+  await push(page, snap({ seq: 3 }));
+  await page.waitForTimeout(700);
+  expect(await sent(page)).toEqual([]);
+});
+
+test("an item outside the scan is not a way into the Explorer", async ({
+  page,
+}) => {
+  await open(page, two());
+  const toy = row(page, "Toy.app");
+  await expect(
+    toy.getByRole("button", { name: "Toy.app", exact: true }),
+  ).toHaveCount(0);
+  await toy.locator(".why").click();
+  expect(await sent(page)).toEqual([{ type: "inspect", id: "r2" }]);
+});
+
+test("the rest of a double click that led here opens nothing", async ({
+  page,
+}) => {
+  await open(page, two());
+  const base = snap().explorer;
+  const next = snap({ seq: 3, explorer: { ...base, back: "caches" } });
+  await page.evaluate(async (s) => {
+    window.__fake!.push(s);
+    await new Promise((r) => requestAnimationFrame(r));
+    document
+      .querySelector('.table .row[data-name="Developer"]')!
+      .dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  }, next);
+  expect(await sent(page)).toEqual([]);
 });

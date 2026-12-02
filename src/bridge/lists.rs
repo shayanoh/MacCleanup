@@ -161,6 +161,8 @@ pub enum LineView {
         hits: Vec<usize>,
         safety: &'static str,
         is_dir: bool,
+        /// The folder holding it is in the scan: the Explorer can show it.
+        can_show: bool,
         /// The cleanup command, for a row that is not a folder move.
         command: Option<String>,
         regen: String,
@@ -556,8 +558,10 @@ impl Bridge {
             RowKind::Command { spec, .. } => Some(clean_text(&spec.display())),
             RowKind::Folder => None,
         };
+        let can_show = (r.path.parent()).is_some_and(|d| d.starts_with(&self.stack[0].path));
         LineView::Row {
             id,
+            can_show,
             name: clean_name(&r.name),
             hits: query.matches(&r.name.to_string_lossy()).unwrap_or_default(),
             safety: safety_name(t.safety),
@@ -973,6 +977,32 @@ mod tests {
         })
         .unwrap();
         assert_eq!(b.snapshot().explorer.back, None);
+    }
+
+    #[test]
+    fn only_a_row_inside_the_scan_can_be_shown() {
+        let (_d, home, mut b) = caches();
+        settle(&mut b);
+        let mut g = group(
+            "g",
+            None,
+            vec![
+                folder_row(&home.join("web")),
+                folder_row(Path::new("/Applications/Toy.app")),
+            ],
+        );
+        g.section = SectionKind::Projects;
+        let v = hand_made(&mut b, vec![g]);
+        let flags: Vec<bool> = v
+            .lines
+            .iter()
+            .filter_map(|l| match l {
+                LineView::Row { can_show, .. } => Some(*can_show),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(flags.iter().filter(|f| **f).count(), 1, "{:?}", v.lines);
+        assert_eq!(flags.len(), 2);
     }
 
     #[test]

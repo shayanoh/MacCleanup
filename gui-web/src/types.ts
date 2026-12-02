@@ -241,6 +241,7 @@ export type LineView =
       hits: number[];
       safety: Safety;
       is_dir: boolean;
+      can_show: boolean;
       command: string | null;
       regen: string;
       mark: MarkView;
