@@ -459,7 +459,7 @@ impl Bridge {
             Dialog::Review(r) if r.needs_y() => (
                 "Run these commands?".to_string(),
                 format!(
-                    "{} folder(s) go to ToBeDeleted and {} command(s) run. Commands cannot be undone.{}",
+                    "{} folder(s) move to “To Be Deleted” and {} command(s) run. Commands cannot be undone.{}",
                     r.items.len(),
                     r.commands.len(),
                     listing(&r.items)
@@ -478,20 +478,20 @@ impl Bridge {
                 "Delete for good?".to_string(),
                 match target {
                     ForeverTarget::Item { name, usage, .. } => format!(
-                        "{} ({}) in ToBeDeleted is deleted now. This cannot be undone.",
+                        "{} ({}) in “To Be Deleted” is deleted now. This cannot be undone.",
                         snapshot::clean_text(name),
                         crate::fmt::human_size(usage.disk)
                     ),
                     ForeverTarget::All { count, usage } => format!(
-                        "All {count} item(s) in ToBeDeleted ({}) are deleted now. This cannot be undone.",
+                        "All {count} item(s) in “To Be Deleted” ({}) are deleted now. This cannot be undone.",
                         crate::fmt::human_size(usage.disk)
                     ),
                 },
             ),
             Dialog::QuitWarning(w) => (
-                "Quit and leave items in ToBeDeleted?".to_string(),
+                "Quit and leave items waiting?".to_string(),
                 format!(
-                    "{} item(s), {}, are still waiting in ToBeDeleted.",
+                    "{} item(s), {}, are still waiting in “To Be Deleted”.",
                     w.count,
                     crate::fmt::human_size(w.usage.disk)
                 ),

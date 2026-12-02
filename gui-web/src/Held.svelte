@@ -8,14 +8,14 @@
 
 <section class="main">
   <div class="top">
-    <div class="crumbs"><span class="path">ToBeDeleted</span></div>
+    <div class="crumbs"><span class="path">To Be Deleted</span></div>
     <div class="tools">
       <button
         class="btn danger"
         disabled={!held.items.length}
         onclick={() => send({ type: "ask_empty_all" })}
       >
-        Empty ToBeDeleted…
+        Empty “To Be Deleted”…
       </button>
     </div>
   </div>

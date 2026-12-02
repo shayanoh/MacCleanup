@@ -278,6 +278,8 @@ before it is merged.
 
 (proposal) Phases 2-4 happen on a `gui` branch, merged when all pages work, so
 no release ships a half-built `gui` feature. Each phase gets its own plan.
+(Replaced by the owner after Phase 2: `gui` was merged into `main` and deleted;
+the app is marked experimental and releases still ship the terminal app only.)
 
 ## 11. Left to the builder
 

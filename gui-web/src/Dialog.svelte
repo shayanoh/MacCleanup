@@ -153,7 +153,7 @@
           {review.kind === "irreversible"
             ? "Delete for good"
             : review.items.length
-              ? "Move to ToBeDeleted"
+              ? 'Move to “To Be Deleted”'
               : "Run commands"}
         </button>
       </footer>
@@ -161,7 +161,7 @@
       <header>
         <h2>
           {dialog.phase === "moving"
-            ? "Moving to ToBeDeleted"
+            ? 'Moving to “To Be Deleted”'
             : dialog.phase === "deleting"
               ? "Deleting for good"
               : "Running commands"}
@@ -196,7 +196,7 @@
         <p class="sub">
           {dialog.emptied
             ? "Gone for good."
-            : "It is in ToBeDeleted. Nothing is erased yet."}
+            : 'It is in “To Be Deleted”. Nothing is erased yet.'}
         </p>
       </header>
       <div class="body">
@@ -242,7 +242,7 @@
       <header>
         <h2>Items are still waiting</h2>
         <p class="sub">
-          {count(dialog.count, "item")}, {humanSize(dialog.disk)}, in ToBeDeleted
+          {count(dialog.count, "item")}, {humanSize(dialog.disk)}, in “To Be Deleted”
           still take up space. They stay there if you quit.
         </p>
       </header>

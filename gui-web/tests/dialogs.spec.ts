@@ -21,7 +21,7 @@ test("commands must be seen before confirm; reaching the end reports once", asyn
   const commands = Array.from({ length: 12 }, (_, i) => command(i));
   const dialog = review({ commands });
   await push(page, snap({ dialog }));
-  const go = page.getByRole("button", { name: "Move to ToBeDeleted" });
+  const go = page.getByRole("button", { name: "Move to “To Be Deleted”" });
   await expect(go).toBeDisabled();
   await expect(
     page.getByRole("button", { name: "Delete for good…" }),
@@ -150,11 +150,11 @@ test("progress, result, quit warning and manual dialogs", async ({ page }) => {
   ]);
 });
 
-test("ToBeDeleted lists items and offers restore, delete and empty", async ({
+test("To Be Deleted lists items and offers restore, delete and empty", async ({
   page,
 }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "ToBeDeleted", exact: true }).click();
+  await page.getByRole("button", { name: /^To Be Deleted/ }).click();
   await push(
     page,
     snap({
@@ -176,7 +176,7 @@ test("ToBeDeleted lists items and offers restore, delete and empty", async ({
   );
   await page.getByRole("button", { name: "Restore" }).click();
   await page.getByRole("button", { name: "Delete for good…" }).click();
-  await page.getByRole("button", { name: "Empty ToBeDeleted…" }).click();
+  await page.getByRole("button", { name: "Empty “To Be Deleted”…" }).click();
   expect(await sent(page)).toEqual([
     { type: "show", page: "tobedeleted" },
     { type: "restore", id: "3:0" },

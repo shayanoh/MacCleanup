@@ -50,12 +50,14 @@ Either way the `maccleanup` command lands in `~/.cargo/bin`, which `rustup` norm
 
 ### The desktop app (experimental)
 
-A window with the Explorer, a treemap, the review dialogs and ToBeDeleted; the other pages are only in the terminal app so far. It is not in the releases yet: build it from a clone (no Node needed).
+A window with the Explorer, a treemap, the review dialogs and the To Be Deleted page; the other pages are only in the terminal app so far. It is not in the releases yet: build it from a clone (no Node needed).
 
 ```bash
 cargo install --path . --features gui   # installs maccleanup and maccleanup-gui
 maccleanup-gui
 ```
+
+In the list, click a folder's name or its arrow (or double click the row) to open it, and the `i` button or the rest of the row to show its details. **Up** is above the list and in its header.
 
 ### Download a binary
 

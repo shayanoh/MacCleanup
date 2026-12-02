@@ -30,7 +30,13 @@ Run pnpm from inside `gui-web` (as above): from the repository root Corepack pic
 
 The `.svelte` files are not formatted by a tool yet: prettier needs `prettier-plugin-svelte`, which is not a dependency.
 
+Playwright runs in Chromium; the window is WebKit, so after changing motion or layout also run `pnpm exec playwright install webkit && pnpm exec playwright test --browser webkit`.
+
 Only a real window shows threading, the macOS alert, the Dock icon and the security policy as the app applies it; the tests use a fake asker and a browser. Check those by hand after changing `src/bin/maccleanup-gui/` or the policy, always with a throwaway `HOME`.
+
+The page calls the held folder “To Be Deleted”; the terminal app and `~/ToBeDeleted` keep the one-word name.
+
+A single click on a folder row or box waits 280 ms for a second click before it shows the details, so a double click does not flash them. The motion between folders (`gui-web/src/navigate.ts`) animates a lifeless copy of the old list and map, and is off with `--no-animation` or reduced motion.
 
 The window always loads the committed `gui-web/dist`, so rebuild it after
 changing the page (CI fails when it differs from a rebuild).

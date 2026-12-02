@@ -73,6 +73,12 @@ test("hovering a row lights its tile and the other way, without scrolling", asyn
 }) => {
   await page.setViewportSize({ width: 1240, height: 520 });
   await page.goto("/");
+  // A tile still settling in makes Playwright retry, and a retry scrolls.
+  await page.waitForFunction(
+    () =>
+      document.querySelector(".map.in") &&
+      document.getAnimations().length === 0,
+  );
   await row(page, "Developer").hover();
   await expect(tile(page, "Developer")).toHaveClass(/hov/);
   const scroll = page.locator(".scroll");

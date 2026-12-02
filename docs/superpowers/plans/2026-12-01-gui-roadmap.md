@@ -64,7 +64,8 @@ right, and a selection tray that shows the space you would get back.
 inspector, dialogs, ToBeDeleted, quit routes, Dock icon). On the owner's word
 ("merge back to main when you're done") `gui` is merged into `main` now, as an
 experimental app built from source; this replaces "only merged if the result is
-better" and "merge `gui` in phase 4". Not checked by hand yet: clicking the
+better" and "merge `gui` in phase 4". The branch is deleted; work continues
+on `main`. Not checked by hand yet: clicking the
 alert's buttons in the real window, the Dock icon, Cmd+Q, the close button and
 Dock Quit.
 

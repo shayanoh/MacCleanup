@@ -4,6 +4,8 @@
   import Explorer from "./Explorer.svelte";
   import { humanSize, maybeSize } from "./format";
   import Held from "./Held.svelte";
+  import Icon from "./Icon.svelte";
+  import type { IconName } from "./icons";
   import { applyTheme, getTheme, setTheme, type Theme } from "./theme";
   import type { Transport } from "./transport";
   import type { Command, PageName, Snapshot } from "./types";
@@ -36,20 +38,26 @@
   });
 
   // `null` pages are not built yet: dimmed.
-  const nav: [string, [string, PageName | null][]][] = [
-    ["Browse", [["Home", null], ["Explorer", "explorer"]]],
+  const nav: [string, [string, IconName, PageName | null][]][] = [
+    [
+      "Browse",
+      [
+        ["Home", "home", null],
+        ["Explorer", "explorer", "explorer"],
+      ],
+    ],
     [
       "Clean up",
       [
-        ["Leftovers", null],
-        ["Uninstall", null],
-        ["Caches & Projects", null],
-        ["Runtimes", null],
-        ["Docker", null],
-        ["Time Machine", null],
+        ["Leftovers", "leftovers", null],
+        ["Uninstall", "uninstall", null],
+        ["Caches & Projects", "caches", null],
+        ["Runtimes", "runtimes", null],
+        ["Docker", "docker", null],
+        ["Time Machine", "time", null],
       ],
     ],
-    ["Kept for now", [["ToBeDeleted", "tobedeleted"]]],
+    ["Kept for now", [["To Be Deleted", "held", "tobedeleted"]]],
   ];
 
   let gauge = $derived(snapshot?.gauge);
@@ -66,7 +74,7 @@
       <nav class="nav" aria-label="Pages">
         {#each nav as [group, items] (group)}
           <div class="group">{group}</div>
-          {#each items as [title, page] (title)}
+          {#each items as [title, icon, page] (title)}
             <button
               class={page ? "" : "soon"}
               disabled={!page}
@@ -74,9 +82,11 @@
               aria-current={page === snapshot.screen ? "page" : undefined}
               onclick={() => page && send({ type: "show", page })}
             >
-              {title}
-              {#if page === "tobedeleted" && snapshot.held.items.length}
-                <span class="count">{snapshot.held.items.length}</span>
+              <Icon name={icon} />{title}
+              {#if page === "tobedeleted" && gauge.pending > 0}
+                <span class="badge" title="Waiting to be deleted">
+                  {humanSize(gauge.pending)}
+                </span>
               {/if}
             </button>
           {/each}
@@ -87,7 +97,7 @@
           <span>{humanSize(gauge.free_now)}</span><small>free</small>
         </div>
         <div class="sub">
-          of {humanSize(gauge.total)}, {humanSize(gauge.pending)} waiting in ToBeDeleted
+          of {humanSize(gauge.total)}, {humanSize(gauge.pending)} waiting in “To Be Deleted”
         </div>
         <div class="bar" role="img" aria-label="Disk use">
           <div class="used" style:width="{percent(gauge.total - gauge.free_now - gauge.pending)}%"></div>

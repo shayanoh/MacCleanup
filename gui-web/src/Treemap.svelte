@@ -9,14 +9,14 @@
     selected,
     hovered,
     onhover,
-    onselect,
+    onclick,
     onopen,
   }: {
     rows: RowView[];
     selected: string | null;
     hovered: string | null;
     onhover: (key: string | null) => void;
-    onselect: (row: RowView) => void;
+    onclick: (row: RowView, event: MouseEvent) => void;
     onopen: (row: RowView) => void;
   } = $props();
 
@@ -88,7 +88,7 @@
       style:width="{Math.max(w, 0)}px"
       style:height="{Math.max(h, 0)}px"
       style:--i={i}
-      onclick={() => onselect(t.row)}
+      onclick={(e) => onclick(t.row, e)}
       ondblclick={() => onopen(t.row)}
       onmouseenter={() => onhover(t.row.key)}
       onmousemove={(e) => (tip = { row: t.row, x: e.clientX, y: e.clientY })}
@@ -113,7 +113,8 @@
   {/each}
 </div>
 
-{#if tip}
+<!-- A box that went away under the pointer says nothing more. -->
+{#if tip && rows.some((r) => r.key === tip?.row.key)}
   <div
     class="tip on"
     style:left="{Math.min(tip.x + 14, window.innerWidth - 280)}px"

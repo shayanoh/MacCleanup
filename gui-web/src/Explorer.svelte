@@ -1,5 +1,8 @@
 <script lang="ts">
+  import { tick, untrack } from "svelte";
   import { count, date, humanSize, maybeSize } from "./format";
+  import Icon from "./Icon.svelte";
+  import { ghost, move, slide, tileRect, zoom } from "./navigate";
   import Treemap from "./Treemap.svelte";
   import type { RowView, Send, Snapshot, SortKey } from "./types";
 
@@ -24,6 +27,48 @@
   let max = $derived(Math.max(1, ...rows.map((r) => r.disk)));
 
   let path = $derived(view.path);
+
+  let mapStage = $state<HTMLElement>();
+  let listStage = $state<HTMLElement>();
+  let shown = "";
+  let arrived = -Infinity;
+  // Before the page redraws for another folder, copy what is there now.
+  $effect.pre(() => {
+    const next = path;
+    untrack(() => {
+      const step = shown && next !== shown ? move(shown, next) : null;
+      if (shown && next !== shown) arrived = performance.now();
+      shown = next;
+      if (
+        !step ||
+        !snapshot.animate ||
+        matchMedia("(prefers-reduced-motion: reduce)").matches
+      )
+        return;
+      const parts = [mapStage, listStage].map((stage) => {
+        const live = stage?.firstElementChild as HTMLElement | null;
+        return stage && live ? { stage, live, old: ghost(live) } : null;
+      });
+      const box =
+        step.into && parts[0] ? tileRect(parts[0].live, step.child) : null;
+      void tick().then(() => {
+        const [map, list] = parts;
+        if (map?.live.isConnected) {
+          if (map.live.classList.contains("bars"))
+            slide(map.stage, map.old, map.live, step.into);
+          else
+            zoom(
+              map.stage,
+              map.old,
+              map.live,
+              step.into,
+              step.into ? box : tileRect(map.live, step.child),
+            );
+        }
+        if (list) slide(list.stage, list.old, list.live, step.into);
+      });
+    });
+  });
   let filter = $state("");
   let timer: ReturnType<typeof setTimeout> | undefined;
   // Another folder: its own selection and filter.
@@ -32,6 +77,7 @@
     selected = null;
     hovered = null;
     clearTimeout(timer);
+    clearTimeout(clicking);
     filter = "";
   });
 
@@ -46,21 +92,46 @@
   };
   // A filter still waiting to be sent belongs to the folder being left.
   const open = (row: RowView) => {
+    clearTimeout(clicking);
     if (!row.is_dir) return;
     clearTimeout(timer);
     void send({ type: "open_folder", id: row.id });
   };
   const up = () => {
+    clearTimeout(clicking);
     clearTimeout(timer);
     void send({ type: "up" });
   };
   const select = (row: RowView) =>
     (selected = selected === row.key ? null : row.key);
 
-  function clickRow(event: MouseEvent, row: RowView) {
-    if (event.metaKey) mark(row);
-    else select(row);
+  // A folder can be double clicked, so a single click on one waits to see that
+  // no second click follows: the details would flash otherwise.
+  const DOUBLE_CLICK = 280;
+  let clicking: ReturnType<typeof setTimeout> | undefined;
+  function click(row: RowView, event: MouseEvent) {
+    if (event.metaKey) return mark(row);
+    clearTimeout(clicking);
+    if (event.detail > 1) return;
+    if (!row.is_dir) return select(row);
+    clicking = setTimeout(() => select(row), DOUBLE_CLICK);
   }
+  function doubleClick(row: RowView) {
+    // The second click of the one that brought us here is not a new one.
+    if (performance.now() - arrived > 400) open(row);
+  }
+  /** The name and its chevron open the folder at the first click. */
+  function enter(row: RowView, event: MouseEvent) {
+    event.stopPropagation();
+    if (event.metaKey) return mark(row);
+    if (event.detail <= 1) open(row);
+  }
+  function details(row: RowView, event: MouseEvent) {
+    event.stopPropagation();
+    clearTimeout(clicking);
+    select(row);
+  }
+  const stop = (event: Event) => event.stopPropagation();
 
   function key(event: KeyboardEvent, row: RowView) {
     if (event.target !== event.currentTarget) return;
@@ -72,6 +143,7 @@
     else if (event.key === "ArrowUp") move(el.previousElementSibling);
     else if (event.key === " ") mark(row);
     else if (event.key === "Enter") open(row);
+    else if (event.key === "i") select(row);
     else if (event.key === "Backspace" && view.can_go_up) up();
     else return;
     event.preventDefault();
@@ -98,8 +170,8 @@
 <section class="main">
   <div class="top">
     <div class="crumbs">
-      <button disabled={!view.can_go_up} onclick={up}>
-        Up
+      <button class="btn up" disabled={!view.can_go_up} onclick={up}>
+        <Icon name="up" />Up
       </button>
       <span class="path">{view.path}</span>
     </div>
@@ -132,14 +204,15 @@
       {#if view.scanning}<span>Scanning…</span>{/if}
     </div>
 
+    <div class="stage" bind:this={mapStage}>
     {#if graph === "treemap"}
       <Treemap
         {rows}
         {selected}
         {hovered}
         onhover={(n) => (hovered = n)}
-        onselect={select}
-        onopen={open}
+        onclick={click}
+        onopen={doubleClick}
       />
     {:else}
       <div class="map bars">
@@ -150,7 +223,8 @@
             class:sel={selected === r.key}
             class:hov={hovered === r.key}
             data-name={r.name}
-            onclick={() => select(r)}
+            onclick={(e) => click(r, e)}
+            ondblclick={() => doubleClick(r)}
             onmouseenter={() => (hovered = r.key)}
             onmouseleave={() => (hovered = null)}
           >
@@ -163,6 +237,7 @@
         {/each}
       </div>
     {/if}
+    </div>
 
     <div class="legend-row">
       <span><i class="s-safe" style="background: var(--safe)"></i>Safe to remove</span>
@@ -171,9 +246,16 @@
       <span><i style="background: var(--marked)"></i>Marked</span>
     </div>
 
+    <div class="stage" bind:this={listStage}>
     <div class="table" role="table" aria-label="Folder contents">
       <div class="row head" role="row">
-        <span></span>
+        {#if view.can_go_up}
+          <button class="upper" aria-label="Go up a folder" title="Go up a folder" onclick={up}>
+            <Icon name="up" />
+          </button>
+        {:else}
+          <span></span>
+        {/if}
         {#each columns as [k, title] (k)}
           <button
             class={k === "name" ? "left" : ""}
@@ -184,6 +266,7 @@
             {title}
           </button>
         {/each}
+        <span></span>
       </div>
       {#each rows as r (r.key)}
         <div
@@ -193,8 +276,8 @@
           role="row"
           tabindex="0"
           data-name={r.name}
-          onclick={(e) => clickRow(e, r)}
-          ondblclick={() => open(r)}
+          onclick={(e) => click(r, e)}
+          ondblclick={() => doubleClick(r)}
           onkeydown={(e) => key(e, r)}
           onmouseenter={() => (hovered = r.key)}
           onmouseleave={() => (hovered = null)}
@@ -215,8 +298,20 @@
           />
           <div class="name s-{r.safety}" role="cell">
             <div class="line">
-              <i class="dot"></i><span class="t">{r.name}</span>
-              {#if r.is_dir}<span class="chev">›</span>{/if}
+              <i class="dot"></i>
+              {#if r.is_dir}
+                <button
+                  class="go"
+                  tabindex="-1"
+                  title="Open this folder"
+                  onclick={(e) => enter(r, e)}
+                  ondblclick={stop}
+                >
+                  <span class="t">{r.name}</span><Icon name="open" />
+                </button>
+              {:else}
+                <span class="t">{r.name}</span>
+              {/if}
             </div>
             <div class="share"><i style:width="{(r.disk / max) * 100}%"></i></div>
           </div>
@@ -228,12 +323,23 @@
             {r.safety === "guard" ? "0 B" : maybeSize(r.frees)}
           </span>
           <span class="num" role="cell">{date(r.mtime)}</span>
+          <button
+            class="info"
+            aria-label={`Details of ${r.name}`}
+            aria-pressed={selected === r.key}
+            title="Show or hide details"
+            onclick={(e) => details(r, e)}
+            ondblclick={stop}
+          >
+            <Icon name="info" />
+          </button>
         </div>
       {:else}
         <p class="empty">
           {view.filter ? "Nothing matches the filter." : "This folder is empty."}
         </p>
       {/each}
+    </div>
     </div>
     {#if view.total_rows > rows.length}
       <p class="empty">
