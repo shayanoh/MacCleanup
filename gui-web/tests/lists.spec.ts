@@ -663,3 +663,53 @@ test("the Explorer offers the way back only while there is one", async ({
   await push(page, snap({ seq: 3 }));
   await expect(back).toHaveCount(0);
 });
+
+test("each cleanup page can be opened from the sidebar", async ({ page }) => {
+  await page.goto("/");
+  for (const name of ["Leftovers", "Uninstall", "Runtimes"])
+    await page.getByRole("button", { name, exact: true }).click();
+  expect(await sent(page)).toEqual(
+    ["leftovers", "uninstall", "runtimes"].map((p) => ({
+      type: "show",
+      page: p,
+    })),
+  );
+});
+
+const uninstall = () =>
+  listSnap(
+    {
+      lines: [
+        groupLine("g1", "Safari", { apple: true, mtime: 0 }),
+        groupLine("g2", "Toy", { running: true }),
+        rowLine("r1", "Toy.app", { mtime: 0, locked: "running" }),
+        rowLine("r2", "Application Support", { mtime: 1_700_000_000 }),
+      ],
+    },
+    { screen: "uninstall" },
+  );
+
+test("Uninstall says when an app was last opened", async ({ page }) => {
+  await open(page, uninstall());
+  await expect(
+    page.getByRole("columnheader", { name: "Opened" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("columnheader", { name: "Modified" }),
+  ).toHaveCount(0);
+  await expect(group(page, "Safari")).toContainText("never");
+  await expect(row(page, "Toy.app")).toContainText("never");
+  await expect(row(page, "Application Support")).toContainText("2023");
+  await expect(group(page, "Safari")).toContainText("Apple's own");
+  await expect(group(page, "Safari")).toHaveClass(/dim/);
+  await expect(group(page, "Toy")).toContainText("running");
+  await expect(row(page, "Toy.app").getByRole("checkbox")).toBeDisabled();
+});
+
+test("other pages keep Modified and never say never", async ({ page }) => {
+  await open(page, { ...uninstall(), screen: "leftovers" });
+  await expect(
+    page.getByRole("columnheader", { name: "Modified" }),
+  ).toBeVisible();
+  await expect(page.getByText("never")).toHaveCount(0);
+});

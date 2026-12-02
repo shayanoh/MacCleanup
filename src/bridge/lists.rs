@@ -986,6 +986,121 @@ mod tests {
     }
 
     #[test]
+    fn uninstall_lists_sandbox_apps() {
+        let (d, home, mut s) = session(&[
+            "Library/Application Support/com.example.toy/data",
+            "Library/Caches/com.example.toy/c",
+        ]);
+        let apps = d.path().canonicalize().unwrap().join("Applications");
+        let contents = apps.join("Toy.app/Contents");
+        std::fs::create_dir_all(contents.join("MacOS")).unwrap();
+        std::fs::write(
+            contents.join("Info.plist"),
+            concat!(
+                r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>"#,
+                "<key>CFBundleIdentifier</key><string>com.example.toy</string>",
+                "<key>CFBundleName</key><string>Toy</string>",
+                "<key>CFBundleExecutable</key><string>Toy</string></dict></plist>",
+            ),
+        )
+        .unwrap();
+        s.runner = Arc::new(FakeRunner::new(&[]));
+        s.set_app_roots(vec![apps.clone()], apps.with_file_name("lib"));
+        let mut b = Bridge::new(s);
+        b.handle(Command::Show {
+            page: PageName::Uninstall,
+        })
+        .unwrap();
+        for _ in 0..4000 {
+            b.snapshot();
+            if !b.session.apps_looking() && !b.session.targets_building() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        settle(&mut b);
+        let v = view(&mut b);
+        mark(&mut b, "uninstall", &id_of_group(&v, "Toy")).unwrap();
+        for part in ["Application Support", "Caches"] {
+            let folder = home.join("Library").join(part).join("com.example.toy");
+            assert!(
+                b.session.marks.contains_key(&folder),
+                "{part}: {:?}",
+                v.lines
+            );
+        }
+        assert!(home.join("Library/Caches/com.example.toy/c").exists());
+    }
+
+    fn command_row(path: &Path, id: &str) -> TRow {
+        let mut t = folder_row(path);
+        t.kind = RowKind::Command {
+            id: id.into(),
+            spec: crate::catalog::CommandSpec::new("/opt/x/tool", &["remove"]),
+            notes: Default::default(),
+        };
+        t
+    }
+
+    #[test]
+    fn a_marked_node_version_refuses_its_packages_with_a_notice() {
+        let (_d, home, mut b) = caches();
+        b.handle(Command::Show {
+            page: PageName::Runtimes,
+        })
+        .unwrap();
+        settle(&mut b);
+        let one = |title: &str, section, id: &str| {
+            let mut g = group(title, None, vec![command_row(&home.join(title), id)]);
+            g.section = section;
+            g
+        };
+        let v = hand_made(
+            &mut b,
+            vec![
+                one("version", SectionKind::NodeVersions, "node:fnm:22.0.0"),
+                one(
+                    "package",
+                    SectionKind::NodeGlobals,
+                    "node-global:fnm:22.0.0:pnpm",
+                ),
+            ],
+        );
+        mark(&mut b, "runtimes", &id_of_row(&v, "version")).unwrap();
+        mark(&mut b, "runtimes", &id_of_row(&v, "package")).unwrap();
+        let notice = b.snapshot().notice.expect("a notice");
+        assert!(notice.contains("removed with its Node version"), "{notice}");
+        assert_eq!(b.session.tool_marks.len(), 1);
+    }
+
+    #[test]
+    fn a_running_app_cannot_be_marked() {
+        let (_d, home, mut b) = caches();
+        b.handle(Command::Show {
+            page: PageName::Uninstall,
+        })
+        .unwrap();
+        settle(&mut b);
+        let mut row = folder_row(&home.join("web"));
+        row.locked = Some("Toy is running".into());
+        let mut g = group("Toy", None, vec![row]);
+        g.section = SectionKind::Apps;
+        g.running = true;
+        let v = hand_made(&mut b, vec![g]);
+        mark(&mut b, "uninstall", &id_of_row(&v, "Toy")).unwrap();
+        let snap = b.snapshot();
+        assert_eq!(snap.notice.as_deref(), Some("Toy is running"));
+        assert_eq!(snap.tray.marked, 0);
+        assert!(snap.list.unwrap().lines.iter().any(|l| matches!(
+            l,
+            LineView::Row {
+                locked: Some("running"),
+                ..
+            }
+        )));
+    }
+
+    #[test]
     fn reversing_keeps_sections_in_place() {
         use crate::targets::Line::{Group as G, Row, Section};
         let r = |group, row| Row { group, row };

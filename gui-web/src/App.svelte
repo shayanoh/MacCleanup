@@ -53,10 +53,10 @@
     [
       "Clean up",
       [
-        ["Leftovers", "leftovers", null],
-        ["Uninstall", "uninstall", null],
+        ["Leftovers", "leftovers", "leftovers"],
+        ["Uninstall", "uninstall", "uninstall"],
         ["Caches & Projects", "caches", "caches"],
-        ["Runtimes", "runtimes", null],
+        ["Runtimes", "runtimes", "runtimes"],
         ["Docker", "docker", null],
         ["Time Machine", "time", null],
       ],

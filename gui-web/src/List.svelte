@@ -165,13 +165,17 @@
     event.preventDefault();
   }
 
-  const columns: [SortKey, string][] = [
+  // Uninstall's date is the app's last use, 0 for never, as in the terminal.
+  let opened = $derived(snapshot.screen === "uninstall");
+  let columns = $derived<[SortKey, string][]>([
     ["name", "Name"],
     ["size", "Size"],
     ["disk", "On disk"],
     ["frees", "Frees"],
-    ["modified", "Modified"],
-  ];
+    ["modified", opened ? "Opened" : "Modified"],
+  ]);
+  const when = (mtime: number) =>
+    opened && mtime <= 0 ? "never" : date(mtime);
   function ariaSort(k: SortKey) {
     if (list.sort !== k) return undefined;
     return (k === "name") !== list.reversed ? "ascending" : "descending";
@@ -379,7 +383,7 @@
                 <span class="num" role="cell">{humanSize(g.size)}</span>
                 <span class="num strong" role="cell">{humanSize(g.disk)}</span>
                 <span class="num" role="cell">{maybeSize(g.frees)}</span>
-                <span class="num" role="cell">{date(g.mtime)}</span>
+                <span class="num" role="cell">{when(g.mtime)}</span>
                 <span></span>
               </div>
             {/if}
@@ -442,7 +446,7 @@
                 <span class="num" role="cell">
                   {r.command !== null ? "≤" : ""}{maybeSize(r.frees)}
                 </span>
-                <span class="num" role="cell">{date(r.mtime)}</span>
+                <span class="num" role="cell">{when(r.mtime)}</span>
                 <button
                   class="info"
                   tabindex="-1"
