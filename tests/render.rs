@@ -3359,3 +3359,18 @@ fn the_review_shows_what_a_marked_default_node_version_may_disturb() {
     assert!(text.contains("fnm uninstall v22.10.0"), "{text}");
     assert!(text.contains("this is the default Node"), "{text}");
 }
+
+#[test]
+fn docker_trim_details_say_what_can_come_back() {
+    let mut e = docker_screen_with(GlyphMode::Nerd, DOCKER_DF, true, true);
+    let t = docker_text_at(&mut e, "vm:trim");
+    assert!(t.contains("fstrim"), "{t}");
+    assert!(t.contains("can come back"), "{t}");
+}
+
+#[test]
+fn docker_section_details_say_what_space_marks() {
+    let mut e = docker_screen(GlyphMode::Nerd);
+    let t = docker_text_at(&mut e, "section:images");
+    assert!(t.contains("safe to remove in bulk"), "{t}");
+}
