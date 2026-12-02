@@ -78,9 +78,13 @@ then confirms the forced commands.
   (also those grouped under one review row), then "and N more (M of them
   forced)".
   The commands cut off are approved by count only (accepted with the fix).
-- `confirm_after_native` receives the prompt that was asked, builds the prompt
-  again from the dialog now showing, and refuses if they differ. This covers
-  any change made while the question was open, whatever command made it.
+- `confirm_after_native` refuses if what would run changed while the question
+  was open. (builder's choice) Either compare a fingerprint of every command
+  that will run (each `effective_spec()`, grouped ones included) and every item
+  path, never figures that fill in by themselves (`joint_frees`, `space`,
+  `space_ready`); or let `toggle_force` give the dialog a new `DialogId`, so the
+  stale-id check refuses (enough only while it is the one thing that changes a
+  review).
 - Tests: force toggled **and `commands_shown` sent again** while the question
   is open is refused (without the second step today's code already refuses); an
   unchanged question confirms; the prompt contains the lines and programs.
@@ -155,8 +159,9 @@ commands only (today it would say "Moved 0 B ... in To Be Deleted").
 **Open question, section figures.** The session works out "what the marks free"
 only for Projects and for everything else together (`Session::section_frees`),
 so in the terminal app every Runtimes, Uninstall or Leftovers band with marks
-shows the same lumped figure. (proposal) Fix it in the session, one figure per
-section, which changes the terminal app for the better.
+shows the same lumped figure, and marks outside the scan (apps in
+`/Applications`) count in neither. (proposal) Fix it in the session, one figure
+per section, which changes the terminal app for the better.
 
 ### Gaps in the GUI today that these pages need
 
@@ -172,8 +177,11 @@ The approved Caches & Projects mockup shows group cards with a line of
 explanation under each item and the command it runs. Keep that. It lacks things
 the terminal page has: the graph, sortable Size / On disk / Frees / Modified
 columns and the inspector. Add them, styled like the Explorer. It has a "Mark
-all safe" button the terminal app does not have: leave it out, since it would be
-a new marking rule. The plan stops after the Caches & Projects page so the owner
+all safe" button the terminal app does not have. (proposal) Replace it with
+"Mark all", which does what clicking each section band does (commands, kept
+products and locked rows stay out; rows needing your call are included). Marking
+only the safe rows would be a new rule, and would have to reach the terminal app
+too. The plan stops after the Caches & Projects page so the owner
 can look at it before the other three are built.
 
 ## 7. No "Reload" menu (decided)
