@@ -453,8 +453,13 @@ button {
 .tile.guard {
   --c: var(--guard);
 }
-.tile:hover {
+.tile:hover,
+.tile.hov {
   filter: brightness(1.18);
+}
+.tile.hov {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 70%, transparent);
+  z-index: 2;
 }
 .tile.sel {
   box-shadow:
@@ -569,7 +574,8 @@ button {
   content: " \2193";
   color: var(--accent);
 }
-.row:not(.head):hover {
+.row:not(.head):hover,
+.row.hov {
   background: var(--hover);
 }
 .row.sel {

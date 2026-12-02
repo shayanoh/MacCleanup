@@ -748,6 +748,9 @@ function renderExplorerBody() {
         "div",
         {
           class: "row" + (state.selected === r.id ? " sel" : ""),
+          "data-id": r.id,
+          onmouseenter: () => hover(r.id),
+          onmouseleave: () => hover(null),
           onclick: () => select(r.id),
           ondblclick: () =>
             r.opens ? openFolder(r.id.replace("h:", "")) : null,
@@ -792,6 +795,16 @@ function renderExplorerBody() {
   sc.scrollTop = keep;
   if (state.graph === "treemap") drawTreemap(map, rows);
   else drawBars(map, rows);
+}
+
+// The list row and the treemap tile of one folder light up together,
+// from either side. The list is not scrolled: a row out of view stays so.
+function hover(id) {
+  document.querySelectorAll(".hov").forEach((el) => el.classList.remove("hov"));
+  if (!id) return;
+  document
+    .querySelectorAll(`[data-id="${CSS.escape(id)}"]`)
+    .forEach((el) => el.classList.add("hov"));
 }
 
 function select(id) {
@@ -879,8 +892,13 @@ function drawTreemap(map, rows) {
         onclick: () => select(t.r.id),
         ondblclick: () =>
           t.r.opens ? openFolder(t.r.id.replace("h:", "")) : null,
+        "data-id": t.r.id,
+        onmouseenter: () => hover(t.r.id),
         onmousemove: (e) => tip(e, t.r),
-        onmouseleave: () => $("tip").classList.remove("on"),
+        onmouseleave: () => {
+          $("tip").classList.remove("on");
+          hover(null);
+        },
       },
       h("div", { class: "n" }, t.r.name),
       h("div", { class: "s" }, fmtShort(t.r.disk)),
