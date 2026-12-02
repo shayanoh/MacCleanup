@@ -438,6 +438,7 @@ test("folders open by name, double click and Enter; ways out", async ({
 }) => {
   await open(page, inside());
   await page.getByRole("button", { name: "base", exact: true }).click();
+  await page.waitForTimeout(600);
   await entryRow(page, "base").locator(".num").first().dblclick();
   await entryRow(page, "base").focus();
   await page.keyboard.press("Enter");
@@ -501,4 +502,13 @@ test("coming back keeps the tab's selection", async ({ page }) => {
   await push(page, dockerSnap({ filter: "post" }));
   await expect(row(page, "postgres:16")).toHaveClass(/sel/);
   await expect(page.getByLabel("Filter")).toHaveValue("post");
+});
+
+test("the rest of a double click that opened the browser opens nothing", async ({
+  page,
+}) => {
+  await open(page, inside());
+  await entryRow(page, "base").dispatchEvent("dblclick");
+  await page.getByRole("button", { name: "base", exact: true }).waitFor();
+  expect(await sent(page)).toEqual([]);
 });

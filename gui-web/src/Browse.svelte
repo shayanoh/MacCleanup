@@ -53,7 +53,8 @@
   let shown = "";
   // shortcut: the macOS default; a slower system setting is not read.
   const DOUBLE_CLICK = 500;
-  let arrived = -Infinity;
+  // The click that opened the browser may have a second one still on its way.
+  let arrived = performance.now();
   $effect.pre(() => {
     const next = path;
     untrack(() => {
