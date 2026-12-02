@@ -528,3 +528,27 @@ test("a double click on Up or a crumb goes up once", async ({ page }) => {
     { type: "browse_to", id: "top" },
   ]);
 });
+
+test("a filter still waiting is sent before looking inside, not into it", async ({
+  page,
+}) => {
+  await open(page);
+  await page.getByLabel("Filter").fill("web");
+  await page
+    .getByRole("button", { name: "web:latest", exact: true })
+    .dispatchEvent("click");
+  await push(page, inside());
+  await page.waitForTimeout(300);
+  expect(await sent(page)).toEqual([
+    { type: "set_filter", text: "web" },
+    { type: "look_inside", id: "i1" },
+  ]);
+});
+
+test("a filter still waiting in the browser stays there", async ({ page }) => {
+  await open(page, inside());
+  await page.getByLabel("Filter").fill("ba");
+  await push(page, dockerSnap());
+  await page.waitForTimeout(300);
+  expect(await sent(page)).toEqual([]);
+});

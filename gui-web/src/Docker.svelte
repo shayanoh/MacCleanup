@@ -25,7 +25,7 @@
 
   // `App` shows this component only while the snapshot carries the page.
   let docker = $derived(snapshot.docker as DockerPageView);
-  let state_ = $derived(docker.status);
+  let shownStatus = $derived(docker.status);
 
   let selected = $state<string | null>(null);
   let pointed = $state<string | null>(null);
@@ -48,10 +48,19 @@
     untrack(() => (snapshot.docker as DockerPageView).filter),
   );
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let waiting = false;
   function typed() {
     clearTimeout(timer);
-    timer = setTimeout(() => send({ type: "set_filter", text: filter }), 150);
+    waiting = true;
+    timer = setTimeout(sendFilter, 150);
   }
+  function sendFilter() {
+    clearTimeout(timer);
+    waiting = false;
+    void send({ type: "set_filter", text: filter });
+  }
+  // Left unsent, it would land on whatever is shown next.
+  $effect(() => () => clearTimeout(timer));
 
   let table = $state<HTMLElement>();
   let scroller = $state<HTMLElement>();
@@ -93,6 +102,7 @@
   const foldAll = (open: boolean) => void send({ type: "fold_all", open });
   function look(id: string) {
     clearTimeout(clicking);
+    if (waiting) sendFilter();
     void send({ type: "look_inside", id });
   }
   function select(id: string) {
@@ -212,10 +222,10 @@
 
   <div class="pinned">
     <Warnings status={snapshot.status} />
-    {#if state_.error}<p class="warnbar">{state_.error}</p>{/if}
-    {#if state_.warning}<p class="warnbar">{state_.warning}</p>{/if}
-    {#if state_.reading}
-      {@const w = state_.reading}
+    {#if shownStatus.error}<p class="warnbar">{shownStatus.error}</p>{/if}
+    {#if shownStatus.warning}<p class="warnbar">{shownStatus.warning}</p>{/if}
+    {#if shownStatus.reading}
+      {@const w = shownStatus.reading}
       <div class="progress" role="status" aria-label="Progress">
         <span>
           {w.phase}
@@ -288,8 +298,8 @@
         {/each}
       </div>
     {/if}
-    {#if state_.totals}
-      {@const t = state_.totals}
+    {#if shownStatus.totals}
+      {@const t = shownStatus.totals}
       <div class="stats">
         <span><b>{count(t.images, "image")}</b></span>
         <span><b>{count(t.volumes, "volume")}</b></span>
@@ -481,4 +491,4 @@
   <Tray {snapshot} {send} />
 </section>
 
-<DockerInspector detail={docker.detail} {send} />
+<DockerInspector detail={docker.detail} {send} {look} />

@@ -2,8 +2,15 @@
   import Grip from "./Grip.svelte";
   import type { DockerDetailView, Send } from "./types";
 
-  let { detail, send }: { detail: DockerDetailView | null; send: Send } =
-    $props();
+  let {
+    detail,
+    send,
+    look,
+  }: {
+    detail: DockerDetailView | null;
+    send: Send;
+    look: (id: string) => void;
+  } = $props();
 
   const label = {
     safe: "Safe to remove",
@@ -54,10 +61,7 @@
           </button>
         {/if}
         {#if detail.can_look}
-          <button
-            class="btn wide"
-            onclick={() => send({ type: "look_inside", id: detail.id })}
-          >
+          <button class="btn wide" onclick={() => look(detail.id)}>
             Look inside
           </button>
         {/if}

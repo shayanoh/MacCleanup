@@ -41,6 +41,8 @@
     clearTimeout(timer);
     timer = setTimeout(() => send({ type: "set_filter", text: filter }), 150);
   }
+  // Left unsent, it would land on the Docker page's filter.
+  $effect(() => () => clearTimeout(timer));
 
   // As in the Explorer: the folder shown changes only once it has been read,
   // and the old picture moves out of the way.
