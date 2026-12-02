@@ -581,3 +581,85 @@ test("the window itself never scrolls and its buttons stay on one line", async (
     .poll(async () => (await button.boundingBox())!.height)
     .toBeLessThan(34);
 });
+
+const tabbed = (tab: "projects" | "tools", patch = {}) =>
+  listSnap({
+    tab,
+    tabs: [
+      { key: "projects", title: "Projects", items: 40, disk: 5000, marked: 0 },
+      { key: "tools", title: "Tools & caches", items: 2, disk: 700, marked: 1 },
+    ],
+    lines: long().list!.lines,
+    ...patch,
+  });
+const scrolled = (page: Page) =>
+  page.locator(".scroll").evaluate((el) => el.scrollTop);
+const scrollTo = async (page: Page, top: number) => {
+  // Until its scroll event has been delivered, as it has when someone clicks.
+  await page.locator(".scroll").evaluate(
+    (el, y) =>
+      new Promise((done) => {
+        el.addEventListener("scroll", done, { once: true });
+        el.scrollTop = y;
+      }),
+    top,
+  );
+  await expect.poll(() => scrolled(page)).toBe(top);
+};
+
+test("the parts of the page are tabs", async ({ page }) => {
+  await open(page, tabbed("projects"));
+  const tools = page.getByRole("tab", { name: /Tools & caches/ });
+  await expect(tools).toContainText("2 items");
+  await expect(tools).toContainText("700 B");
+  await expect(tools).toContainText("1 marked");
+  await expect(page.getByRole("tab", { name: /Projects/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await tools.click();
+  expect(await sent(page)).toEqual([{ type: "set_tab", tab: "tools" }]);
+  await open(page);
+  await expect(page.getByRole("tab")).toHaveCount(0);
+});
+
+test("each tab keeps its own place", async ({ page }) => {
+  await open(page, tabbed("projects"));
+  await scrollTo(page, 600);
+  await push(page, { ...tabbed("tools"), seq: 3 });
+  await expect.poll(() => scrolled(page)).toBe(0);
+  await scrollTo(page, 200);
+  await push(page, { ...tabbed("projects"), seq: 4 });
+  await expect.poll(() => scrolled(page)).toBe(600);
+});
+
+test("coming back to a list finds it as it was left", async ({ page }) => {
+  await open(page, tabbed("projects"));
+  const info = page.getByRole("button", { name: "Details of folder20" });
+  await info.click();
+  // As in the app: the details are open, at their width, when it is left.
+  await push(page, { ...tabbed("projects", { detail: detail() }), seq: 2 });
+  await expect
+    .poll(async () => (await panel(page).boundingBox())!.width)
+    .toBe(360);
+  await scrollTo(page, 700);
+  const base = snap().explorer;
+  await push(page, snap({ seq: 3, explorer: { ...base, back: "caches" } }));
+  await expect(page.getByRole("tab")).toHaveCount(0);
+  await push(page, { ...tabbed("projects", { detail: detail() }), seq: 4 });
+  await expect.poll(() => scrolled(page)).toBe(700);
+  await expect(info).toHaveAttribute("aria-pressed", "true");
+  await expect(panel(page)).toContainText("linked from two apps");
+});
+
+test("the Explorer offers the way back only while there is one", async ({
+  page,
+}) => {
+  const base = snap().explorer;
+  await open(page, snap({ explorer: { ...base, back: "caches" } }));
+  const back = page.getByRole("button", { name: "Back to Caches & Projects" });
+  await back.click();
+  expect(await sent(page)).toEqual([{ type: "show", page: "caches" }]);
+  await push(page, snap({ seq: 3 }));
+  await expect(back).toHaveCount(0);
+});

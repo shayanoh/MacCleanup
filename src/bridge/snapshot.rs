@@ -118,6 +118,8 @@ pub struct ExplorerView {
     pub rows: Vec<RowView>,
     /// A row another page asked the Explorer to select.
     pub focus: Option<Focus>,
+    /// The list page this was opened from, to offer the way back.
+    pub back: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]

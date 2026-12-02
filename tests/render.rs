@@ -1641,6 +1641,44 @@ fn the_explorer_footer_counts_marked_tool_cleanups() {
     assert!(text.contains("1 tool cleanup"), "{text}");
 }
 
+#[test]
+fn the_caches_graph_is_the_section_under_the_cursor() {
+    use maccleanup::catalog::{CommandSpec, Mode, ToolEntry};
+    let mut e = targets_screen(GlyphMode::Nerd);
+    let home = e.app.policy.home().to_path_buf();
+    e.app.tool_entries = vec![ToolEntry {
+        id: "cmd".to_string(),
+        tool: "Tool".to_string(),
+        label: "Spotify".to_string(),
+        path: home.join("Library/Caches/Spotify"),
+        regen: "again".to_string(),
+        mode: Mode::Command(CommandSpec::new("/opt/x/bin/tool", &["clean"])),
+        note: None,
+    }];
+    e.app.rebuild_targets();
+    e.app.settle_targets();
+    e.app.graph = GraphMode::Bars;
+    cursor_on_row(&mut e.app, "Spotify");
+    let tools = render(&mut e.app, 170, 40);
+    assert!(tools.contains("of TOOLS & CACHES"), "{tools}");
+    cursor_on_row(&mut e.app, "target");
+    let projects = render(&mut e.app, 170, 40);
+    assert!(projects.contains("of PROJECTS"), "{projects}");
+    // On a heading its section is graphed too (the first line is Projects).
+    e.app.update(Action::Top);
+    let _ = render(&mut e.app, 170, 40);
+    assert_eq!(e.app.graph_hits.len(), project_groups(&e.app));
+}
+
+fn project_groups(app: &App) -> usize {
+    use maccleanup::targets::SectionKind;
+    app.targets
+        .groups
+        .iter()
+        .filter(|g| g.section == SectionKind::Projects)
+        .count()
+}
+
 fn rooted_app(root_rel: &str) -> Env {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().canonicalize().unwrap();
@@ -1924,15 +1962,15 @@ fn the_graph_on_caches_shows_every_listed_project_by_name() {
     assert_eq!(e.app.graph, GraphMode::Bars);
     cursor_on_row(&mut e.app, "target");
     let text = render(&mut e.app, 160, 40);
-    for label in ["api", "shop", "App caches"] {
+    for label in ["api", "shop"] {
         assert!(text.contains(label), "graph label {label}:\n{text}");
     }
     assert!(
         text.contains("selected: api"),
         "the project of the cursor is highlighted:\n{text}"
     );
-    // One bar per group in the list, not one per row of a single group.
-    let groups = e.app.targets.groups.len();
+    // One bar per group of the section, not one per row of a single group.
+    let groups = project_groups(&e.app);
     assert_eq!(e.app.graph_hits.len(), groups);
 }
 
@@ -1942,7 +1980,7 @@ fn clicking_a_project_in_the_graph_selects_its_header() {
     let mut e = targets_screen(GlyphMode::Nerd);
     let _ = render(&mut e.app, 160, 40);
     let hits = e.app.graph_hits.clone();
-    assert_eq!(hits.len(), e.app.targets.groups.len());
+    assert_eq!(hits.len(), project_groups(&e.app));
     for (rect, (g, _)) in hits {
         let (x, y) = centre(rect);
         e.app.update(Action::Click { x, y });
@@ -1960,7 +1998,7 @@ fn the_graph_follows_the_filter_and_folds_do_not_remove_projects_from_it() {
     let _ = render(&mut e.app, 160, 40);
     assert_eq!(
         e.app.graph_hits.len(),
-        e.app.targets.groups.len(),
+        project_groups(&e.app),
         "folded, still graphed"
     );
     e.app.update(Action::FilterOpen);

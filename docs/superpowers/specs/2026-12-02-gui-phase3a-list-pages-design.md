@@ -115,8 +115,16 @@ then confirms the forced commands.
   Explorer, as in the terminal app. (proposal) Reversing, which only the GUI
   has, reorders rows within groups and groups within sections; sections keep
   their fixed order.
-- The filter belongs to one page and is cleared when the page changes. Match
-  positions for highlighting come from Rust.
+- The filter belongs to one page. A list page keeps its filter and inspected
+  line for when it is shown again (decided by the owner on review: coming back
+  finds the page as it was; the web page keeps the scroll per page and tab).
+  Match positions for highlighting come from Rust.
+- Caches & Projects is shown in two tabs, **Projects** and **Tools & caches**:
+  each has its own lines, graph and totals (`set_tab`). The terminal app keeps
+  one list and narrows its graph to the section under the cursor, as its
+  Docker page does.
+- After `show_in_explorer` the Explorer offers "Back to <page>" until another
+  page is shown.
 - Refusals by the session arrive as notices, shown as today's toast.
 - (proposal) Up to 5000 lines per snapshot, then "N more not shown".
   Uninstall with many apps can pass the Explorer's 500. Measure on a real

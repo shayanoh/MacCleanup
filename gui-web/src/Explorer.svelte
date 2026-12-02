@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { date, humanSize, maybeSize } from "./format";
+  import { date, humanSize, maybeSize, pageTitles } from "./format";
   import Grip from "./Grip.svelte";
   import Icon from "./Icon.svelte";
   import {
@@ -209,6 +209,15 @@
 
 <section class="main">
   <div class="top">
+    {#if view.back}
+      {@const back = view.back}
+      <button
+        class="btn primary"
+        onclick={() => send({ type: "show", page: back })}
+      >
+        ← Back to {pageTitles[back]}
+      </button>
+    {/if}
     <div class="crumbs">
       <button class="btn up" disabled={!view.can_go_up} onclick={up}>
         <Icon name="up" />Up

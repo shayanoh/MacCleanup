@@ -44,6 +44,7 @@ export interface ExplorerView {
   rows: RowView[];
   /** A row another page asked to select; apply once per `seq`. */
   focus: { key: string; seq: number } | null;
+  back: PageName | null;
 }
 
 export interface ReviewView {
@@ -139,7 +140,17 @@ export interface StatusView {
   root_note: string | null;
 }
 
+export interface TabView {
+  key: string;
+  title: string;
+  items: number;
+  disk: number;
+  marked: number;
+}
+
 export interface ListView {
+  tabs: TabView[];
+  tab: string | null;
   sort: SortKey;
   reversed: boolean;
   filter: string;
@@ -272,6 +283,7 @@ export type Command =
   | { type: "set_fold"; id: string; open: boolean }
   | { type: "fold_all"; open: boolean }
   | { type: "rescan"; all: boolean }
+  | { type: "set_tab"; tab: string }
   | { type: "inspect"; id: string | null }
   | { type: "mark_related"; id: string }
   | { type: "show_in_explorer"; id: string }

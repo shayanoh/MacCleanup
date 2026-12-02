@@ -17,12 +17,33 @@ use crate::targets::{Group, Line, LineKey, Page, RowKind, SectionKind, weight};
 // shortcut: no windowing; add it if a long Uninstall list makes the page stutter.
 pub const LINE_CAP: usize = 5000;
 
+/// One part of a page that is shown a part at a time.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct TabView {
+    /// [`SectionKind::key`].
+    pub key: &'static str,
+    pub title: &'static str,
+    /// Its items; while filtering, those the filter keeps.
+    pub items: usize,
+    pub disk: u64,
+    pub marked: usize,
+}
+
+/// Caches & Projects is shown one section at a time.
+const CACHES_TABS: [(SectionKind, &str); 2] = [
+    (SectionKind::Projects, "Projects"),
+    (SectionKind::Tools, "Tools & caches"),
+];
+
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct ListView {
     pub sort: &'static str,
     pub reversed: bool,
     pub filter: String,
-    /// Everything listed on this page, whatever the folds and the filter.
+    /// The page's parts, if it has any, and the one shown.
+    pub tabs: Vec<TabView>,
+    pub tab: Option<&'static str>,
+    /// Everything listed in this tab (or page), whatever folds and filter.
     pub items: usize,
     pub size: u64,
     pub disk: u64,
@@ -204,6 +225,15 @@ impl Bridge {
         if self.reversed {
             lines = reversed(lines);
         }
+        let (tabs, tab) = if page == Page::Caches {
+            let tabs = self.tab_views(&lines, !query.is_empty());
+            let on_page = !lines.is_empty();
+            let targets = &self.session.targets;
+            lines.retain(|l| targets.section_of(*l) == Some(self.tab));
+            (tabs, Some((self.tab.key(), on_page)))
+        } else {
+            (Vec::new(), None)
+        };
         let shown = lines
             .iter()
             .filter(|l| matches!(l, Line::Row { .. }))
@@ -229,13 +259,23 @@ impl Bridge {
             table.insert(id, key);
         }
         self.line_table = table;
-        let empty = views.is_empty().then(|| self.empty_words(page));
+        let empty = views.is_empty().then(|| match tab {
+            // The page has something, just not in this tab.
+            Some((_, true)) if query.is_empty() => "(nothing here: see the other tab)".into(),
+            Some((_, true)) => "(nothing matches the filter)".into(),
+            _ => self.empty_words(page),
+        });
         let detail = self.detail_view(page);
-        let on_page = || self.groups_of(page);
+        let on_page = || {
+            self.groups_of(page)
+                .filter(|g| tab.is_none() || g.section == self.tab)
+        };
         Some(ListView {
             sort: self.sort.name(),
             reversed: self.reversed,
             filter: self.filter.clone(),
+            tabs,
+            tab: tab.map(|(key, _)| key),
             items: on_page().map(|g| g.rows.len()).sum(),
             size: on_page().map(Group::size).sum(),
             disk: on_page().map(Group::disk).sum(),
@@ -246,6 +286,55 @@ impl Bridge {
             detail,
             graph,
         })
+    }
+
+    fn tab_views(&self, lines: &[Line], filtering: bool) -> Vec<TabView> {
+        let targets = &self.session.targets;
+        CACHES_TABS
+            .iter()
+            .map(|&(kind, title)| {
+                let groups = || targets.groups.iter().filter(move |g| g.section == kind);
+                let items = if filtering {
+                    lines
+                        .iter()
+                        .filter(|l| matches!(l, Line::Row { .. }))
+                        .filter(|l| targets.section_of(**l) == Some(kind))
+                        .count()
+                } else {
+                    groups().map(|g| g.rows.len()).sum()
+                };
+                TabView {
+                    key: kind.key(),
+                    title,
+                    items,
+                    disk: groups().map(Group::disk).sum(),
+                    marked: self.marked_in(kind),
+                }
+            })
+            .collect()
+    }
+
+    pub(super) fn set_tab(&mut self, key: &str) -> Result<(), CommandError> {
+        if self.page != PageName::Caches {
+            return Err(CommandError::WrongPage);
+        }
+        let Some(&(kind, _)) = CACHES_TABS.iter().find(|(k, _)| k.key() == key) else {
+            return Err(CommandError::Refused("there is no such tab".into()));
+        };
+        self.tab = kind;
+        Ok(())
+    }
+
+    /// Rows of one section that are marked themselves.
+    fn marked_in(&self, kind: SectionKind) -> usize {
+        self.session
+            .targets
+            .groups
+            .iter()
+            .filter(|g| g.section == kind)
+            .flat_map(|g| g.rows.iter())
+            .filter(|r| self.session.row_mark(r) == MarkState::Marked)
+            .count()
     }
 
     fn graph_group(&self, id: String, group: usize, key: &LineKey) -> GraphGroupView {
@@ -364,8 +453,10 @@ impl Bridge {
             self.session.notice = Some("That folder is not in the scan".into());
             return Ok(());
         };
+        let from = self.page;
         self.stack = chain;
         self.change_page(PageName::Explorer);
+        self.back = Some(from);
         self.focus_seq += 1;
         self.focus = Some((
             self.current().path.clone(),
@@ -405,10 +496,7 @@ impl Bridge {
                 .iter()
                 .filter(move |g| g.section == kind)
         };
-        let marked = groups()
-            .flat_map(|g| g.rows.iter())
-            .filter(|r| self.session.row_mark(r) == MarkState::Marked)
-            .count();
+        let marked = self.marked_in(kind);
         LineView::Section {
             id,
             section: kind.key(),
@@ -782,6 +870,121 @@ mod tests {
         assert_eq!(view(&mut b).filter, "");
     }
 
+    fn two_parts(b: &mut Bridge, home: &Path) -> ListView {
+        let mut project = group("~/web", None, vec![folder_row(&home.join("web"))]);
+        project.section = SectionKind::Projects;
+        let tool = group("npm", None, vec![folder_row(&home.join("npm"))]);
+        hand_made(b, vec![project, tool])
+    }
+
+    fn titles(v: &ListView) -> Vec<&str> {
+        v.lines
+            .iter()
+            .filter_map(|l| match l {
+                LineView::Group { title, .. } => Some(title.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn set_tab(b: &mut Bridge, tab: &str) -> Result<(), CommandError> {
+        b.handle(Command::SetTab { tab: tab.into() }).map(|_| ())
+    }
+
+    #[test]
+    fn caches_is_split_into_projects_and_tools() {
+        let (_d, home, mut b) = caches();
+        let v = two_parts(&mut b, &home);
+        let tabs: Vec<_> = v.tabs.iter().map(|t| (t.key, t.title, t.items)).collect();
+        assert_eq!(
+            tabs,
+            [("projects", "Projects", 1), ("tools", "Tools & caches", 1)]
+        );
+        assert_eq!(v.tab, Some("projects"));
+        assert_eq!(titles(&v), ["~/web"]);
+        assert_eq!((v.graph.len(), v.items, v.shown, v.disk), (1, 1, 1, 4096));
+        set_tab(&mut b, "tools").unwrap();
+        let v = view(&mut b);
+        assert_eq!((v.tab, titles(&v)), (Some("tools"), vec!["npm"]));
+        assert_eq!(v.graph[0].label, "npm");
+        for bad in ["", "apps", "nope"] {
+            assert!(set_tab(&mut b, bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(view(&mut b).tab, Some("tools"));
+    }
+
+    #[test]
+    fn a_mark_in_the_other_tab_is_counted_on_it() {
+        let (_d, home, mut b) = caches();
+        let v = two_parts(&mut b, &home);
+        mark(&mut b, "caches", &id_of_row(&v, "web")).unwrap();
+        set_tab(&mut b, "tools").unwrap();
+        let v = view(&mut b);
+        assert_eq!(v.tabs.iter().map(|t| t.marked).collect::<Vec<_>>(), [1, 0]);
+    }
+
+    #[test]
+    fn a_tab_with_nothing_says_where_to_look() {
+        let (_d, home, mut b) = caches();
+        two_parts(&mut b, &home);
+        b.handle(Command::SetFilter { text: "npm".into() }).unwrap();
+        let v = view(&mut b);
+        assert_eq!(v.empty.as_deref(), Some("(nothing matches the filter)"));
+        assert_eq!(v.tabs.iter().map(|t| t.items).collect::<Vec<_>>(), [0, 1]);
+    }
+
+    #[test]
+    fn only_caches_has_tabs() {
+        let (_d, _home, mut b) = caches();
+        b.handle(Command::Show {
+            page: PageName::Runtimes,
+        })
+        .unwrap();
+        let v = view(&mut b);
+        assert!(v.tabs.is_empty() && v.tab.is_none());
+        assert_eq!(set_tab(&mut b, "tools"), Err(CommandError::WrongPage));
+    }
+
+    #[test]
+    fn show_in_explorer_offers_the_way_back_and_the_list_is_as_it_was() {
+        let (_d, _home, mut b) = caches();
+        b.handle(Command::SetFilter { text: "web".into() }).unwrap();
+        let id = id_of_row(&view(&mut b), "web");
+        inspect(&mut b, &id);
+        assert!(view(&mut b).detail.is_some());
+        b.handle(Command::ShowInExplorer { id: id.clone() })
+            .unwrap();
+        assert_eq!(b.snapshot().explorer.back, Some("caches"));
+        // Moving about in the Explorer keeps the way back, and its own filter.
+        assert_eq!(b.snapshot().explorer.filter, "");
+        b.handle(Command::Up).unwrap();
+        assert_eq!(b.snapshot().explorer.back, Some("caches"));
+        b.handle(Command::Show {
+            page: PageName::Caches,
+        })
+        .unwrap();
+        let v = view(&mut b);
+        assert_eq!(v.filter, "web");
+        assert_eq!(v.detail.map(|d| d.id), Some(id));
+        // Back by hand: the offer is gone.
+        b.handle(Command::Show {
+            page: PageName::Explorer,
+        })
+        .unwrap();
+        assert_eq!(b.snapshot().explorer.back, None);
+    }
+
+    #[test]
+    fn another_page_takes_the_way_back_away() {
+        let (_d, _home, mut b) = caches();
+        let id = id_of_row(&view(&mut b), "web");
+        b.handle(Command::ShowInExplorer { id }).unwrap();
+        for page in [PageName::Tobedeleted, PageName::Explorer] {
+            b.handle(Command::Show { page }).unwrap();
+        }
+        assert_eq!(b.snapshot().explorer.back, None);
+    }
+
     #[test]
     fn reversing_keeps_sections_in_place() {
         use crate::targets::Line::{Group as G, Row, Section};
@@ -814,6 +1017,7 @@ mod tests {
     #[test]
     fn copies_with_one_title_and_a_folder_in_two_groups_get_their_own_ids() {
         let (_d, home, mut b) = caches();
+        set_tab(&mut b, "tools").unwrap();
         let shared = home.join("web");
         let v = hand_made(
             &mut b,
@@ -1014,9 +1218,7 @@ mod tests {
         })
         .unwrap();
         settle(&mut b);
-        assert_eq!(view(&mut b).detail, None, "leaving the page forgets it");
-        inspect(&mut b, &id);
-        assert!(view(&mut b).detail.is_some());
+        assert!(view(&mut b).detail.is_some(), "the page kept it");
         b.session.targets.groups.clear();
         b.session.targets_synced = true;
         assert_eq!(view(&mut b).detail, None);

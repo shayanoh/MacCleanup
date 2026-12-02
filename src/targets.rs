@@ -1008,6 +1008,14 @@ impl Targets {
         });
     }
 
+    /// The section a line is listed under.
+    pub fn section_of(&self, line: Line) -> Option<SectionKind> {
+        match line {
+            Line::Section(kind) => Some(kind),
+            Line::Group(g) | Line::Row { group: g, .. } => self.groups.get(g).map(|g| g.section),
+        }
+    }
+
     /// The name of `line`, if it is in this list.
     pub fn key_of(&self, line: Line) -> Option<LineKey> {
         Some(match line {

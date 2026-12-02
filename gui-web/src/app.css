@@ -1621,6 +1621,7 @@ button:not(:disabled),
   outline: 0;
   box-shadow: inset 2px 0 0 var(--accent);
 }
+html[data-restoring] .app,
 html[data-resizing] .app {
   transition: none;
 }
@@ -1656,4 +1657,42 @@ html[data-resizing] * {
   row-gap: 6px;
   padding-top: 8px;
   padding-bottom: 8px;
+}
+.tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.tabs button {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin-bottom: -1px;
+  padding: 7px 12px 9px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: var(--muted);
+}
+.tabs button:hover {
+  color: var(--text);
+}
+.tabs button[aria-selected="true"] {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+.tabs b {
+  font-family: var(--display);
+  font-size: 15px;
+}
+.tabs small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.tabs .gain {
+  color: var(--marked);
+  font-size: 12px;
+  font-weight: 600;
 }

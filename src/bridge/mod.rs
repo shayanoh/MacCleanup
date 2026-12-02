@@ -21,7 +21,7 @@ use crate::session::{
     Change, Consent, Dialog, DialogId, ForeverTarget, Review, ReviewItem, Screen, Session, SortBy,
     cmp_rows,
 };
-use crate::targets::{LineKey, Page};
+use crate::targets::{LineKey, Page, SectionKind};
 use crate::usage::Usage;
 
 pub use dialogs::{
@@ -107,6 +107,10 @@ pub enum Command {
     },
     FoldAll {
         open: bool,
+    },
+    /// Show another part of a page that has tabs.
+    SetTab {
+        tab: String,
     },
     /// Show the details of a list line, or of none.
     Inspect {
@@ -260,6 +264,12 @@ pub struct Bridge {
     held_epoch: u64,
     /// The list line whose details are wanted.
     inspected: Option<LineKey>,
+    /// The part of Caches & Projects shown.
+    tab: SectionKind,
+    /// The filter and inspected line of each list page left, by page name.
+    places: HashMap<&'static str, (String, Option<LineKey>)>,
+    /// The list page the Explorer was opened from, while that way is open.
+    back: Option<PageName>,
     /// The folder and row the Explorer was asked to select.
     focus: Option<(PathBuf, Focus)>,
     focus_seq: u64,
@@ -297,6 +307,9 @@ impl Bridge {
             held_table: Vec::new(),
             held_epoch: 0,
             inspected: None,
+            tab: SectionKind::Projects,
+            places: HashMap::new(),
+            back: None,
             focus: None,
             focus_seq: 0,
             fda_missing: false,
@@ -411,6 +424,7 @@ impl Bridge {
                 total_rows,
                 rows: views,
                 focus,
+                back: self.back.map(PageName::name),
             },
             list,
             tray: TrayView {
@@ -429,11 +443,17 @@ impl Bridge {
     }
 
     fn change_page(&mut self, page: PageName) {
-        // A filter and the inspected line belong to the page they were on.
+        // A list page keeps its filter and inspected line for when it is
+        // shown again; the Explorer's filter belongs to its folder.
         if page != self.page {
-            self.filter.clear();
+            let filter = std::mem::take(&mut self.filter);
+            let inspected = self.inspected.take();
+            if self.page.list().is_some() {
+                self.places.insert(self.page.name(), (filter, inspected));
+            }
+            (self.filter, self.inspected) = self.places.remove(page.name()).unwrap_or_default();
             self.line_table.clear();
-            self.inspected = None;
+            self.back = None;
         }
         self.page = page;
         self.dirty = true;
@@ -827,6 +847,7 @@ impl Bridge {
                 Ok(())
             }
             Command::SetFold { id, open } => self.set_fold(&id, open),
+            Command::SetTab { tab } => self.set_tab(&tab),
             Command::Inspect { id } => self.inspect(id.as_deref()),
             Command::MarkRelated { id } => self.mark_related(&id),
             Command::ShowInExplorer { id } => self.show_in_explorer(&id),

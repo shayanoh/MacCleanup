@@ -22,7 +22,7 @@ use crate::fmt::{eighths_bar, human_size, marquee};
 use crate::glyphs::Glyphs;
 use crate::scan::Row;
 use crate::session::ListEmpty;
-use crate::targets::{Line, RowKind, SectionKind, weight};
+use crate::targets::{Line, Page, RowKind, SectionKind, weight};
 
 /// Below this width the side pane would be unreadable, so only the list shows.
 const SIDE_MIN_TOTAL: u16 = 76;
@@ -746,13 +746,19 @@ fn render_side(frame: &mut Frame, area: Rect, app: &App) -> graph::GraphOut {
     hits
 }
 
-/// What the graph shows: one box or bar for every project and tool in the
-/// list (the groups, honouring the filter), named by their short label. The
-/// one holding the cursor is highlighted.
+/// What the graph shows: one box or bar for every group in the list
+/// (honouring the filter), named by its short label; on Caches & Projects only
+/// those of the section holding the cursor, as on the Docker page. The one
+/// holding the cursor is highlighted.
 fn graph_data(app: &App) -> GraphData {
+    let section = (app.page() == Page::Caches)
+        .then(|| app.tlines.get(app.tcursor))
+        .flatten()
+        .and_then(|l| app.targets.section_of(*l));
     let shown: Vec<usize> = app
         .tlines
         .iter()
+        .filter(|l| section.is_none() || app.targets.section_of(**l) == section)
         .filter_map(|l| match l {
             Line::Group(g) => Some(*g),
             _ => None,
@@ -786,7 +792,9 @@ fn graph_data(app: &App) -> GraphData {
         keys: shown.iter().map(|&g| (g, usize::MAX)).collect(),
         by_size: false,
         cursor: cursor_group.and_then(|g| shown.iter().position(|s| *s == g)),
-        scope: "everything listed".to_string(),
+        scope: section
+            .map_or("everything listed", SectionKind::title)
+            .to_string(),
         weights,
         rows,
     }

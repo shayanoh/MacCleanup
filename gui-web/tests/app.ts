@@ -129,6 +129,8 @@ export const listView = (patch: Partial<ListView> = {}): ListView => ({
   sort: "disk",
   reversed: false,
   filter: "",
+  tabs: [],
+  tab: null,
   items: 4,
   size: 8000,
   disk: 12000,

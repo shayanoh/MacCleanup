@@ -1,6 +1,12 @@
+<script module lang="ts">
+  /** Where each list and tab was left: a page is destroyed when another one is
+   * shown, and this outlives it. */
+  const places = new Map<string, { selected: string | null; scroll: number }>();
+</script>
+
 <script lang="ts">
-  import { untrack } from "svelte";
-  import { count, date, humanSize, maybeSize } from "./format";
+  import { tick, untrack } from "svelte";
+  import { count, date, humanSize, maybeSize, pageTitles } from "./format";
   import GroupMap from "./GroupMap.svelte";
   import Icon from "./Icon.svelte";
   import ListInspector from "./ListInspector.svelte";
@@ -17,13 +23,6 @@
   type Block =
     | { id: string; section: Section }
     | { id: string; group: Group | null; rows: Row[] };
-
-  const titles: Record<string, string> = {
-    caches: "Caches & Projects",
-    runtimes: "Runtimes",
-    uninstall: "Uninstall",
-    leftovers: "Leftovers",
-  };
 
   // `App` shows this component only while the snapshot carries a list.
   let list = $derived(snapshot.list as ListView);
@@ -76,14 +75,39 @@
   let filter = $state("");
   let timer: ReturnType<typeof setTimeout> | undefined;
   let table = $state<HTMLElement>();
-  // Another page: its own selection and filter. Derived, so that only a new
-  // page runs this: every snapshot replaces the `snapshot` object itself.
+  let scroller = $state<HTMLElement>();
+  // Another page or tab: its selection and scroll as they were left. Derived,
+  // so that only that runs this: every snapshot replaces the object itself.
+  let spot = $derived(`${snapshot.screen}:${list.tab ?? ""}`);
+  $effect(() => {
+    const at = spot;
+    untrack(() => {
+      const was = places.get(at);
+      selected = was?.selected ?? null;
+      // The scroll was measured at the final width: the details column must
+      // not still be sliding in, or the browser shifts the list under it.
+      const root = document.documentElement.dataset;
+      if (was) root.restoring = "";
+      void tick().then(() => {
+        if (scroller) scroller.scrollTop = was?.scroll ?? 0;
+        requestAnimationFrame(() => delete root.restoring);
+      });
+    });
+  });
+  function keep(patch: { selected?: string | null; scroll?: number }) {
+    const was = places.get(spot) ?? { selected: null, scroll: 0 };
+    places.set(spot, { ...was, ...patch });
+  }
+  function choose(id: string | null) {
+    selected = id;
+    keep({ selected: id });
+  }
+  // Another page: its own filter.
   let screen = $derived(snapshot.screen);
   $effect(() => {
     void screen;
     untrack(() => {
       clearTimeout(timer);
-      selected = null;
       filter = list.filter;
     });
   });
@@ -104,12 +128,12 @@
   const foldAll = (open: boolean) => void send({ type: "fold_all", open });
   const show = (r: Row) => void send({ type: "show_in_explorer", id: r.id });
   function select(line: LineView) {
-    selected = selected === line.id ? null : line.id;
+    choose(selected === line.id ? null : line.id);
     void send({ type: "inspect", id: selected });
   }
   /** A box of the graph selects its header; the list stays where it is. */
   function pick(id: string) {
-    selected = id;
+    choose(id);
     void send({ type: "inspect", id });
   }
   function click(line: LineView, event: MouseEvent) {
@@ -160,7 +184,7 @@
 <section class="main">
   <div class="top">
     <div class="crumbs">
-      <span class="path">{titles[snapshot.screen]}</span>
+      <span class="path">{pageTitles[snapshot.screen]}</span>
     </div>
     <div class="tools">
       <button class="btn" onclick={() => send({ type: "rescan", all: true })}>
@@ -206,6 +230,21 @@
         {/each}
       </div>
     {/if}
+    {#if list.tabs.length}
+      <div class="tabs" role="tablist" aria-label="Parts">
+        {#each list.tabs as t (t.key)}
+          <button
+            role="tab"
+            aria-selected={list.tab === t.key}
+            onclick={() => send({ type: "set_tab", tab: t.key })}
+          >
+            <b>{t.title}</b>
+            <small>{count(t.items, "item")} · {humanSize(t.disk)}</small>
+            {#if t.marked}<span class="gain">{t.marked} marked</span>{/if}
+          </button>
+        {/each}
+      </div>
+    {/if}
     <div class="stats">
       <span><b>{count(list.items, "item")}</b></span>
       <span><b>{humanSize(list.size)}</b>of files</span>
@@ -244,7 +283,11 @@
         <span></span>
       </div>
     </div>
-    <div class="scroll">
+    <div
+      class="scroll"
+      bind:this={scroller}
+      onscroll={(e) => keep({ scroll: e.currentTarget.scrollTop })}
+    >
       {#each blocks as block (block.id)}
         {#if "section" in block}
           {@const s = block.section}

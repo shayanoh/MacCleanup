@@ -4,6 +4,9 @@ Spec: `docs/superpowers/specs/2026-12-01-gui-design.md`. Each phase gets its
 own detailed plan, written when the one before it is done, because it builds on
 interfaces that do not exist yet. This file fixes order, content and gates.
 
+> Decided 2026-12-02 for the Docker page: one tab per section, each with its own
+> list and graph, as on Caches & Projects.
+
 ## Requirements the owner asked to keep in view
 
 1. `--features gui` installs **both** `maccleanup` and `maccleanup-gui`.

@@ -6,6 +6,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Added
 
+- Desktop app: Caches & Projects is split into Projects and Tools & caches tabs; after Show in Explorer a button leads back, and a list page is as you left it (filter, details, scroll).
 - GUI lists: the graph and column headers stay while the list scrolls, the graph can be hidden, and the details panel is wider, laid out in sections and resizable.
 - Desktop app: the Caches & Projects page, with marking, folds, sort, filter, progress, a graph of the groups, details of a row and the folders sharing its data, and Show in Explorer.
 - Desktop app: Rescan buttons, and a warning when Full Disk Access is missing.
@@ -13,6 +14,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Changed
 
+- Caches & Projects (terminal app): the graph shows the section under the cursor, not every group on the page.
 - `y` on a review that runs commands now waits until the window has finished opening and the end of the list has actually been drawn. `x` (move, then delete for good) waits for the same, so it can no longer run commands you have not seen.
 
 ### Fixed

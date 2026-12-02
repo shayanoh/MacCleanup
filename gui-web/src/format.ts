@@ -1,3 +1,5 @@
+import type { PageName } from "./types";
+
 const UNITS = ["B", "KB", "MB", "GB", "TB"];
 
 export function humanSize(bytes: number): string {
@@ -46,3 +48,12 @@ export function parts(
   });
   return out;
 }
+
+export const pageTitles: Record<PageName, string> = {
+  explorer: "Explorer",
+  tobedeleted: "To Be Deleted",
+  caches: "Caches & Projects",
+  runtimes: "Runtimes",
+  uninstall: "Uninstall",
+  leftovers: "Leftovers",
+};
