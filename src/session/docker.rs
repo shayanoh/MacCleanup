@@ -13,7 +13,7 @@ use crate::docker::browse::BrowseState;
 use crate::docker::cli::{DockerCli, vm_disk_allocated};
 use crate::docker::model::ItemId;
 use crate::docker::state::DockerLoad;
-use crate::docker::view::{DKind, DSection};
+use crate::docker::view::{DKind, DLine, DSection};
 use crate::docker::vmtools::BrowseSource;
 
 /// Is this key in the shared selection one of Docker's?
@@ -270,6 +270,18 @@ impl Session {
             self.dock.trim_declined = false;
         }
         self.marks_changed();
+    }
+
+    /// The mark key on a line of the Docker list. `shown` are the keys listed
+    /// under it: a section band marks those that are safe to take in bulk.
+    pub fn toggle_docker_line(&mut self, line: &DLine, shown: &[String]) {
+        match line.kind {
+            DKind::Section(section) => self.mark_docker_bulk(section, shown),
+            DKind::Layer(_) => {
+                self.notice = Some("A layer goes with its image: mark the image".to_string());
+            }
+            _ => self.toggle_docker_item(&line.key),
+        }
     }
 
     pub fn toggle_docker_item(&mut self, key: &str) {

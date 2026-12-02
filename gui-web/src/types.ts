@@ -2,14 +2,23 @@
 
 export type MarkView = "unmarked" | "marked" | "covered";
 export type Safety = "safe" | "caution" | "guard";
-export type SortKey = "name" | "size" | "disk" | "frees" | "modified";
+export type SortKey =
+  | "name"
+  | "size"
+  | "disk"
+  | "frees"
+  | "modified"
+  // Docker's columns
+  | "last_used"
+  | "created";
 export type PageName =
   | "explorer"
   | "tobedeleted"
   | "caches"
   | "runtimes"
   | "uninstall"
-  | "leftovers";
+  | "leftovers"
+  | "docker";
 
 export interface KidView {
   name: string;
@@ -256,6 +265,97 @@ export type LineView =
       share: number;
     };
 
+export interface DockerPageView {
+  status: {
+    reading: WorkView | null;
+    error: string | null;
+    warning: string | null;
+    totals: {
+      images: number;
+      volumes: number;
+      cache: number;
+      in_use: number;
+    } | null;
+  };
+  strip: {
+    id: string;
+    text: string;
+    up_to: number;
+    marked: boolean;
+    auto: boolean;
+  } | null;
+  tabs: {
+    key: string;
+    title: string;
+    items: number;
+    size: number;
+    marked: number;
+  }[];
+  tab: string;
+  band: {
+    id: string;
+    title: string;
+    count: number;
+    size: number;
+    marked: number;
+    frees: number | null;
+  } | null;
+  lines: DockerLineView[];
+  more: number;
+  empty: string | null;
+  sort: SortKey;
+  reversed: boolean;
+  filter: string;
+  graph: GraphGroupView[];
+  detail: DockerDetailView | null;
+}
+
+export interface DockerLineView {
+  id: string;
+  depth: number;
+  kind: "image" | "layer" | "container" | "volume" | "cache";
+  name: string;
+  hits: number[];
+  tags: string[];
+  safety: Safety;
+  open: boolean | null;
+  markable: boolean;
+  marked: boolean;
+  refused: boolean;
+  size: number | null;
+  frees:
+    { kind: "none" | "shared" } | { kind: "exact" | "at_most"; bytes: number };
+  last_used: string;
+  proxy: boolean;
+  created: string;
+  share: number | null;
+  can_look: boolean;
+}
+
+export interface DockerDetailView {
+  id: string;
+  title: string;
+  safety: Safety;
+  lines: {
+    tone:
+      | "heading"
+      | "id"
+      | "text"
+      | "dim"
+      | "warn"
+      | "good"
+      | "bad"
+      | "marked"
+      | "blank";
+    text: string;
+  }[];
+  markable: boolean;
+  marked: boolean;
+  refused: boolean;
+  can_look: boolean;
+  needed: boolean | null;
+}
+
 export interface Snapshot {
   seq: number;
   screen: PageName;
@@ -267,6 +367,8 @@ export interface Snapshot {
   explorer: ExplorerView;
   /** Only on one of the four list pages. */
   list: ListView | null;
+  /** Only on the Docker page. */
+  docker: DockerPageView | null;
   tray: { marked: number; frees: number | null; up_to: number };
   gauge: {
     total: number;
@@ -303,6 +405,7 @@ export type Command =
   | { type: "show"; page: PageName }
   | { type: "restore"; id: string }
   | { type: "ask_delete_forever"; id: string }
-  | { type: "ask_empty_all" };
+  | { type: "ask_empty_all" }
+  | { type: "mark_needed"; id: string; marked: boolean };
 
 export type Send = (command: Command) => Promise<void>;

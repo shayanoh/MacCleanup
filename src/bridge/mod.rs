@@ -4,6 +4,7 @@
 //! send a path nor reach a rule the session enforces.
 
 mod dialogs;
+mod docker;
 mod lists;
 mod snapshot;
 
@@ -26,6 +27,10 @@ use crate::usage::Usage;
 
 pub use dialogs::{
     CommandView, DialogBody, DialogView, OutcomeView, REVIEW_CAP, ReviewItemView, ReviewView,
+};
+pub use docker::{
+    DockerBandView, DockerDetailView, DockerLineView, DockerPageView, DockerStatusView,
+    DockerTabView, DockerTotalsView, FreesView, StripView, TextLineView,
 };
 pub use lists::{
     DetailView, GraphGroupView, HolderView, LINE_CAP, LineView, ListView, SpaceViewOut,
@@ -135,6 +140,11 @@ pub enum Command {
         id: String,
     },
     AskEmptyAll,
+    /// Docker: mark (or unmark) the containers that must go before an item.
+    MarkNeeded {
+        id: String,
+        marked: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -145,16 +155,21 @@ pub enum SortKey {
     Disk,
     Frees,
     Modified,
+    /// Docker's columns.
+    LastUsed,
+    Created,
 }
 
 impl SortKey {
-    fn column(self) -> SortBy {
+    /// The Explorer's and the lists' column; Docker's own have none.
+    fn column(self) -> Option<SortBy> {
         match self {
-            SortKey::Name => SortBy::Name,
-            SortKey::Size => SortBy::Size,
-            SortKey::Disk => SortBy::Disk,
-            SortKey::Frees => SortBy::Frees,
-            SortKey::Modified => SortBy::Modified,
+            SortKey::Name => Some(SortBy::Name),
+            SortKey::Size => Some(SortBy::Size),
+            SortKey::Disk => Some(SortBy::Disk),
+            SortKey::Frees => Some(SortBy::Frees),
+            SortKey::Modified => Some(SortBy::Modified),
+            SortKey::LastUsed | SortKey::Created => None,
         }
     }
 
@@ -165,6 +180,8 @@ impl SortKey {
             SortKey::Disk => "disk",
             SortKey::Frees => "frees",
             SortKey::Modified => "modified",
+            SortKey::LastUsed => "last_used",
+            SortKey::Created => "created",
         }
     }
 }
@@ -178,6 +195,7 @@ pub enum PageName {
     Runtimes,
     Uninstall,
     Leftovers,
+    Docker,
 }
 
 impl PageName {
@@ -189,6 +207,7 @@ impl PageName {
             PageName::Runtimes => "runtimes",
             PageName::Uninstall => "uninstall",
             PageName::Leftovers => "leftovers",
+            PageName::Docker => "docker",
         }
     }
 
@@ -200,13 +219,14 @@ impl PageName {
             PageName::Runtimes => Screen::Runtimes,
             PageName::Uninstall => Screen::Uninstall,
             PageName::Leftovers => Screen::Leftovers,
+            PageName::Docker => Screen::Docker,
         }
     }
 
     /// The sections this page lists, if it is a list page.
     fn list(self) -> Option<Page> {
         match self {
-            PageName::Explorer | PageName::Tobedeleted => None,
+            PageName::Explorer | PageName::Tobedeleted | PageName::Docker => None,
             PageName::Caches => Some(Page::Caches),
             PageName::Runtimes => Some(Page::Runtimes),
             PageName::Uninstall => Some(Page::Uninstall),
@@ -254,6 +274,8 @@ pub struct Bridge {
     stack: Vec<Arc<Node>>,
     sort: SortKey,
     reversed: bool,
+    /// The column those sort by.
+    column: SortBy,
     filter: String,
     page: PageName,
     animate: bool,
@@ -287,6 +309,7 @@ pub struct Bridge {
     listed_idle: bool,
     /// Something happened that makes `rows` out of date.
     dirty: bool,
+    docker: docker::DockerSide,
 }
 
 impl Bridge {
@@ -300,6 +323,8 @@ impl Bridge {
             stack: vec![root],
             sort: SortKey::Disk,
             reversed: false,
+            column: SortBy::Disk,
+            docker: docker::DockerSide::new(),
             filter: String::new(),
             page: PageName::Explorer,
             animate: true,
@@ -370,11 +395,13 @@ impl Bridge {
         self.apply(changes);
         let list = self.list_view();
         let focus = self.focus_view();
+        let docker = self.docker_view();
         // A list page lists no folder: nothing is read or sent for it.
-        if list.is_none() {
+        let no_folder = list.is_some() || docker.is_some();
+        if !no_folder {
             self.refresh_rows();
         }
-        let rows: &[Row] = if list.is_some() { &[] } else { &self.rows };
+        let rows: &[Row] = if no_folder { &[] } else { &self.rows };
         let table: Vec<PathBuf> = rows.iter().take(ROW_CAP).map(|r| r.path.clone()).collect();
         self.table = table;
         let views = rows
@@ -427,6 +454,7 @@ impl Bridge {
                 back: self.back.map(PageName::name),
             },
             list,
+            docker,
             tray: TrayView {
                 marked: self.session.marks.len() + self.session.tool_marks.len(),
                 frees: self.session.joint_frees(),
@@ -448,11 +476,12 @@ impl Bridge {
         if page != self.page {
             let filter = std::mem::take(&mut self.filter);
             let inspected = self.inspected.take();
-            if self.page.list().is_some() {
+            if self.page.list().is_some() || self.page == PageName::Docker {
                 self.places.insert(self.page.name(), (filter, inspected));
             }
             (self.filter, self.inspected) = self.places.remove(page.name()).unwrap_or_default();
             self.line_table.clear();
+            self.docker.forget_ids();
             self.back = None;
         }
         self.page = page;
@@ -497,8 +526,11 @@ impl Bridge {
     /// Scan again, as `r`/`R` do in the terminal app. A list page is built
     /// from the whole tree, so there it is always everything.
     fn rescan(&mut self, all: bool) {
-        if self.page == PageName::Tobedeleted {
-            return;
+        match self.page {
+            PageName::Tobedeleted => return,
+            // The Docker page is not built from the scan: read Docker again.
+            PageName::Docker => return self.session.reload_docker(),
+            _ => {}
         }
         if !self.session.scanner.is_idle() {
             self.session.notice = Some("A scan is still running. Wait for it to finish.".into());
@@ -743,6 +775,12 @@ impl Bridge {
                 Ok(())
             }
             Command::ToggleMark { page, id } => {
+                if self.page == PageName::Docker {
+                    if page != self.page.name() {
+                        return Err(CommandError::WrongPage);
+                    }
+                    return self.toggle_docker(&id);
+                }
                 if let Some(list) = self.page.list() {
                     if page != self.page.name() {
                         return Err(CommandError::WrongPage);
@@ -827,10 +865,16 @@ impl Bridge {
                 Ok(())
             }
             Command::SetSort { by } => {
+                if self.page == PageName::Docker {
+                    return self.sort_docker(by);
+                }
+                let column = by
+                    .column()
+                    .ok_or_else(|| CommandError::Refused("this page has no such column".into()))?;
                 self.reversed = by == self.sort && !self.reversed;
-                self.sort = by;
-                self.session.list_sort = by.column();
-                self.session.targets.sort(by.column());
+                (self.sort, self.column) = (by, column);
+                self.session.list_sort = column;
+                self.session.targets.sort(column);
                 self.dirty = true;
                 Ok(())
             }
@@ -846,9 +890,17 @@ impl Bridge {
                 }
                 Ok(())
             }
+            Command::SetFold { id, open } if self.page == PageName::Docker => {
+                self.fold_docker(&id, open)
+            }
             Command::SetFold { id, open } => self.set_fold(&id, open),
+            Command::SetTab { tab } if self.page == PageName::Docker => self.set_docker_tab(&tab),
             Command::SetTab { tab } => self.set_tab(&tab),
+            Command::Inspect { id } if self.page == PageName::Docker => {
+                self.inspect_docker(id.as_deref())
+            }
             Command::Inspect { id } => self.inspect(id.as_deref()),
+            Command::MarkNeeded { id, marked } => self.mark_needed(&id, marked),
             Command::MarkRelated { id } => self.mark_related(&id),
             Command::ShowInExplorer { id } => self.show_in_explorer(&id),
             Command::Rescan { all } => {
@@ -856,6 +908,10 @@ impl Bridge {
                 Ok(())
             }
             Command::FoldAll { open } => {
+                if self.page == PageName::Docker {
+                    self.fold_all_docker(open);
+                    return Ok(());
+                }
                 if self.page.list().is_none() {
                     return Err(CommandError::WrongPage);
                 }
@@ -940,7 +996,7 @@ impl Bridge {
             let query = crate::filter::parse(&self.filter);
             rows.retain(|r| query.matches(&r.name.to_string_lossy()).is_some());
         }
-        let column = self.sort.column();
+        let column = self.column;
         rows.sort_by(|a, b| cmp_rows(column, a, b));
         if self.reversed {
             rows.reverse();

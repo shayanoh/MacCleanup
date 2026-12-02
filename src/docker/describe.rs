@@ -310,6 +310,9 @@ pub enum Detail {
     Blank,
 }
 
+/// How a front end writes a size, so one figure reads one way on its page.
+pub type SizeWords = fn(u64) -> String;
+
 /// Everything the details pane says about `line`. `dot` separates facts on
 /// one line, `ellipsis` stands for a figure not worked out.
 pub fn details(
@@ -319,6 +322,7 @@ pub fn details(
     now: i64,
     dot: &str,
     ellipsis: &str,
+    size: SizeWords,
 ) -> Vec<Detail> {
     use Detail::*;
     let mut out = Vec::new();
@@ -340,7 +344,7 @@ pub fn details(
             out.push(Blank);
             out.push(Text(format!(
                 "size {} {dot} created {}",
-                human_size(l.size),
+                size(l.size),
                 date(l.created)
             )));
             let with = layer_shared_with(dock, image, &l.diff_id);
@@ -420,8 +424,8 @@ pub fn details(
             out.push(Blank);
             out.push(Good(format!(
                 "frees now {} {dot} kept by other images {}",
-                human_size(f.frees_alone),
-                human_size(f.kept_by_others)
+                size(f.frees_alone),
+                size(f.kept_by_others)
             )));
             if f.approximate {
                 out.push(Warn(
@@ -438,7 +442,7 @@ pub fn details(
                     ls.len(),
                     big.map_or_else(
                         || "-".to_string(),
-                        |b| format!("{} ({})", human_size(b.size), tidy_command(&b.command))
+                        |b| format!("{} ({})", size(b.size), tidy_command(&b.command))
                     )
                 )));
             }
@@ -474,7 +478,7 @@ pub fn details(
                 out.push(Id(v.mountpoint.clone()));
                 out.push(Text(format!(
                     "{} {dot} created {}",
-                    human_size(v.size),
+                    size(v.size),
                     date(v.created)
                 )));
             }
@@ -531,12 +535,12 @@ pub fn details(
             out.push(Blank);
             out.push(Text(format!(
                 "Docker.raw takes {} on this Mac; Docker uses {} inside it.",
-                human_size(f.size),
-                human_size(data.map_or(0, |d| d.in_use()))
+                size(f.size),
+                size(data.map_or(0, |d| d.in_use()))
             )));
             out.push(Good(format!(
                 "At most {} can come back.",
-                human_size(f.frees_alone)
+                size(f.frees_alone)
             )));
             out.push(Dim(
                 "It may give back less (or nothing) when nothing was freed in Docker since the last trim."
@@ -572,7 +576,7 @@ pub fn details(
     }
     if !marked.is_empty() {
         let frees = match (data, dock.layers()) {
-            (Some(d), Some(l)) => human_size(frees_of_set(&dock.analysis, d, l, marked)),
+            (Some(d), Some(l)) => size(frees_of_set(&dock.analysis, d, l, marked)),
             _ => ellipsis.to_string(),
         };
         out.push(Blank);
@@ -595,16 +599,16 @@ pub fn totals_text(d: &DockerData, dot: &str) -> String {
 }
 
 /// What `Docker.raw` takes on the Mac against what Docker uses inside it.
-pub fn vm_text(d: &DockerData) -> Option<String> {
+pub fn vm_text(d: &DockerData, size: SizeWords) -> Option<String> {
     let raw = d.vm_allocated?;
     let used = d.in_use();
     let mut text = format!(
         "VM disk {} on disk, {} in use inside",
-        human_size(raw),
-        human_size(used)
+        size(raw),
+        size(used)
     );
     if raw > used {
-        text.push_str(&format!(" ({} not given back)", human_size(raw - used)));
+        text.push_str(&format!(" ({} not given back)", size(raw - used)));
     }
     Some(text)
 }
@@ -744,6 +748,7 @@ mod tests {
             0,
             "·",
             "…",
+            crate::fmt::human_size,
         );
         assert!(d.contains(&Detail::Needs(vec!["c1".to_string()])), "{d:?}");
     }

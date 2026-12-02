@@ -352,7 +352,7 @@ impl Bridge {
             size: totals.size,
             disk: totals.disk,
             frees: totals.frees,
-            weight: weight(self.sort.column(), &totals),
+            weight: weight(self.column, &totals),
             safety: safety_name(g.safety()),
             marked: self.session.group_marked(g),
             selected,
@@ -551,7 +551,7 @@ impl Bridge {
         let g = &self.session.targets.groups[group];
         let t = &g.rows[row];
         let r = t.row.live();
-        let sort = self.sort.column();
+        let sort = self.column;
         let total: u64 = g.rows.iter().map(|x| weight(sort, &x.row)).sum();
         let queued = r.queued();
         let command = match &t.kind {

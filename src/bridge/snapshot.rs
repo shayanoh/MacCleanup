@@ -6,6 +6,7 @@ use std::ffi::OsStr;
 use serde::Serialize;
 
 use super::dialogs::DialogView;
+use super::docker::DockerPageView;
 use super::lists::ListView;
 use crate::session::MarkState;
 
@@ -25,6 +26,8 @@ pub struct Snapshot {
     pub explorer: ExplorerView,
     /// Only on one of the four list pages.
     pub list: Option<ListView>,
+    /// Only on the Docker page.
+    pub docker: Option<DockerPageView>,
     pub tray: TrayView,
     pub gauge: GaugeView,
     pub held: HeldView,
@@ -178,6 +181,18 @@ impl From<&MarkState> for MarkView {
     }
 }
 
+/// A size as the page's `humanSize` writes it, for figures inside sentences.
+pub fn page_size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let (mut value, mut unit) = (bytes as f64, 0);
+    while value >= 1000.0 && unit < UNITS.len() - 1 {
+        value /= 1000.0;
+        unit += 1;
+    }
+    let decimals = usize::from(unit > 0 && value < 100.0);
+    format!("{value:.decimals$} {}", UNITS[unit])
+}
+
 /// A row key from the raw path, so names that clean alike stay apart.
 pub fn row_key(path: &std::path::Path) -> String {
     let mut hasher = std::hash::DefaultHasher::new();
@@ -203,4 +218,21 @@ pub fn clean_name(name: &OsStr) -> String {
             if c.is_control() || bidi { '\u{fffd}' } else { c }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn sizes_in_sentences_read_as_the_pages_columns_do() {
+        for (bytes, words) in [
+            (0, "0 B"),
+            (999, "999 B"),
+            (1_000, "1.0 KB"),
+            (99_940_000, "99.9 MB"),
+            (910_000_000, "910 MB"),
+            (42_700_000_000, "42.7 GB"),
+        ] {
+            assert_eq!(super::page_size(bytes), words);
+        }
+    }
 }

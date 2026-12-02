@@ -252,7 +252,11 @@ fn status_line(app: &App, width: usize) -> TextLine<'static> {
         ));
         spans.push(Span::raw(" docker ok"));
     }
-    if let Some(text) = app.dock.data().and_then(describe::vm_text) {
+    if let Some(text) = app
+        .dock
+        .data()
+        .and_then(|d| describe::vm_text(d, crate::fmt::human_size))
+    {
         spans.push(Span::raw(format!(" {} {text}", g.dot())));
     }
     let used: usize = spans.iter().map(|s| text_width(&s.content)).sum();
@@ -807,6 +811,7 @@ fn detail_lines_raw(app: &App, width: usize) -> Vec<TextLine<'static>> {
         now_secs(),
         g.dot(),
         g.ellipsis(),
+        crate::fmt::human_size,
     )
     .into_iter()
     .map(|d| match d {

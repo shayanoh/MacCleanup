@@ -165,6 +165,35 @@ impl DockerView {
         }
     }
 
+    /// Fold every line, or open the sections and the items under them (layer
+    /// lists stay folded: they can be hundreds of lines).
+    pub fn fold_all(
+        &mut self,
+        open: bool,
+        a: &Analysis,
+        data: &DockerData,
+        layers: &Layers,
+        filter: &Query,
+    ) {
+        if !open {
+            self.open.clear();
+            return;
+        }
+        // Opening a line can show another folded one right under it.
+        for _ in 0..3 {
+            let folded: Vec<String> = self
+                .lines(a, data, layers, filter)
+                .into_iter()
+                .filter(|l| l.open == Some(false) && l.depth <= 1)
+                .map(|l| l.key)
+                .collect();
+            if folded.is_empty() {
+                break;
+            }
+            self.open.extend(folded);
+        }
+    }
+
     fn order(&self, a: &ItemFacts, b: &ItemFacts) -> std::cmp::Ordering {
         let by_name = || a.name.to_lowercase().cmp(&b.name.to_lowercase());
         match self.sort {

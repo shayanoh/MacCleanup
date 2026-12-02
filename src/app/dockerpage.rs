@@ -64,30 +64,16 @@ impl App {
         self.ensure_visible();
     }
 
-    /// `H` / `L`: fold every line, or open the sections and the items under
-    /// them (layer lists stay folded: they can be hundreds of lines).
+    /// `H` / `L`: fold every line, or open the sections and their items.
     pub(super) fn docker_fold_all(&mut self, open: bool) {
-        if open {
-            for _ in 0..3 {
-                let keys: Vec<String> = self
-                    .docker
-                    .lines
-                    .iter()
-                    .filter(|l| l.open == Some(false) && l.depth <= 1)
-                    .map(|l| l.key.clone())
-                    .collect();
-                if keys.is_empty() {
-                    break;
-                }
-                for k in keys {
-                    self.docker.view.set_open(&k, true);
-                }
-                self.docker_refilter();
-            }
-        } else {
-            self.docker.view.open.clear();
-            self.docker_refilter();
+        if let Some(l) = &self.session.dock.load {
+            let query = crate::filter::parse(&self.filter.query);
+            let (data, layers) = (&l.loaded.data, &l.loaded.layers);
+            self.docker
+                .view
+                .fold_all(open, &self.session.dock.analysis, data, layers, &query);
         }
+        self.docker_refilter();
         self.notice = Some(
             if open {
                 "Opened every section and item"
@@ -173,16 +159,8 @@ impl App {
         let Some(line) = self.docker.selected().cloned() else {
             return;
         };
-        match line.kind {
-            DKind::Section(section) => {
-                let shown = self.docker_shown_under_cursor();
-                self.mark_docker_bulk(section, &shown);
-            }
-            DKind::Layer(_) => {
-                self.notice = Some("A layer goes with its image: mark the image".to_string());
-            }
-            _ => self.toggle_docker_item(&line.key),
-        }
+        let shown = self.docker_shown_under_cursor();
+        self.toggle_docker_line(&line, &shown);
     }
 }
 

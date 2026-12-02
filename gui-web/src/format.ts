@@ -56,4 +56,5 @@ export const pageTitles: Record<PageName, string> = {
   runtimes: "Runtimes",
   uninstall: "Uninstall",
   leftovers: "Leftovers",
+  docker: "Docker",
 };
