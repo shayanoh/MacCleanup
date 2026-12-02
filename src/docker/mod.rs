@@ -6,6 +6,7 @@ pub mod analysis;
 pub mod api;
 pub mod browse;
 pub mod cli;
+pub mod describe;
 pub mod model;
 pub mod remove;
 pub mod state;

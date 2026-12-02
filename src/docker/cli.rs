@@ -57,6 +57,19 @@ pub struct DockerCli {
     home: PathBuf,
 }
 
+#[cfg(test)]
+impl DockerCli {
+    /// A connection that answers nothing, for tests of what was read.
+    pub(crate) fn for_test() -> DockerCli {
+        DockerCli {
+            runner: Arc::new(crate::catalog::command::FakeRunner::new(&["docker"])),
+            program: "docker".to_string(),
+            socket: PathBuf::new(),
+            home: PathBuf::new(),
+        }
+    }
+}
+
 /// A `docker` program: on `PATH` (resolved to its full path when it can be)
 /// or in one of the places Docker Desktop installs it.
 fn find_docker(runner: &dyn CommandRunner) -> Option<String> {

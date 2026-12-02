@@ -3,7 +3,6 @@
 //! graph over a Details pane. One list, no tabs: what holds what is shown
 //! by indentation.
 
-use crate::docker::model::tidy_command;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -19,13 +18,11 @@ use super::{
 };
 use crate::anim;
 use crate::app::{App, GraphMode};
-use crate::docker::analysis::{ItemFacts, ItemKind, Refusal, frees_of_set};
-use crate::docker::model::ContainerState;
+use crate::docker::describe::{self, Detail, RowFrees};
 use crate::docker::view::{DKind, DLine, DSection, DSort};
 use crate::filter::{self, Query};
 use crate::fmt::{ago, eighths_bar, human_size, now_secs};
 use crate::glyphs::Glyphs;
-use crate::safety::Safety;
 use crate::scan::Row;
 
 /// Below this width the side pane would be unreadable, so only the list shows.
@@ -145,7 +142,7 @@ fn render_list(frame: &mut Frame, area: Rect, app: &mut App) {
     let lines = &app.docker.lines;
     let start = app.docker.offset.min(lines.len());
     let end = (start + list_rows).min(lines.len());
-    let totals = section_totals(app);
+    let totals = describe::share_totals(lines, &app.dock.analysis);
     let now = now_secs();
     let mut out: Vec<TextLine> = (start..end)
         .map(|i| {
@@ -205,33 +202,14 @@ fn render_list(frame: &mut Frame, area: Rect, app: &mut App) {
 }
 
 fn empty_message(app: &App) -> String {
-    let g = &app.glyphs;
-    if let Some(e) = &app.dock.error {
-        e.message()
-    } else if app.filter.active() {
-        "(nothing matches the filter)".to_string()
-    } else if app.dock.job.pending || !app.dock.read_once {
-        format!("(reading Docker{})", g.ellipsis())
-    } else {
-        "(Docker holds nothing)".to_string()
-    }
+    describe::empty_reason(&app.dock, app.filter.active(), app.glyphs.ellipsis())
 }
 
 /// Counts and sizes of everything read.
 fn totals_line(app: &App, width: usize) -> TextLine<'static> {
     let g = &app.glyphs;
     let text = match app.dock.data() {
-        Some(d) => format!(
-            "{} {} images {} {} volumes {} {} cache records {} {} in use inside Docker",
-            g.folder(),
-            d.images.len(),
-            g.dot(),
-            d.volumes.len(),
-            g.dot(),
-            d.cache.len(),
-            g.dot(),
-            human_size(d.in_use())
-        ),
+        Some(d) => format!("{} {}", g.folder(), describe::totals_text(d, g.dot())),
         None => format!("{} Docker", g.folder()),
     };
     TextLine::from(Span::styled(
@@ -274,20 +252,8 @@ fn status_line(app: &App, width: usize) -> TextLine<'static> {
         ));
         spans.push(Span::raw(" docker ok"));
     }
-    if let Some(d) = app.dock.data()
-        && let Some(raw) = d.vm_allocated
-    {
-        let used = d.in_use();
-        let mut text = format!(
-            " {} VM disk {} on disk, {} in use inside",
-            g.dot(),
-            human_size(raw),
-            human_size(used)
-        );
-        if raw > used {
-            text.push_str(&format!(" ({} not given back)", human_size(raw - used)));
-        }
-        spans.push(Span::raw(text));
+    if let Some(text) = app.dock.data().and_then(describe::vm_text) {
+        spans.push(Span::raw(format!(" {} {text}", g.dot())));
     }
     let used: usize = spans.iter().map(|s| text_width(&s.content)).sum();
     if used > width {
@@ -419,50 +385,24 @@ fn section_title(sec: DSection) -> (&'static str, Color) {
     }
 }
 
-/// The marked items of one kind of section.
-fn section_marked(app: &App, sec: DSection) -> std::collections::BTreeSet<String> {
-    let kinds: &[&str] = match sec {
-        DSection::VmDisk => &["vm:"],
-        DSection::Images => &["image:", "container:"],
-        DSection::Volumes => &["volume:"],
-        DSection::BuildCache => &["cache:"],
-    };
-    app.docker_marked()
-        .into_iter()
-        .filter(|id| kinds.iter().any(|k| id.starts_with(k)))
-        .collect()
-}
-
 fn section_line(app: &App, sec: DSection, width: usize) -> TextLine<'static> {
     let g = &app.glyphs;
     let (title, bg) = section_title(sec);
-    let a = &app.dock.analysis;
-    let mine: Vec<&ItemFacts> = a
-        .items
-        .values()
-        .filter(|f| match sec {
-            DSection::VmDisk => f.kind == ItemKind::VmTrim,
-            DSection::Images => matches!(f.kind, ItemKind::Image | ItemKind::Container),
-            DSection::Volumes => f.kind == ItemKind::Volume,
-            DSection::BuildCache => f.kind == ItemKind::CacheRecord,
-        })
-        .collect();
-    let count = mine
-        .iter()
-        .filter(|f| f.kind != ItemKind::Container)
-        .count();
-    let size: u64 = mine.iter().map(|f| f.size).sum();
-    let marked = section_marked(app, sec);
-    let frees = if marked.is_empty() {
+    let figures = describe::section_figures(&app.dock, &app.docker_marked(), sec);
+    let frees = if figures.marked == 0 {
         String::new()
     } else {
-        let f = match (app.dock.data(), app.dock.layers()) {
-            (Some(d), Some(l)) => human_size(frees_of_set(a, d, l, &marked)),
-            _ => g.ellipsis().to_string(),
-        };
-        format!("   {} marked {} frees {f}", marked.len(), g.dot())
+        let f = figures
+            .frees
+            .map_or_else(|| g.ellipsis().to_string(), human_size);
+        format!("   {} marked {} frees {f}", figures.marked, g.dot())
     };
-    let text = format!("{title}   {count} {} {}{frees}", g.dot(), human_size(size));
+    let text = format!(
+        "{title}   {} {} {}{frees}",
+        figures.count,
+        g.dot(),
+        human_size(figures.size)
+    );
     TextLine::from(Span::styled(
         fit_pad(&text, width, g),
         Style::default()
@@ -470,80 +410,6 @@ fn section_line(app: &App, sec: DSection, width: usize) -> TextLine<'static> {
             .bg(bg)
             .add_modifier(Modifier::BOLD),
     ))
-}
-
-/// For each line, the total its share bar is relative to: the sum of the
-/// sizes of the top-level items of its section.
-fn section_totals(app: &App) -> Vec<u64> {
-    let lines = &app.docker.lines;
-    let mut out = vec![0u64; lines.len()];
-    let mut from = 0;
-    for i in 0..=lines.len() {
-        let boundary = i == lines.len() || matches!(lines[i].kind, DKind::Section(_));
-        if boundary {
-            let total: u64 = (from..i)
-                .filter(|&j| lines[j].depth == 1)
-                .filter_map(|j| app.dock.facts(&lines[j].key))
-                .map(|f| f.size)
-                .sum();
-            out[from..i].fill(total);
-            from = i;
-        }
-    }
-    out
-}
-
-fn safety_of(f: &ItemFacts) -> Safety {
-    match f.kind {
-        ItemKind::CacheRecord => Safety::Safe,
-        ItemKind::Image if f.dangling => Safety::Safe,
-        _ => Safety::Caution,
-    }
-}
-
-/// The other images that hold the same layer as `image`'s layer `diff`.
-fn layer_shared_with(app: &App, image: &str, diff: &Option<String>) -> Vec<String> {
-    let Some(diff) = diff else {
-        return Vec::new();
-    };
-    let Some(all) = app.dock.layers() else {
-        return Vec::new();
-    };
-    let mut ids: Vec<&String> = all
-        .iter()
-        .filter(|(id, ls)| {
-            id.as_str() != image && ls.iter().any(|l| l.diff_id.as_ref() == Some(diff))
-        })
-        .map(|(id, _)| id)
-        .collect();
-    ids.sort();
-    ids.into_iter()
-        .map(|id| {
-            app.dock
-                .facts(&format!("image:{id}"))
-                .map_or_else(|| id.clone(), |f| f.name.clone())
-        })
-        .collect()
-}
-
-/// Is layer `n` the biggest of its image (the first one if tied)?
-fn is_biggest_layer(app: &App, image: &str, n: usize) -> bool {
-    let Some(layers) = app.dock.layers().and_then(|l| l.get(image)) else {
-        return false;
-    };
-    let best = layers
-        .iter()
-        .enumerate()
-        .filter(|(_, l)| l.size > 0)
-        .max_by_key(|(i, l)| (l.size, std::cmp::Reverse(*i)))
-        .map(|(i, _)| i);
-    best == Some(n)
-}
-
-/// `(image id, layer number)` of a layer line's key.
-fn layer_ref(key: &str) -> Option<(&str, usize)> {
-    let (image, n) = key.strip_prefix("layer:")?.rsplit_once(':')?;
-    Some((image, n.parse().ok()?))
 }
 
 fn row_line(
@@ -568,117 +434,35 @@ fn row_line(
     let dim = Style::default().fg(DIM);
 
     // What the row shows, by kind.
-    let (label, tag, size, frees, last_used, created, safety, refused, markable) =
-        if let DKind::Layer(n) = line.kind {
-            let (image, _) = layer_ref(&line.key).unwrap_or(("", n));
-            let layer = app
-                .dock
-                .layers()
-                .and_then(|l| l.get(image))
-                .and_then(|l| l.get(n));
-            let shared =
-                layer.is_some_and(|l| !layer_shared_with(app, image, &l.diff_id).is_empty());
-            let biggest = is_biggest_layer(app, image, n);
-            let size = layer.map_or(0, |l| l.size);
-            (
-                layer.map_or_else(String::new, |l| tidy_command(&l.command)),
-                format!(
-                    "{}{}",
-                    if shared { "  shared" } else { "" },
-                    if biggest { "  biggest" } else { "" }
-                ),
-                Some(size),
-                Some(if size == 0 {
-                    "-".to_string()
-                } else if shared {
-                    "shared".to_string()
-                } else {
-                    human_size(size)
-                }),
-                None,
-                layer.map(|l| l.created),
-                Safety::Safe,
-                true,
-                false,
-            )
-        } else if let Some(f) = app.dock.facts(&line.key) {
-            let mut tag = String::new();
-            match f.kind {
-                ItemKind::Image => {
-                    if f.dangling {
-                        tag.push_str("  dangling");
-                    } else if f.unused {
-                        tag.push_str("  unused");
-                    }
-                }
-                ItemKind::Container => {
-                    let state = app.dock.data().and_then(|d| {
-                        d.containers
-                            .iter()
-                            .find(|x| format!("container:{}", x.id) == line.key)
-                            .map(|x| x.state)
-                    });
-                    tag.push_str(match state {
-                        Some(ContainerState::Running) => "  running",
-                        Some(ContainerState::Stopped) => "  stopped",
-                        _ => "  paused",
-                    });
-                }
-                ItemKind::Volume => {
-                    if f.unused {
-                        tag.push_str("  unused");
-                    }
-                }
-                ItemKind::CacheRecord => {
-                    if f.removable == Err(Refusal::CacheInUse) {
-                        tag.push_str("  in use");
-                    }
-                }
-                ItemKind::VmTrim => {}
-            }
-            let frees = match f.kind {
-                ItemKind::Container => "-".to_string(),
-                // A trim can give back at most the gap: say so.
-                ItemKind::VmTrim => format!(
-                    "{}{}",
-                    if g.mode == crate::glyphs::GlyphMode::Ascii {
-                        "<="
-                    } else {
-                        "≤"
-                    },
-                    human_size(f.frees_alone)
-                ),
-                _ => human_size(f.frees_alone),
-            };
-            (
-                if f.kind == ItemKind::CacheRecord {
-                    tidy_command(&f.name)
-                } else {
-                    f.name.clone()
-                },
-                tag,
-                (f.kind != ItemKind::Container).then_some(f.size),
-                Some(frees),
-                Some((f.last_used, f.last_used_is_proxy)),
-                Some(f.created),
-                safety_of(f),
-                f.removable.is_err(),
-                true,
-            )
-        } else {
-            (
-                line.key.clone(),
-                String::new(),
-                None,
-                None,
-                None,
-                None,
-                Safety::Caution,
-                false,
-                false,
-            )
-        };
-    let is_layer = matches!(line.kind, DKind::Layer(_));
+    let Some(row) = describe::row_facts(&app.dock, line) else {
+        return TextLine::default();
+    };
+    let tag: String = row.tags.iter().map(|t| format!("  {t}")).collect();
+    let frees = match row.frees {
+        RowFrees::None => "-".to_string(),
+        RowFrees::Shared => "shared".to_string(),
+        RowFrees::Exact(n) => human_size(n),
+        RowFrees::AtMost(n) => format!(
+            "{}{}",
+            if g.mode == crate::glyphs::GlyphMode::Ascii {
+                "<="
+            } else {
+                "\u{2264}"
+            },
+            human_size(n)
+        ),
+    };
+    let describe::RowFacts {
+        label,
+        size,
+        last_used,
+        created,
+        safety,
+        refused,
+        markable,
+        is_layer,
+        ..
+    } = row;
     let (mark_glyph, mark_style) = if !markable {
         (" ", dim)
     } else if marked {
@@ -754,11 +538,7 @@ fn row_line(
         NUM_W,
         sort == DSort::Size,
     ));
-    spans.push(num(
-        frees.unwrap_or_else(|| "-".to_string()),
-        NUM_W,
-        sort == DSort::Frees,
-    ));
+    spans.push(num(frees, NUM_W, sort == DSort::Frees));
     if c.last_used {
         spans.push(num(
             match last_used {
@@ -852,11 +632,7 @@ fn graph_data(app: &App) -> GraphData {
         .rev()
         .find(|&i| lines.get(i).is_some_and(|l| l.depth == 0))
         .unwrap_or(0);
-    let items: Vec<usize> = (section_at + 1..lines.len())
-        .take_while(|&i| lines[i].depth > 0)
-        .filter(|&i| lines[i].depth == 1)
-        .filter(|&i| app.dock.facts(&lines[i].key).is_some_and(|f| f.size > 0))
-        .collect();
+    let items = describe::graph_lines(lines, &app.dock.analysis, section_at);
     // The top-level item the cursor is in (or on).
     let cursor_item = (0..=cursor)
         .rev()
@@ -890,7 +666,7 @@ fn graph_data(app: &App) -> GraphData {
         total: weights.iter().sum(),
         safeties: items
             .iter()
-            .map(|&i| safety_of(&app.dock.analysis.items[&lines[i].key]))
+            .map(|&i| describe::safety_of(&app.dock.analysis.items[&lines[i].key]))
             .collect(),
         marked: items
             .iter()
@@ -1018,354 +794,56 @@ fn detail_lines(app: &App, width: usize) -> Vec<TextLine<'static>> {
 fn detail_lines_raw(app: &App, width: usize) -> Vec<TextLine<'static>> {
     let g = &app.glyphs;
     let dim = Style::default().fg(DIM);
+    let bold = Style::default().add_modifier(Modifier::BOLD);
     let Some(line) = app.docker.selected() else {
         return vec![TextLine::from(Span::styled("nothing selected", dim))];
     };
-    let mut out: Vec<TextLine<'static>> = Vec::new();
-    let plain = |t: String| TextLine::from(clean_text(&t, g));
-    let warn = |t: String| {
-        TextLine::from(Span::styled(
-            clean_text(&t, g),
-            Style::default().fg(Color::Yellow),
-        ))
-    };
-    let now = now_secs();
-    let bold = Style::default().add_modifier(Modifier::BOLD);
-    match line.kind {
-        DKind::Section(_) => {
-            out.push(TextLine::from(Span::styled(
-                "space marks everything here that is safe to remove in bulk",
-                dim,
-            )));
-            return out;
-        }
-        DKind::Layer(n) => {
-            let Some((image, _)) = layer_ref(&line.key) else {
-                return out;
-            };
-            let layer = app
-                .dock
-                .layers()
-                .and_then(|l| l.get(image))
-                .and_then(|l| l.get(n));
-            let Some(l) = layer else {
-                return out;
-            };
-            out.push(TextLine::from(Span::styled(
-                format!("layer {} of {}", n + 1, image_name(app, image)),
-                bold,
-            )));
-            out.push(plain(clean_text(&l.command, g)));
-            out.push(TextLine::raw(""));
-            out.push(plain(format!(
-                "size {} {} created {}",
-                human_size(l.size),
-                g.dot(),
-                crate::fmt::date(l.created)
-            )));
-            let with = layer_shared_with(app, image, &l.diff_id);
-            if l.size == 0 {
-                out.push(TextLine::from(Span::styled(
-                    "an empty step: it adds no data",
-                    dim,
-                )));
-            } else if with.is_empty() {
-                out.push(plain(
-                    "only in this image: removing the image frees it".to_string(),
-                ));
-            } else {
-                out.push(warn(format!(
-                    "also in: {} (stays while they stay)",
-                    with.join(", ")
-                )));
-            }
-            return out;
-        }
-        _ => {}
-    }
-    let Some(f) = app.dock.facts(&line.key) else {
-        return vec![TextLine::from(Span::styled(fit(&line.key, width, g), dim))];
-    };
-    let safety = safety_of(f);
-    out.push(TextLine::from(vec![
-        Span::styled(
-            format!("{} ", safety_dot(g, safety)),
-            Style::default().fg(safety_color(safety)),
-        ),
-        Span::styled(fit(&f.name, width.saturating_sub(3), g), bold),
-    ]));
-    if f.kind != ItemKind::CacheRecord {
-        out.push(TextLine::from(Span::styled(
-            fit_start(&line.key, width, g),
-            dim,
-        )));
-    }
-    let data = app.dock.data();
-    let holder_names = |f: &ItemFacts| -> Vec<String> {
-        f.holders
-            .iter()
-            .filter_map(|id| {
-                let c = data?
-                    .containers
-                    .iter()
-                    .find(|c| format!("container:{}", c.id) == *id)?;
-                Some(format!("{} ({})", c.name, state_word(c.state)))
-            })
-            .collect()
-    };
-    let last_used = |out: &mut Vec<TextLine<'static>>| {
-        let when = ago(now, f.last_used);
-        if !f.last_used_is_proxy {
-            out.push(plain(format!("last used: {when}")));
-        } else if f.holders.is_empty() {
-            out.push(plain(format!(
-                "last used: not recorded; never used by a container (created {})",
-                ago(now, f.created)
-            )));
-        } else {
-            out.push(plain(format!(
-                "last used: {when} (worked out from its containers)"
-            )));
-        }
-    };
-    match f.kind {
-        ItemKind::Image => {
-            let tags = app
-                .dock
-                .data()
-                .and_then(|d| {
-                    d.images
-                        .iter()
-                        .find(|i| format!("image:{}", i.id) == line.key)
-                })
-                .map(|i| i.tags.clone())
-                .unwrap_or_default();
-            out.push(plain(if tags.is_empty() {
-                "no tags (dangling)".to_string()
-            } else {
-                format!("tags: {}", tags.join(", "))
-            }));
-            out.push(plain(format!(
-                "created {} ({})",
-                crate::fmt::date(f.created),
-                ago(now, f.created)
-            )));
-            last_used(&mut out);
-            out.push(TextLine::from(Span::styled(
-                "comes back: pull it again, or rebuild it",
-                dim,
-            )));
-            out.push(TextLine::raw(""));
-            out.push(TextLine::from(Span::styled(
-                format!(
-                    "frees now {} {} kept by other images {}",
-                    human_size(f.frees_alone),
-                    g.dot(),
-                    human_size(f.kept_by_others)
-                ),
-                Style::default().fg(Color::Green),
-            )));
-            if f.approximate {
-                out.push(warn(
-                    "layer information is incomplete: shared figures are a guess".to_string(),
-                ));
-            }
-            let image_id = line.key.strip_prefix("image:").unwrap_or(&line.key);
-            if let Some(ls) = app.dock.layers().and_then(|l| l.get(image_id))
-                && !ls.is_empty()
-            {
-                let big = ls.iter().max_by_key(|l| l.size);
-                out.push(plain(format!(
-                    "layers: {} {} biggest {}",
-                    ls.len(),
-                    g.dot(),
-                    big.map_or_else(
-                        || "-".to_string(),
-                        |b| format!("{} ({})", human_size(b.size), tidy_command(&b.command))
-                    )
-                )));
-            }
-        }
-        ItemKind::Container => {
-            if let Some(c) = data.and_then(|d| {
-                d.containers
-                    .iter()
-                    .find(|c| format!("container:{}", c.id) == line.key)
-            }) {
-                out.push(plain(format!(
-                    "{} {} image {}",
-                    state_word(c.state),
-                    g.dot(),
-                    image_name(app, &c.image_id)
-                )));
-                out.push(plain(format!(
-                    "created {} {} started {} {} finished {}",
-                    crate::fmt::date(c.created),
-                    g.dot(),
-                    crate::fmt::date(c.started),
-                    g.dot(),
-                    crate::fmt::date(c.finished)
-                )));
-                if !c.volumes.is_empty() {
-                    out.push(plain(format!("volumes: {}", c.volumes.join(", "))));
-                }
-            }
-        }
-        ItemKind::Volume => {
-            if let Some(v) = data.and_then(|d| {
-                d.volumes
-                    .iter()
-                    .find(|v| format!("volume:{}", v.name) == line.key)
-            }) {
-                out.push(TextLine::from(Span::styled(
-                    fit_start(&v.mountpoint, width, g),
-                    dim,
-                )));
-                out.push(plain(format!(
-                    "{} {} created {}",
-                    human_size(v.size),
-                    g.dot(),
-                    crate::fmt::date(v.created)
-                )));
-            }
-            last_used(&mut out);
-            let users = holder_names(f);
-            out.push(plain(if users.is_empty() {
-                "used by no container".to_string()
-            } else {
-                format!("used by: {}", users.join(", "))
-            }));
-            out.push(warn(
-                "data in a volume cannot be recovered once it is removed".to_string(),
-            ));
-        }
-        ItemKind::CacheRecord => {
-            out.push(plain(clean_text(&f.name, g)));
-            if let Some(r) = data.and_then(|d| {
-                d.cache
-                    .iter()
-                    .find(|r| format!("cache:{}", r.id) == line.key)
-            }) {
-                out.push(TextLine::raw(""));
-                out.push(plain(format!(
-                    "{} {} used {} times {} {}",
-                    r.kind,
-                    g.dot(),
-                    r.usage_count,
-                    g.dot(),
-                    if r.shared { "shared" } else { "not shared" }
-                )));
-                out.push(plain(format!(
-                    "created {} {} last used {}",
-                    crate::fmt::date(f.created),
-                    g.dot(),
-                    ago(now, f.last_used)
-                )));
-                let children = data
-                    .map(|d| {
-                        d.cache
-                            .iter()
-                            .filter(|c| c.parents.first() == Some(&r.id))
-                            .count()
-                    })
-                    .unwrap_or(0);
-                if !r.parents.is_empty() || children > 0 {
-                    out.push(plain(format!(
-                        "built on {} earlier step(s); {} later step(s) build on it",
-                        r.parents.len(),
-                        children
-                    )));
-                }
-            }
-        }
-        ItemKind::VmTrim => {
-            out.push(plain(
-                "Runs fstrim inside Docker's VM so space freed by deleting things goes back to the Mac. It runs by itself after every Docker removal, and you can run it alone here."
-                    .to_string(),
-            ));
-            out.push(TextLine::raw(""));
-            out.push(plain(format!(
-                "Docker.raw takes {} on this Mac; Docker uses {} inside it.",
-                human_size(f.size),
-                human_size(data.map_or(0, |d| d.in_use()))
-            )));
-            out.push(TextLine::from(Span::styled(
-                format!("At most {} can come back.", human_size(f.frees_alone)),
-                Style::default().fg(Color::Green),
-            )));
-            out.push(TextLine::from(Span::styled(
-                "It may give back less (or nothing) when nothing was freed in Docker since the last trim.",
-                dim,
-            )));
-        }
-    }
-    if !matches!(f.kind, ItemKind::Container | ItemKind::CacheRecord) {
-        let users = holder_names(f);
-        if !users.is_empty() && f.kind == ItemKind::Image {
-            out.push(TextLine::raw(""));
-            out.push(TextLine::from(Span::styled("used by:", bold)));
-            for u in users {
-                out.push(plain(format!("  {u}")));
-            }
-        }
-    }
-    if !f.needs.is_empty() && f.removable.is_ok() {
-        let names: Vec<String> = f
-            .needs
-            .iter()
-            .map(|id| {
-                app.dock
-                    .facts(id)
-                    .map_or_else(|| id.clone(), |c| c.name.clone())
-            })
-            .collect();
-        out.push(warn(format!(
-            "remove these containers first: {} (m marks them)",
-            names.join(", ")
-        )));
-    }
-    match &f.removable {
-        Err(Refusal::Running(names)) => out.push(TextLine::from(Span::styled(
-            format!(
-                "cannot be removed: used by running container(s) {}",
-                names.join(", ")
+    let plain = |t: &str| TextLine::from(clean_text(t, g));
+    let styled = |t: &str, style: Style| TextLine::from(Span::styled(clean_text(t, g), style));
+    describe::details(
+        &app.dock,
+        &app.docker_marked(),
+        line,
+        now_secs(),
+        g.dot(),
+        g.ellipsis(),
+    )
+    .into_iter()
+    .map(|d| match d {
+        Detail::Title { name, safety } => TextLine::from(vec![
+            Span::styled(
+                format!("{} ", safety_dot(g, safety)),
+                Style::default().fg(safety_color(safety)),
             ),
-            Style::default().fg(Color::Red),
-        ))),
-        Err(Refusal::CacheInUse) => out.push(TextLine::from(Span::styled(
-            "cannot be removed: a build is using it right now",
-            Style::default().fg(Color::Red),
-        ))),
-        Ok(()) => {}
-    }
-    if !app.docker_marked().is_empty() {
-        out.push(TextLine::raw(""));
-        out.push(TextLine::from(Span::styled(
-            format!(
-                "with everything you marked: frees {} in Docker",
-                app.docker_frees()
-                    .map_or_else(|| g.ellipsis().to_string(), human_size)
-            ),
+            Span::styled(fit(&name, width.saturating_sub(3), g), bold),
+        ]),
+        Detail::Heading(t) => styled(&t, bold),
+        Detail::Id(t) => TextLine::from(Span::styled(fit_start(&t, width, g), dim)),
+        Detail::Text(t) => plain(&t),
+        Detail::Dim(t) => styled(&t, dim),
+        Detail::Warn(t) => styled(&t, Style::default().fg(Color::Yellow)),
+        Detail::Good(t) => styled(&t, Style::default().fg(Color::Green)),
+        Detail::Bad(t) => styled(&t, Style::default().fg(Color::Red)),
+        Detail::Marked(t) => styled(
+            &t,
             Style::default()
                 .fg(Color::Magenta)
                 .add_modifier(Modifier::BOLD),
-        )));
-    }
-    out
-}
-
-fn state_word(s: ContainerState) -> &'static str {
-    match s {
-        ContainerState::Running => "running",
-        ContainerState::Stopped => "stopped",
-        ContainerState::Other => "paused",
-    }
-}
-
-fn image_name(app: &App, image_id: &str) -> String {
-    app.dock
-        .facts(&format!("image:{image_id}"))
-        .map_or_else(|| image_id.to_string(), |f| f.name.clone())
+        ),
+        Detail::Needs(names) => styled(
+            &format!(
+                "remove these containers first: {} (m marks them)",
+                names.join(", ")
+            ),
+            Style::default().fg(Color::Yellow),
+        ),
+        Detail::SectionHint => styled(
+            "space marks everything here that is safe to remove in bulk",
+            dim,
+        ),
+        Detail::Blank => TextLine::raw(""),
+    })
+    .collect()
 }
 
 /// Text from Docker made safe to draw (control characters, ASCII mode).
@@ -1375,7 +853,7 @@ fn clean_text(text: &str, g: &Glyphs) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::docker::model::tidy_command;
 
     #[test]
     fn tidy_command_drops_docker_noise() {
