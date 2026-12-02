@@ -131,9 +131,9 @@ impl DockerPane {
     /// The first read decides what starts open (images that have containers);
     /// the sort the user chose stays.
     pub fn open_first(&mut self, state: &DockerState) {
-        let sort = self.view.sort;
+        let (sort, reversed) = (self.view.sort, self.view.reversed);
         self.view = DockerView::new(&state.analysis);
-        self.view.sort = sort;
+        (self.view.sort, self.view.reversed) = (sort, reversed);
     }
 
     /// Rebuild the lines for `filter`, keeping the cursor on the same line.

@@ -82,6 +82,8 @@ pub struct DockerView {
     /// Keys of folded-open lines.
     pub open: BTreeSet<String>,
     pub sort: DSort,
+    /// Siblings run the other way round (sections and layers do not move).
+    pub reversed: bool,
 }
 
 pub fn layer_key(image_id: &str, n: usize) -> String {
@@ -151,6 +153,7 @@ impl DockerView {
         DockerView {
             open,
             sort: DSort::Size,
+            reversed: false,
         }
     }
 
@@ -181,6 +184,9 @@ impl DockerView {
     ) -> Vec<&'n TreeNode> {
         let mut v: Vec<&TreeNode> = nodes.collect();
         v.sort_by(|x, y| self.order(&ctx.a.items[&x.id], &ctx.a.items[&y.id]));
+        if self.reversed {
+            v.reverse();
+        }
         v
     }
 
@@ -518,6 +524,36 @@ mod tests {
             images,
             ["image:B", "image:D", "image:A"],
             "api:dev, then the dangling image by its id, then web:latest"
+        );
+    }
+
+    #[test]
+    fn reversed_turns_siblings_round_but_not_sections_or_layers() {
+        let f = fixture();
+        let mut v = closed(&f);
+        v.set_open("image:A", true);
+        v.reversed = true;
+        let lines = view_lines(&f, &v, "");
+        let of = |kind: fn(DKind) -> bool| -> Vec<&str> {
+            lines
+                .iter()
+                .filter(|l| kind(l.kind))
+                .map(|l| l.key.as_str())
+                .collect()
+        };
+        assert_eq!(
+            of(|k| k == DKind::Image),
+            ["image:D", "image:A", "image:B"],
+            "smallest first"
+        );
+        assert_eq!(
+            of(|k| matches!(k, DKind::Section(_))),
+            ["section:images", "section:volumes", "section:cache"]
+        );
+        assert_eq!(
+            of(|k| matches!(k, DKind::Layer(_))),
+            ["layer:A:0", "layer:A:1"],
+            "layers stay oldest first"
         );
     }
 

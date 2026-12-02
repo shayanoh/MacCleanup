@@ -193,39 +193,45 @@ impl Session {
     }
 
     /// `m`: mark the stopped containers the selected image or volume needs
-    /// removed first (Docker refuses to remove it otherwise).
+    /// removed first, or unmark them when they are all marked already.
     pub fn docker_mark_needed_by(&mut self, key: &str) {
+        let wanted = self.dock.facts(key).is_some_and(|f| {
+            f.needs
+                .iter()
+                .any(|id| self.docker_removable(id) && !self.tool_marks.contains(id))
+        });
+        self.docker_set_needed(key, wanted);
+    }
+
+    fn docker_removable(&self, id: &str) -> bool {
+        self.dock.facts(id).is_some_and(|f| f.removable.is_ok())
+    }
+
+    /// Mark (or unmark) the containers that must go before `key` can be
+    /// removed. Says the wanted outcome, so asking twice changes nothing.
+    pub fn docker_set_needed(&mut self, key: &str, marked: bool) {
         let needs: Vec<String> = self
             .dock
             .facts(key)
             .map(|f| f.needs.clone())
             .unwrap_or_default();
-        let mut changed = 0;
-        let needs_marked = needs.clone();
-        for id in needs {
-            let ok = self.dock.facts(&id).is_some_and(|f| f.removable.is_ok());
-            if ok && self.tool_marks.insert(id) {
-                changed += 1;
-            }
-        }
-        if changed > 0 {
-            self.marks_changed();
-            self.notice = Some(format!(
-                "Marked {changed} container(s) that must go with it"
-            ));
+        let changed = needs
+            .into_iter()
+            .filter(|id| match marked {
+                true => self.docker_removable(id) && self.tool_marks.insert(id.clone()),
+                false => self.tool_marks.remove(id),
+            })
+            .count();
+        if changed == 0 {
+            self.notice = Some("Nothing more to mark here".to_string());
             return;
         }
-        // All of them were already marked: pressing `m` again undoes it.
-        let undone = needs_marked
-            .iter()
-            .filter(|id| self.tool_marks.remove(*id))
-            .count();
-        if undone > 0 {
-            self.marks_changed();
-            self.notice = Some(format!("Unmarked {undone} container(s)"));
+        self.marks_changed();
+        self.notice = Some(if marked {
+            format!("Marked {changed} container(s) that must go with it")
         } else {
-            self.notice = Some("Nothing more to mark here".to_string());
-        }
+            format!("Unmarked {changed} container(s)")
+        });
     }
 
     pub(crate) fn has_docker_removals(&self) -> bool {
@@ -592,6 +598,41 @@ mod tests {
         assert!(s.tool_marks.contains(TRIM_ITEM));
         s.toggle_docker_item(first);
         assert!(s.tool_marks.is_empty(), "{:?}", s.tool_marks);
+    }
+
+    #[test]
+    fn setting_needed_twice_changes_nothing_more() {
+        let (_dir, _home, mut s) = session(&["a.txt"]);
+        s.runner = Arc::new(FakeRunner::new(&["docker"]).answering(&[
+            ("context inspect", fixture!("context_inspect.json")),
+            ("/_ping", "OK"),
+            ("/system/df", fixture!("system_df.json")),
+            ("/containers/json?all=1", fixture!("containers.json")),
+        ]));
+        s.reload_docker();
+        for _ in 0..2000 {
+            if s.poll_docker() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let image = "image:sha256:bbb2";
+        s.docker_set_needed(image, true);
+        let marked = s.tool_marks.clone();
+        assert!(marked.contains("container:c0ffee2"), "{marked:?}");
+        s.docker_set_needed(image, true);
+        assert_eq!(
+            s.tool_marks, marked,
+            "a second yes adds and removes nothing"
+        );
+        s.docker_set_needed(image, false);
+        assert!(!s.tool_marks.contains("container:c0ffee2"));
+        let after = s.tool_marks.clone();
+        s.docker_set_needed(image, false);
+        assert_eq!(s.tool_marks, after);
+        // A line that needs nothing, or does not exist.
+        s.docker_set_needed("image:gone", true);
+        assert_eq!(s.tool_marks, after);
     }
 
     #[test]
