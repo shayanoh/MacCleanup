@@ -188,6 +188,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn after_no_and_cancel_nothing_scans_and_unmarking_works_at_once() {
+        let (_dir, home, shared) = sandbox();
+        let id = irreversible(&shared);
+        let a = answer(false);
+        dispatch(&shared, &a, Command::Confirm { dialog: id }).unwrap();
+        dispatch(&shared, &a, Command::Cancel).unwrap();
+        let mut b = shared.bridge.lock().unwrap();
+        for _ in 0..20 {
+            let snap = b.snapshot();
+            assert!(!snap.status.scanning && snap.dialog.is_none());
+        }
+        let snap = b.snapshot();
+        assert_eq!(snap.tray.marked, 1);
+        b.handle(Command::ToggleMark {
+            page: "explorer".into(),
+            id: snap.explorer.rows[0].id.clone(),
+        })
+        .unwrap();
+        assert_eq!(b.snapshot().tray.marked, 0);
+        assert!(home.join("a.txt").exists());
+    }
+
+    #[test]
     fn yes_in_the_native_dialog_runs_it() {
         let (_dir, home, shared) = sandbox();
         let id = irreversible(&shared);
