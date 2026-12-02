@@ -16,7 +16,7 @@
 - No listing, filter, sort or marking rule in TypeScript.
 - `src/session/` stays UI-free (`tests/session_is_ui_free.rs`).
 - The `command` handler stays `#[tauri::command(async)]`; nothing slow on the UI thread.
-- The terminal app behaves as before, except the section figures (Task 3). `tests/render.rs` and `scripts/smoke_pty.py` keep passing.
+- The terminal app behaves as before, except the figures Task 3 changes (section figures, and totals and review figures for marked folders outside the scan). `tests/render.rs` and `scripts/smoke_pty.py` keep passing.
 - Real tool commands never run in tests: `FakeRunner`; app lookups use `Session::set_app_roots` on a sandbox.
 - `src/bridge/*` and `gui-web/src/types.ts` change together.
 - No "Mark all" button of any kind.
@@ -50,7 +50,7 @@
 
 Prompt body, in this order: today's first sentence; the paths (`listing`); the command lines. One line per command that will run, forced ones first: `"[--force] " (only when forced) + display line + "  via " + program`. At most `PROMPT_COMMANDS`, then `and N more (M of them forced)`. Titles: with commands `Run these commands?`; a review without commands that needs the password `Move with your password?`, body without any "command(s)" wording. The irreversible body lists the commands too.
 
-- [ ] **Step 1: Write failing tests** in `src/bridge/mod.rs` tests, building a `Dialog::Review` with `ReviewCommand`s directly through the session (copy how `native_prompt` tests set up reviews; add a helper `command_review(b, vec![spec...])`):
+- [ ] **Step 1: Write failing tests** in `src/bridge/mod.rs` tests, building a `Dialog::Review` with `ReviewCommand`s directly through the session (copy how `native_prompt` tests set up reviews; add a helper `command_review(b, vec![spec...])`). The commands that get forced need `can_force: true` and non-empty `force_args`, or `ToggleForce` does nothing. The helper `ask` sends `CommandsShown` **before** `Confirm` (`Confirm` returns `AskNative` without checking it, and the later yes would then be refused by that gate instead of the fingerprint):
 
 ```rust
 #[test]
@@ -125,9 +125,9 @@ test("the web view's menu is cancelled except in text fields", async ({ page }) 
 
 **Interfaces:** `JointSpace` replaces `projects` and `tools` with `sections: [Space; SectionKind::ALL.len()]` (indexed by position in `SectionKind::ALL`). `Session::section_frees(&self, SectionKind) -> Option<u64>` keeps its signature (`ui/targets.rs` unchanged).
 
-A section's set is: every marked path that equals or lies inside one of its rows, plus every row of the section that lies inside a marked folder (the row, not the folder above). Keep only the outermost. A path in the scan tree counts as its node; one outside it counts with its row's usage.
+A section's set is: every marked path that equals or lies inside one of its rows, plus every row of the section that lies inside a marked folder (the row, not the folder above). Keep only the outermost. A section with no marks is zero without calling `space_of_set` (a mark must not cost 15 passes over the clone tables). A path in the scan tree counts as its node; one outside it counts with its row's usage.
 
-Bug to fix on the way (found while planning): `joint_of` measures a marked folder outside the scan with `file_space`, which for a directory returns only the directory entry, so apps in `/Applications` add almost nothing to the totals. A directory outside the scan must count as its `Usage::disk`.
+Bug to fix on the way (found while planning): `joint_of` measures a marked folder outside the scan with `file_space`, which for a directory returns only the directory entry, so apps in `/Applications` add almost nothing to the totals. A directory outside the scan must count as its `Usage::disk`. This also raises the terminal app's total and the review's "free after cleaning" when such folders are marked: the CHANGELOG line (Fixed) says so.
 
 - [ ] **Step 1: Failing tests** in `marks.rs` tests (use `session`, `folder_row`, `group`; set `group.section`; wait for `set_space` as neighbouring tests do):
 
@@ -266,7 +266,7 @@ pub enum SpaceViewOut {
     Scanning { files: u64 },
 }
 ```
-- `ExplorerView.focus: Option<String>`: the row key `ShowInExplorer` asked to select, sent until the next folder change.
+- `ExplorerView.focus: Option<Focus { key: String, seq: u64 }>`: the row `ShowInExplorer` asked to select, sent until the next folder change; `seq` grows with each request.
 
 The inspected `LineKey` is bridge state; each snapshot resolves it against the current list, calls `session.request_holders`, and sends nothing if it is gone or not a row. `Show` clears it.
 
@@ -276,9 +276,11 @@ The inspected `LineKey` is bridge state; each snapshot resolves it against the c
 
 ### Task 7: The Caches & Projects page, then stop for the owner
 
-**Files:** Create `gui-web/src/List.svelte`, `gui-web/src/ListInspector.svelte`, `gui-web/src/GroupMap.svelte` (or reuse `Treemap.svelte` through a shared tile shape), `gui-web/tests/lists.spec.ts`; modify `App.svelte` (enable only Caches & Projects), `Explorer.svelte` (apply `explorer.focus` to its selection; move the tray into `Tray.svelte` used by both), `app.css`, `types.ts`, `tests/app.ts` (`listView(patch)` sample with one section, one open and one folded group, a folder row, a command row, a kept row). Add to `ListView`: `pub graph: Vec<GraphGroupView { id, label, size, disk, frees, safety, marked: bool, selected: bool }>` (groups in `lines`, labels, `Group::safety`, `Session::group_marked`), with a bridge test `the_graph_is_the_groups_shown`.
+**Files:** Create `gui-web/src/List.svelte`, `gui-web/src/ListInspector.svelte`, `gui-web/src/GroupMap.svelte` (or reuse `Treemap.svelte` through a shared tile shape), `gui-web/tests/lists.spec.ts`; modify `App.svelte` (enable only Caches & Projects), `Explorer.svelte` (apply `explorer.focus` to its selection once per `seq`, so the user can change it while snapshots keep coming, and after the path-change effect that clears the selection; move the tray into `Tray.svelte` used by both), `app.css`, `types.ts`, `tests/app.ts` (`listView(patch)` sample with one section, one open and one folded group, a folder row, a command row, a kept row). Add to `ListView`: `pub graph: Vec<GraphGroupView { id, label, size, disk, frees, safety, marked: bool, selected: bool }>` (groups in `lines`, labels, `Group::safety`, `Session::group_marked`), with a bridge test `the_graph_is_the_groups_shown`.
 
-Look: the cards of `gui-web/mockups/` (`?` `#caches`, `renderCaches` in `mock.js`): each group a card, each item with `regen` under its name and `Runs <command>`; above them a header row with sortable Name, Size, On disk, Frees, Modified; graph (treemap or bars, no nesting, no motion) above; inspector on the right; no "Mark all" button.
+Look: the cards of `gui-web/mockups/` (`?` `#caches`, `renderCaches` in `mock.js`): each group a card, each item with `regen` under its name and `Runs <command>`; above them a header row with sortable Name, Size, On disk, Frees, Modified; graph (treemap or bars, no nesting, no motion) above; inspector on the right; no "Mark all" button. `hits` count Rust `chars()`: index with `Array.from(text)`, and draw the highlights as ordinary elements.
+
+This task is done in two commits, each reviewable: **7a** table, marking, folds, filter, sort, status and totals; **7b** graph, inspector, shared tray and focus.
 
 - [ ] **Step 1: Failing Playwright tests** (`lists.spec.ts`), each asserting the sent command:
   - a row's checkbox sends `{type:"toggle_mark", page:"caches", id}`; so do a group's and a section's; a locked row's box is disabled;
@@ -287,6 +289,8 @@ Look: the cards of `gui-web/mockups/` (`?` `#caches`, `renderCaches` in `mock.js
   - the `On disk` header sends `set_sort` and carries `aria-sort`;
   - clicking a row sends `inspect`; with a `detail` the inspector shows `comes back:`, holders, and `Mark related`, which sends `mark_related`; `Show in Explorer` sends it;
   - clicking a graph tile selects the group header; hovering a header lights its tile;
+  - a selected section header's inspector reads `Marking this marks every folder in this section`, a group header's `Marking this marks every folder here`;
+  - a title with an emoji before the match wraps the right letters in `<mark>`;
   - a command row with `frees: 1000` reads `≤1.0 KB`, `queued` rows read `queued`, a kept row says `kept`;
   - the totals line shows `items`, `size` and `disk`; with a filter it also reads `1 shown of 3`;
   - `empty` text is shown when set; `more > 0` shows `N more not shown`;
@@ -294,7 +298,7 @@ Look: the cards of `gui-web/mockups/` (`?` `#caches`, `renderCaches` in `mock.js
   - no button named `/mark all/i` exists.
 - [ ] **Step 2:** `pnpm test` fails.
 - [ ] **Step 3:** Implement. Keyboard as the Explorer: arrows move, space marks, Enter opens/folds, `i` inspects.
-- [ ] **Step 4:** The checks; commit `feat(gui): the Caches & Projects page`.
+- [ ] **Step 4:** The checks after each half; commit `feat(gui): the Caches & Projects list`, then `feat(gui): Caches & Projects graph and details`.
 - [ ] **Step 5: Check the real window** (`cargo run --release --features gui --bin maccleanup-gui`): list fills while scanning; no stutter with many groups open (if it stutters, window the list and say so); "Reload" gone (Task 2, step 5); mark a command row, review, `Use --force` if offered, read the native question, **answer Cancel**.
 - [ ] **Step 6: STOP. Show the owner the page and wait for approval before Task 8.**
 
