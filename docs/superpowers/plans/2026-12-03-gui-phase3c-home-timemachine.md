@@ -145,7 +145,9 @@ pub fn set_all_snapshots(&mut self, marked: bool);
 
 **Files:**
 - Create: `src/bridge/home.rs`
-- Modify: `src/bridge/mod.rs` (`PageName::Home` → `"home"`, `Screen::Home`, `list()` None; `Command::OpenHomeFolder { id }`; `Snapshot::home`; `no_folder` includes it), `src/bridge/snapshot.rs`, `src/bin/maccleanup-gui/main.rs` (after building the bridge: show `PageName::Home`), `gui-web/src/types.ts`, `transport.fake.ts`
+- Modify: `src/bridge/mod.rs` (`PageName::Home` → `"home"`, `Screen::Home`, `list()` None; `Command::OpenHomeFolder { id }`; `Snapshot::home`; `no_folder` includes it), `src/bridge/snapshot.rs`, `gui-web/src/types.ts`, `transport.fake.ts`, `format.ts` (`pageTitles.home`, `.time_machine`: it is a `Record<PageName, string>`); rebuild and commit `dist`
+
+The app does not open on Home yet: the page has no Home until Task 7.
 
 **Interfaces (Produces):**
 ```rust
@@ -157,11 +159,11 @@ pub struct ReminderView { pub page: &'static str /* "time_machine" | "docker" | 
 ```
 `PageName::TimeMachine` → `"time_machine"`, `Screen::Snapshots`, is added here too (Task 6 fills its view).
 
-- [ ] **Step 1: Failing tests**: `home_is_sent_only_while_shown_and_lists_no_folder`; `a_home_folder_opens_in_the_explorer_with_the_way_back` (`back == Some("home")`, `explorer.path` ends with it, `Up` reaches the root); `an_unknown_or_old_folder_id_is_refused` (`UnknownRow`; also after leaving Home); `held_reminder_says_to_be_deleted_with_spaces` (`holding = "“To Be Deleted”"` wording as the page writes it); `rescan_on_home_scans_everything`.
+- [ ] **Step 1: Failing tests**: `home_is_sent_only_while_shown_and_lists_no_folder`; `a_home_folder_opens_in_the_explorer_with_the_way_back` (`back == Some("home")`, `explorer.path` ends with it, `Up` reaches the root); `an_unknown_or_old_folder_id_is_refused` (`UnknownRow`; also after leaving Home); `held_reminder_says_to_be_deleted_with_spaces` (`holding = "To Be Deleted"`); `rescan_on_home_scans_everything`.
 - [ ] **Step 2:** `cargo test --features gui bridge::` → FAIL.
 - [ ] **Step 3: Implement.** Folder ids hash the path (as line ids do) into a table replaced each snapshot and cleared on leaving. `yours_label`: "your folder", else the root's cleaned name. Names through `clean_name`. Opening uses `scan::chain_to(&self.stack[0], &path)`.
-- [ ] **Step 4:** `cargo test --features gui`, clippy both ways, `pnpm check` → PASS.
-- [ ] **Step 5:** Commit `feat(gui): the bridge sends Home and the app opens on it`.
+- [ ] **Step 4:** `cargo test --features gui`, clippy both ways, `pnpm check`, `pnpm build`, `pnpm test` → PASS.
+- [ ] **Step 5:** Commit `feat(gui): the bridge sends Home`.
 
 ### Task 6: Bridge for Time Machine, tray, review and finish
 
@@ -178,18 +180,19 @@ pub struct TimeMachineView { pub headline: String, pub also: Option<String>,
     pub rows: Vec<SnapRowView>, pub empty: Option<String>, pub failed: bool }
 pub struct SnapRowView { pub id: String, pub when: String, pub kind: &'static str,
     pub markable: bool, pub marked: bool,
-    pub state: &'static str, /* "blank"|"not_measured"|"queued"|"waiting"|"measuring"|"measured" */
+    pub state: &'static str, /* "blank"|"not_measured"|"queued"|"waiting"|"measuring"|"measured";
+                                Cell::Mounting is "measuring" with text "mounting…" */
     pub text: String }
 // Commands: MarkSnapshots { marked: bool }, Measure { id: Option<String> };
 //           ToggleMark { page: "time_machine", id }
-// TrayView  += snapshots: usize, snapshot_gain: Option<String> ("≈ 2.1 GB - 2.4 GB" | "not measured"),
+// TrayView  += snapshots: usize, snapshot_gain: Option<String> ("≥ 2.1 GB" (low end) | "not measured"),
 //              snapshot_note: Option<String>
 // ReviewView += snapshots: Option<{ items: usize, note: String, only: bool }>
 // CommandView += figure: Option<String>      (from describe::command_figure)
 // Finish += settling: bool; free_after = session.free_now
 ```
 
-- [ ] **Step 1: Failing tests** (`FakeRunner` with the DATES/SYSTEM answers of `app/snappage.rs` tests): rows oldest first then system's, system not markable and toggling it only leaves a notice; `a_date_or_an_old_id_is_refused` (`"2026-11-06-020608"`, `"snapshot:2026-11-06-020608"`, an id of a vanished snapshot); `mark_snapshots_twice_stays_marked`; measure one then another while running → queued state; `measure {null}` while all measured/queued leaves the session's notice; tray with only snapshots: `marked 2, snapshot_gain "not measured"`, `frees` figure not including them; review of snapshots only has `snapshots.only` and commands with `figure`; confirm asks natively and lists `tmutil deletelocalsnapshots`; finish `free_after` follows `free_now` and `settling` is true while `Settle` runs; no Explorer listing on this page; `rescan` rereads.
+- [ ] **Step 1: Failing tests** (`FakeRunner` with the DATES/SYSTEM answers of `app/snappage.rs` tests): rows oldest first then system's, system not markable and toggling it only leaves a notice; `a_date_or_an_old_id_is_refused` (`"2026-11-06-020608"`, `"snapshot:2026-11-06-020608"`, an id of a vanished snapshot); `mark_snapshots_twice_stays_marked`; measure one then another while running → queued state; `measure {null}` while all measured/queued leaves the session's notice; tray with only snapshots: `marked 2, snapshot_gain "not measured"`, `frees` figure not including them; once measured, `snapshot_gain` is `"≥ "` + the summed low end and `snapshot_note` contains `"added up"`; review of snapshots only has `snapshots.only` and commands with `figure`; confirm asks natively and lists `tmutil deletelocalsnapshots`; finish `free_after` follows `free_now` and `settling` is true while `Settle` runs; no Explorer listing on this page; `rescan` rereads.
 - [ ] **Step 2:** `cargo test --features gui bridge::` → FAIL.
 - [ ] **Step 3: Implement** with Task 3's words and `page_size`. Row ids hash the snapshot name; resolve to the `Snapshot` in a table of the last view, then call `toggle_snapshot` / `measure(vec![date])`. `only` (tray and review): no folder items and every command is a snapshot's; with Docker and snapshots only, Docker's figure leads and the snapshot words join the text.
 - [ ] **Step 4:** `cargo test --features gui`, clippy both ways, `pnpm check` → PASS.
@@ -199,7 +202,7 @@ pub struct SnapRowView { pub id: String, pub when: String, pub kind: &'static st
 
 **Files:**
 - Create: `gui-web/src/Home.svelte`
-- Modify: `App.svelte` (nav `Home` → `"home"`, branch on `snapshot.home`), `format.ts` (`pageTitles.home`, `.time_machine`), `app.css`, `Warnings.svelte` (optional `denied` count)
+- Modify: `App.svelte` (nav `Home` → `"home"`, branch on `snapshot.home`), `src/bin/maccleanup-gui/main.rs` (after building the bridge: show `PageName::Home`), `app.css`, `Warnings.svelte` (optional `denied` count)
 - Test: `gui-web/tests/home.spec.ts` (new; helpers in `tests/app.ts`: `homeSnap(patch)`)
 
 - [ ] **Step 1: Failing tests**: legend names the slices and "also in snapshots"; a click on a folder row sends `{type:"open_home_folder", id}` once (a double click sends one: ignore `event.detail > 1`); reminders send `show` with their page; no reminders, no rows; scanning shows the spinner and the scan line keeps its height when the scan ends (positions of the table equal); total 0 draws no bar; the warning shows with the count; Rescan sends `{type:"rescan", all:true}`; "← Back to Home" on the Explorer; at 900x700 every reminder is reachable by scrolling and nothing overlaps.
@@ -215,7 +218,7 @@ pub struct SnapRowView { pub id: String, pub when: String, pub kind: &'static st
 - Modify: `App.svelte` (nav, branch), `Tray.svelte`, `Dialog.svelte`, `app.css`
 - Test: `gui-web/tests/timemachine.spec.ts`, `tests/dialogs.spec.ts`
 
-- [ ] **Step 1: Failing tests**: columns and rows; click on row or box sends `toggle_mark` with `page:"time_machine"` once; system row dimmed, no box, no Measure; band box sends `mark_snapshots` with the wanted state; row "Measure" sends `{type:"measure", id}` and does not toggle the mark; "Measure all" sends `id: null`; measuring, queued and measured states; nothing moves when `work` appears and goes (1440 and 900 wide, as `docker.spec.ts` does); empty and error words; tray with only snapshots shows `snapshot_gain` and no "free becomes"; mixed tray keeps the Mac figure first; review of snapshots only has no "+0 B", each command shows its `figure`; finish shows "space is being released, updating" while `settling`.
+- [ ] **Step 1: Failing tests**: columns and rows (`role="row"` with inner buttons that stop propagation, as `List.svelte`'s `only`); click on row or box sends `toggle_mark` with `page:"time_machine"` once; system row dimmed, no box, no Measure; band box sends `mark_snapshots` with the wanted state; row "Measure" sends `{type:"measure", id}` and does not toggle the mark; "Measure all" sends `id: null`; measuring, queued and measured states; nothing moves when `work` appears and goes (1440 and 900 wide, as `docker.spec.ts` does); empty and error words; tray with only snapshots shows `snapshot_gain` beside "at least, by deleting the marked snapshots" and no "free becomes"; mixed tray keeps the Mac figure first; review of snapshots only has no "+0 B", each command shows its `figure`; finish shows "space is being released, updating" while `settling`.
 - [ ] **Step 2:** `pnpm build && pnpm test timemachine.spec.ts dialogs.spec.ts` → FAIL.
 - [ ] **Step 3: Implement** as the approved mockup, reusing `.stats.steady` + `Reading`, `Marked`, `Tray`. Reading the snapshots and measuring both go through `work`.
 - [ ] **Step 4:** the full `gui-web` run as in Task 7 → PASS.

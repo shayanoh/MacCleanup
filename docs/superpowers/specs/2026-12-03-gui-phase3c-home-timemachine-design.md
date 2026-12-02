@@ -184,7 +184,9 @@ are unchanged. The review shows the figure above.
 ```
 
 - Rows oldest first, then the system's, dimmed with no checkbox. Clicking a row
-  or its box toggles the mark (the page has nothing else to select).
+  or its box toggles the mark (the page has nothing else to select). A row is a
+  `role="row"` element holding its own buttons, which stop the click from also
+  reaching the row, as on the list pages.
 - The band's checkbox marks or unmarks every Time Machine snapshot
   (`Session::set_all_snapshots`, which states the wanted outcome).
 - An unmeasured row has a "Measure" button where its size will be; "Measure
@@ -201,10 +203,11 @@ are unchanged. The review shows the figure above.
 Snapshot estimates are never added to the Mac's "if cleaned" figure.
 
 - **Tray:** snapshot marks get their own words, as Docker's do: "2 snapshots
-  marked · about X - Y measured, 1 not measured". With only snapshots marked the
-  big figure is the measured sum prefixed "≈", or "not measured", with "held by
-  the marked snapshots" beside it, and no "free becomes" sentence. With folders
-  marked too, the Mac's figure leads and the snapshot words join the text.
+  marked · measured X - Y added up, 1 not measured". With only snapshots marked
+  the big figure is "≥" and the low end of the measured sum (a floor, by section
+  5), or "not measured", with "at least, by deleting the marked snapshots"
+  beside it, and no "free becomes" sentence. With folders marked too, the Mac's
+  figure leads and the snapshot words join the text.
 - **Review:** the recap shows the snapshot count and measured figure; a review
   of snapshots only does not say "+0 B free after cleaning". Each command shows
   the shared figure above.
