@@ -5,34 +5,67 @@ use std::ffi::OsStr;
 
 use serde::Serialize;
 
-use crate::session::{Dialog, MarkState};
+use super::dialogs::DialogView;
+use crate::session::MarkState;
 
 /// Everything the page needs to draw one frame.
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Snapshot {
     /// Counts snapshots that differ from the one before.
     pub seq: u64,
-    /// The page shown (only `"explorer"` for now).
+    /// The page shown: `"explorer"` or `"tobedeleted"`.
     pub screen: &'static str,
+    /// False with `--no-animation`.
+    pub animate: bool,
     pub free_now: u64,
     pub notice: Option<String>,
     pub dialog: Option<DialogView>,
     pub explorer: ExplorerView,
+    pub tray: TrayView,
+    pub gauge: GaugeView,
+    pub held: HeldView,
+}
+
+/// The selection, as the tray shows it.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct TrayView {
+    pub marked: usize,
+    /// What deleting everything marked frees; `None` while it is worked out.
+    pub frees: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
-pub struct DialogView {
-    /// Commands about this dialog carry this number back.
-    pub id: u64,
-    pub kind: &'static str,
-    /// Confirming needs an explicit act, not the default button.
-    pub needs_y: bool,
-    pub items: usize,
-    pub commands: usize,
+pub struct GaugeView {
+    pub total: u64,
+    pub free_now: u64,
+    pub free_start: u64,
+    /// What waits in ToBeDeleted.
+    pub pending: u64,
+}
+
+/// What waits in ToBeDeleted.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct HeldView {
+    pub items: Vec<HeldItemView>,
+    pub disk: u64,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct HeldItemView {
+    pub id: String,
+    pub name: String,
+    pub original: String,
+    pub size: u64,
+    pub disk: u64,
+    pub deleted_at: u64,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct ExplorerView {
+    /// `"name"`, `"size"`, `"disk"`, `"frees"` or `"modified"`.
+    pub sort: &'static str,
+    pub reversed: bool,
+    pub filter: String,
     pub path: String,
     pub can_go_up: bool,
     pub scanning: bool,
@@ -54,6 +87,17 @@ pub struct RowView {
     pub mark: MarkView,
     /// A folder the scan has not started yet.
     pub queued: bool,
+    /// `"safe"`, `"caution"` or `"guard"`; the page never decides this.
+    pub safety: &'static str,
+    /// A folder's largest sub-folders, for the nested treemap.
+    pub kids: Vec<KidView>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct KidView {
+    pub name: String,
+    pub disk: u64,
+    pub safety: &'static str,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -75,6 +119,11 @@ impl From<&MarkState> for MarkView {
     }
 }
 
+/// [`clean_name`] for text that is already a `str`.
+pub fn clean_text(text: &str) -> String {
+    clean_name(OsStr::new(text))
+}
+
 /// A file name that is safe to show: control characters, text-direction
 /// overrides (which can make a name read backwards) and bytes that are not
 /// UTF-8 become U+FFFD. (The page also never inserts names as markup.)
@@ -88,24 +137,4 @@ pub fn clean_name(name: &OsStr) -> String {
             if c.is_control() || bidi { '\u{fffd}' } else { c }
         })
         .collect()
-}
-
-pub(super) fn dialog_view(dialog: &Dialog, id: u64) -> DialogView {
-    let (kind, needs_y, items, commands) = match dialog {
-        Dialog::QuitWarning(_) => ("quit_warning", true, 0, 0),
-        Dialog::Review(r) => ("review", r.needs_y(), r.items.len(), r.commands.len()),
-        Dialog::Irreversible(r) => ("irreversible", true, r.items.len(), r.commands.len()),
-        Dialog::ConfirmForever(_) => ("confirm_forever", true, 0, 0),
-        Dialog::Deleting(_) => ("deleting", false, 0, 0),
-        Dialog::Finish(_) => ("finish", false, 0, 0),
-        Dialog::Notice(_) => ("notice", false, 0, 0),
-        Dialog::Manual(_) => ("manual", false, 0, 0),
-    };
-    DialogView {
-        id,
-        kind,
-        needs_y,
-        items,
-        commands,
-    }
 }

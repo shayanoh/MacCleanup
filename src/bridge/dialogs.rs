@@ -1,0 +1,234 @@
+//! What the page is told about the dialog showing. Every text is cleaned here.
+
+use serde::Serialize;
+
+use super::snapshot::{clean_name, clean_text};
+use crate::jobs::Phase;
+use crate::safety::Safety;
+use crate::session::{Dialog, ForeverTarget, Review, Session};
+
+/// Review rows sent; a longer review says how many more there are.
+// shortcut: the rest cannot be scrolled to in the page; window them if
+// reviews this long turn up.
+pub const REVIEW_CAP: usize = 2000;
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct DialogView {
+    /// Commands about this dialog carry this number back.
+    pub id: u64,
+    /// Confirming asks again in a native dialog.
+    pub needs_y: bool,
+    #[serde(flatten)]
+    pub body: DialogBody,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DialogBody {
+    Review(ReviewView),
+    Irreversible(ReviewView),
+    ConfirmForever {
+        /// One item's name, or `None` for everything in ToBeDeleted.
+        name: Option<String>,
+        count: usize,
+        disk: u64,
+    },
+    Deleting {
+        phase: &'static str,
+        done: usize,
+        total: usize,
+        disk: u64,
+        of: u64,
+        current: String,
+        /// The running command's last line, while a command runs.
+        last_line: Option<String>,
+        cancelling: bool,
+    },
+    Finish {
+        moved: u64,
+        emptied: u64,
+        free_before: u64,
+        free_after: u64,
+        failures: usize,
+        first_failure: Option<String>,
+        commands: Vec<OutcomeView>,
+        can_retry: bool,
+    },
+    Notice {
+        text: String,
+    },
+    Manual {
+        reason: String,
+        lines: Vec<String>,
+        copied: bool,
+    },
+    QuitWarning {
+        count: usize,
+        disk: u64,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct ReviewView {
+    pub items: Vec<ReviewItemView>,
+    /// Items beyond [`REVIEW_CAP`].
+    pub more: usize,
+    pub commands: Vec<CommandView>,
+    pub size: u64,
+    pub disk: u64,
+    /// What the whole selection frees; `None` while it is being worked out.
+    pub frees: Option<u64>,
+    pub free_now: u64,
+    pub problems: Vec<String>,
+    /// The session has been told the last command was drawn.
+    pub commands_shown: bool,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct ReviewItemView {
+    pub path: String,
+    pub size: u64,
+    pub disk: u64,
+    pub safety: &'static str,
+    pub needs_admin: bool,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct CommandView {
+    pub tool: String,
+    pub line: String,
+    pub up_to: u64,
+    pub warn: Option<String>,
+    pub can_force: bool,
+    pub force: bool,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct OutcomeView {
+    pub line: String,
+    pub ok: bool,
+    pub cancelled: bool,
+    pub note: String,
+}
+
+pub fn safety_name(s: Safety) -> &'static str {
+    match s {
+        Safety::Safe => "safe",
+        Safety::Caution => "caution",
+        Safety::Protected => "guard",
+    }
+}
+
+fn review_view(r: &Review, session: &Session) -> ReviewView {
+    ReviewView {
+        items: r
+            .items
+            .iter()
+            .take(REVIEW_CAP)
+            .map(|i| ReviewItemView {
+                path: clean_name(i.path.as_os_str()),
+                size: i.usage.size,
+                disk: i.usage.disk,
+                safety: safety_name(i.safety),
+                needs_admin: i.needs_admin,
+            })
+            .collect(),
+        more: r.items.len().saturating_sub(REVIEW_CAP),
+        commands: r
+            .commands
+            .iter()
+            .map(|c| CommandView {
+                tool: clean_text(&c.tool),
+                line: clean_text(&c.line),
+                up_to: c.up_to,
+                warn: c.warn.as_deref().map(clean_text),
+                can_force: c.can_force,
+                force: c.force,
+            })
+            .collect(),
+        size: r.total.size,
+        disk: r.total.disk,
+        frees: r.space_ready.then(|| r.space.frees_all()),
+        free_now: session.free_now,
+        problems: r.problems.iter().map(|p| clean_text(p)).collect(),
+        commands_shown: session.commands_shown,
+    }
+}
+
+pub(super) fn dialog_view(dialog: &Dialog, session: &Session) -> DialogView {
+    let needs_y = match dialog {
+        Dialog::Review(r) => r.needs_y(),
+        Dialog::Irreversible(_) | Dialog::ConfirmForever(_) | Dialog::QuitWarning(_) => true,
+        _ => false,
+    };
+    let body = match dialog {
+        Dialog::Review(r) => DialogBody::Review(review_view(r, session)),
+        Dialog::Irreversible(r) => DialogBody::Irreversible(review_view(r, session)),
+        Dialog::ConfirmForever(ForeverTarget::Item { name, usage, .. }) => {
+            DialogBody::ConfirmForever {
+                name: Some(clean_text(name)),
+                count: 1,
+                disk: usage.disk,
+            }
+        }
+        Dialog::ConfirmForever(ForeverTarget::All { count, usage }) => DialogBody::ConfirmForever {
+            name: None,
+            count: *count,
+            disk: usage.disk,
+        },
+        Dialog::Deleting(p) => {
+            let status = session.command_status();
+            DialogBody::Deleting {
+                phase: match p.phase {
+                    Phase::Moving => "moving",
+                    Phase::Deleting => "deleting",
+                    Phase::Command => "command",
+                },
+                done: p.done,
+                total: p.total,
+                disk: p.usage.disk,
+                of: p.of.disk,
+                current: clean_name(p.current.as_os_str()),
+                cancelling: status.as_ref().is_some_and(|s| s.cancelling),
+                last_line: status.map(|s| clean_text(&s.last_line)),
+            }
+        }
+        Dialog::Finish(f) => DialogBody::Finish {
+            moved: f.moved.disk,
+            emptied: f.emptied.disk,
+            free_before: f.free_before,
+            // The footer's figure keeps following the disk afterwards.
+            free_after: f.free_after,
+            failures: f.failures,
+            first_failure: f.first_failure.as_deref().map(clean_text),
+            commands: f
+                .commands
+                .iter()
+                .map(|c| OutcomeView {
+                    line: clean_text(&c.line),
+                    ok: c.ok,
+                    cancelled: c.cancelled,
+                    note: clean_text(&c.note),
+                })
+                .collect(),
+            can_retry: !f.retry.is_empty(),
+        },
+        Dialog::Notice(text) => DialogBody::Notice {
+            text: clean_text(text),
+        },
+        Dialog::Manual(m) => DialogBody::Manual {
+            reason: clean_text(&m.reason),
+            lines: m.lines.iter().map(|l| clean_text(l)).collect(),
+            copied: m.copied,
+        },
+        Dialog::QuitWarning(w) => DialogBody::QuitWarning {
+            count: w.count,
+            disk: w.usage.disk,
+        },
+    };
+    DialogView {
+        id: session.dialog_id.raw(),
+        needs_y,
+        body,
+    }
+}

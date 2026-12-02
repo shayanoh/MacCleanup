@@ -3,6 +3,7 @@
 //! things only by ids the last snapshot handed out, so the page can neither
 //! send a path nor reach a rule the session enforces.
 
+mod dialogs;
 mod snapshot;
 
 use std::path::PathBuf;
@@ -16,14 +17,28 @@ use crate::scan::{Node, Row};
 use crate::session::{Change, Consent, Dialog, DialogId, Session, SortBy, cmp_rows};
 use crate::usage::Usage;
 
-pub use snapshot::{DialogView, ExplorerView, MarkView, RowView, Snapshot, clean_name};
+pub use dialogs::{
+    CommandView, DialogBody, DialogView, OutcomeView, REVIEW_CAP, ReviewItemView, ReviewView,
+};
+pub use snapshot::{
+    ExplorerView, GaugeView, HeldItemView, HeldView, KidView, MarkView, RowView, Snapshot,
+    TrayView, clean_name,
+};
 
 /// Rows sent per snapshot. (shortcut: the first rows only; windows over long
 /// folders come with the real Explorer.)
 pub const ROW_CAP: usize = 500;
 
-/// The one page a snapshot shows so far.
+/// The page marks are made on.
 const PAGE: &str = "explorer";
+/// The ToBeDeleted page.
+const HELD_PAGE: &str = "tobedeleted";
+
+/// Longest filter text kept (the rest is cut).
+const FILTER_MAX: usize = 200;
+/// Only the first rows get their sub-folders: only big tiles show them.
+const KIDS_ROWS: usize = 40;
+const KIDS_CAP: usize = 12;
 
 /// While the scan runs the listing is read again this often (the terminal app
 /// does the same, every 10 ticks); once it is idle, only when something changed.
@@ -64,6 +79,63 @@ pub enum Command {
     ManualRan,
     /// Every way out of the window ends here.
     Quit,
+    /// Sort by this column; again on the same one reverses.
+    SetSort {
+        by: SortKey,
+    },
+    /// Filter the folder shown (fzf-style; empty clears).
+    SetFilter {
+        text: String,
+    },
+    Show {
+        page: PageName,
+    },
+    Restore {
+        id: String,
+    },
+    AskDeleteForever {
+        id: String,
+    },
+    AskEmptyAll,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SortKey {
+    Name,
+    Size,
+    Disk,
+    Frees,
+    Modified,
+}
+
+impl SortKey {
+    fn column(self) -> SortBy {
+        match self {
+            SortKey::Name => SortBy::Name,
+            SortKey::Size => SortBy::Size,
+            SortKey::Disk => SortBy::Disk,
+            SortKey::Frees => SortBy::Frees,
+            SortKey::Modified => SortBy::Modified,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            SortKey::Name => "name",
+            SortKey::Size => "size",
+            SortKey::Disk => "disk",
+            SortKey::Frees => "frees",
+            SortKey::Modified => "modified",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PageName {
+    Explorer,
+    Tobedeleted,
 }
 
 /// What a handled command asks of the glue.
@@ -100,7 +172,16 @@ pub struct Bridge {
     session: Session,
     /// The folders from the scan root down to the one shown.
     stack: Vec<Arc<Node>>,
-    sort: SortBy,
+    sort: SortKey,
+    reversed: bool,
+    filter: String,
+    page: PageName,
+    animate: bool,
+    /// The whole volume, for the gauge.
+    disk_total: u64,
+    /// The ids of held items the last snapshot listed, and which listing.
+    held_table: Vec<String>,
+    held_epoch: u64,
     /// The paths the last snapshot listed, in order, and which listing it was.
     table: Vec<PathBuf>,
     epoch: u64,
@@ -118,10 +199,19 @@ impl Bridge {
     pub fn new(mut session: Session) -> Bridge {
         session.show(crate::session::Screen::Explorer);
         let root = Arc::clone(&session.root);
+        // Only the gauge needs it; 0 draws as unknown.
+        let disk_total = crate::volume::total_space(&root.path).unwrap_or(0);
         Bridge {
             session,
             stack: vec![root],
-            sort: SortBy::Disk,
+            sort: SortKey::Disk,
+            reversed: false,
+            filter: String::new(),
+            page: PageName::Explorer,
+            animate: true,
+            disk_total,
+            held_table: Vec::new(),
+            held_epoch: 0,
             table: Vec::new(),
             epoch: 0,
             seq: 0,
@@ -131,6 +221,11 @@ impl Bridge {
             listed_idle: false,
             dirty: true,
         }
+    }
+
+    /// `--no-animation`.
+    pub fn set_animate(&mut self, animate: bool) {
+        self.animate = animate;
     }
 
     fn current(&self) -> &Arc<Node> {
@@ -163,26 +258,111 @@ impl Bridge {
                 mtime: r.mtime,
                 mark: (&self.session.mark_state(&r.path)).into(),
                 queued: r.queued(),
+                safety: dialogs::safety_name(self.session.policy.classify(&r.path)),
+                kids: if i < KIDS_ROWS {
+                    self.kids(r)
+                } else {
+                    Vec::new()
+                },
             })
             .collect();
+        let total_rows = rows.len();
+        let held = self.held_view();
         Snapshot {
             seq: self.seq,
-            screen: PAGE,
+            screen: match self.page {
+                PageName::Explorer => PAGE,
+                PageName::Tobedeleted => HELD_PAGE,
+            },
+            animate: self.animate,
             free_now: self.session.free_now,
-            notice: self.session.notice.clone(),
+            notice: self.session.notice.as_deref().map(snapshot::clean_text),
             dialog: self
                 .session
                 .dialog
                 .as_ref()
-                .map(|d| snapshot::dialog_view(d, self.session.dialog_id.raw())),
+                .map(|d| dialogs::dialog_view(d, &self.session)),
             explorer: ExplorerView {
+                sort: self.sort.name(),
+                reversed: self.reversed,
+                filter: self.filter.clone(),
                 path: clean_name(self.current().path.as_os_str()),
                 can_go_up: self.stack.len() > 1,
                 scanning: !self.session.scanner.is_idle(),
-                total_rows: rows.len(),
+                total_rows,
                 rows: views,
             },
+            tray: TrayView {
+                marked: self.session.marks.len() + self.session.tool_marks.len(),
+                frees: self.session.joint_frees(),
+            },
+            gauge: GaugeView {
+                total: self.disk_total,
+                free_now: self.session.free_now,
+                free_start: self.session.accounting.free_at_start(),
+                pending: self.session.accounting.pending().disk,
+            },
+            held,
         }
+    }
+
+    fn kids(&self, row: &Row) -> Vec<KidView> {
+        let Some(node) = &row.node else {
+            return Vec::new();
+        };
+        let mut kids: Vec<(u64, Arc<Node>)> = node
+            .children()
+            .into_iter()
+            .map(|n| (n.disk(), n))
+            .filter(|(disk, _)| *disk > 0)
+            .collect();
+        kids.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.path.cmp(&b.1.path)));
+        kids.truncate(KIDS_CAP);
+        kids.into_iter()
+            .map(|(disk, n)| KidView {
+                name: n.path.file_name().map(clean_name).unwrap_or_default(),
+                disk,
+                safety: dialogs::safety_name(self.session.policy.classify(&n.path)),
+            })
+            .collect()
+    }
+
+    fn held_view(&mut self) -> HeldView {
+        let table: Vec<String> = self.session.held.iter().map(|h| h.id.clone()).collect();
+        if table != self.held_table {
+            self.held_epoch += 1;
+            self.held_table = table;
+        }
+        HeldView {
+            disk: self.session.held.iter().map(|h| h.disk).sum(),
+            items: self
+                .session
+                .held
+                .iter()
+                .take(ROW_CAP)
+                .enumerate()
+                .map(|(i, h)| HeldItemView {
+                    id: format!("{}:{i}", self.held_epoch),
+                    name: snapshot::clean_text(&h.held_name),
+                    original: clean_name(h.original.as_os_str()),
+                    size: h.size,
+                    disk: h.disk,
+                    deleted_at: h.deleted_at,
+                })
+                .collect(),
+        }
+    }
+
+    /// The held item an id names, if the last snapshot handed it out.
+    fn resolve_held(&self, id: &str) -> Result<String, CommandError> {
+        let (epoch, index) = parse_id(id)?;
+        if epoch != self.held_epoch {
+            return Err(CommandError::UnknownRow);
+        }
+        self.held_table
+            .get(index)
+            .cloned()
+            .ok_or(CommandError::UnknownRow)
     }
 
     /// Like [`snapshot`](Self::snapshot), but `None` when nothing the page
@@ -280,18 +460,20 @@ impl Bridge {
                     .subdir(&path)
                     .ok_or_else(|| CommandError::Refused("that is not a folder".into()))?;
                 self.stack.push(node);
+                self.filter.clear();
                 self.dirty = true;
                 Ok(())
             }
             Command::Up => {
                 if self.stack.len() > 1 {
                     self.stack.pop();
+                    self.filter.clear();
                     self.dirty = true;
                 }
                 Ok(())
             }
             Command::ToggleMark { page, id } => {
-                if page != PAGE {
+                if page != PAGE || self.page != PageName::Explorer {
                     return Err(CommandError::WrongPage);
                 }
                 let path = self.resolve(&id)?;
@@ -365,14 +547,52 @@ impl Bridge {
                 self.session.request_quit();
                 Ok(())
             }
+            Command::SetSort { by } => {
+                self.reversed = by == self.sort && !self.reversed;
+                self.sort = by;
+                self.dirty = true;
+                Ok(())
+            }
+            Command::SetFilter { text } => {
+                self.filter = text.chars().take(FILTER_MAX).collect();
+                self.dirty = true;
+                Ok(())
+            }
+            Command::Show { page } => {
+                self.page = page;
+                if page == PageName::Tobedeleted {
+                    self.session.show(crate::session::Screen::Holding);
+                    self.session.refresh_held();
+                } else {
+                    self.session.show(crate::session::Screen::Explorer);
+                }
+                Ok(())
+            }
+            Command::Restore { id } => {
+                let held = self.resolve_held(&id)?;
+                self.session.restore(&held);
+                self.dirty = true;
+                // The session says what happened; a busy one says why not.
+                match self.session.held.iter().any(|h| h.id == held) {
+                    false => Ok(()),
+                    true => Err(self.refused("that could not be restored")),
+                }
+            }
+            Command::AskDeleteForever { id } => {
+                let held = self.resolve_held(&id)?;
+                self.session.ask_delete_forever(&held);
+                self.asked_forever()
+            }
+            Command::AskEmptyAll => {
+                self.session.ask_empty_all();
+                self.asked_forever()
+            }
         }
     }
 
     /// The path a row id names, if the last snapshot handed it out.
     fn resolve(&self, id: &str) -> Result<PathBuf, CommandError> {
-        let (epoch, index) = id.split_once(':').ok_or(CommandError::UnknownRow)?;
-        let epoch: u64 = epoch.parse().map_err(|_| CommandError::UnknownRow)?;
-        let index: usize = index.parse().map_err(|_| CommandError::UnknownRow)?;
+        let (epoch, index) = parse_id(id)?;
         if epoch != self.epoch {
             return Err(CommandError::UnknownRow);
         }
@@ -380,6 +600,14 @@ impl Bridge {
             .get(index)
             .cloned()
             .ok_or(CommandError::UnknownRow)
+    }
+
+    fn asked_forever(&self) -> Result<(), CommandError> {
+        if matches!(self.session.dialog, Some(Dialog::ConfirmForever(_))) {
+            Ok(())
+        } else {
+            Err(self.refused("nothing to delete now"))
+        }
     }
 
     /// The id of the dialog showing, if the page named that one.
@@ -416,8 +644,16 @@ impl Bridge {
         }
         let node = Arc::clone(self.current());
         let mut rows = self.session.scanner.list_children(&node);
-        rows.sort_by(|a, b| cmp_rows(self.sort, a, b));
         self.session.update_marked_sizes(&rows);
+        if !self.filter.is_empty() {
+            let query = crate::filter::parse(&self.filter);
+            rows.retain(|r| query.matches(&r.name.to_string_lossy()).is_some());
+        }
+        let column = self.sort.column();
+        rows.sort_by(|a, b| cmp_rows(column, a, b));
+        if self.reversed {
+            rows.reverse();
+        }
         self.rows = rows;
         self.listed_at = Some(Instant::now());
         self.listed_idle = idle;
@@ -447,6 +683,15 @@ impl Bridge {
                 _ => {}
             }
         }
+    }
+}
+
+/// `"<epoch>:<index>"`.
+fn parse_id(id: &str) -> Result<(u64, usize), CommandError> {
+    let (epoch, index) = id.split_once(':').ok_or(CommandError::UnknownRow)?;
+    match (epoch.parse(), index.parse()) {
+        (Ok(e), Ok(i)) => Ok((e, i)),
+        _ => Err(CommandError::UnknownRow),
     }
 }
 
@@ -593,7 +838,7 @@ mod tests {
         b.handle(Command::ToIrreversible { dialog: review })
             .unwrap();
         let dialog = b.snapshot().dialog.unwrap();
-        assert_eq!(dialog.kind, "irreversible");
+        assert!(matches!(dialog.body, DialogBody::Irreversible(_)));
         // The old review id no longer works.
         assert_eq!(
             b.handle(Command::Confirm { dialog: review }),
@@ -605,7 +850,10 @@ mod tests {
             "{r:?}"
         );
         assert!(home.join("a.txt").exists());
-        assert_eq!(b.snapshot().dialog.unwrap().kind, "irreversible");
+        assert!(matches!(
+            b.snapshot().dialog.unwrap().body,
+            DialogBody::Irreversible(_)
+        ));
     }
 
     #[test]
@@ -686,7 +934,7 @@ mod tests {
         }
         b.handle(Command::Quit).unwrap();
         let d = b.snapshot().dialog.expect("quit warning");
-        assert_eq!(d.kind, "quit_warning");
+        assert!(matches!(d.body, DialogBody::QuitWarning { .. }));
         let r = b.handle(Command::Confirm { dialog: d.id });
         assert!(matches!(r, Ok(Outcome::AskNative(_))), "{r:?}");
         assert!(!b.session.should_quit);
@@ -757,6 +1005,166 @@ mod tests {
         b.handle(Command::Up).unwrap();
         assert_eq!(b.stack.len(), 1);
     }
+    fn names(snap: &Snapshot) -> Vec<&str> {
+        snap.explorer.rows.iter().map(|r| r.name.as_str()).collect()
+    }
+
+    /// Soft-delete the named rows and dismiss the result.
+    fn move_away(b: &mut Bridge, names: &[&str]) {
+        for n in names {
+            mark(b, n);
+        }
+        b.handle(Command::OpenReview).unwrap();
+        let id = b.snapshot().dialog.unwrap().id;
+        b.handle(Command::Confirm { dialog: id }).unwrap();
+        for _ in 0..200 {
+            let snap = b.snapshot();
+            if b.session.job.is_none() {
+                // Dismiss the result, if one is showing.
+                if let Some(d) = snap.dialog {
+                    b.handle(Command::Confirm { dialog: d.id }).unwrap();
+                }
+                b.snapshot();
+                assert!(!b.session.held.is_empty(), "nothing was moved");
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("the move did not finish");
+    }
+
+    #[test]
+    fn sort_reorders_rows_and_repeating_reverses() {
+        let (_d, _home, mut b) = bridge(&["bb", "aa", "cc"]);
+        b.handle(Command::SetSort { by: SortKey::Name }).unwrap();
+        let snap = b.snapshot();
+        assert_eq!(names(&snap), ["aa", "bb", "cc"]);
+        assert_eq!(
+            (snap.explorer.sort, snap.explorer.reversed),
+            ("name", false)
+        );
+        let old = id_of(&snap, "aa");
+        b.handle(Command::SetSort { by: SortKey::Name }).unwrap();
+        assert_eq!(names(&b.snapshot()), ["cc", "bb", "aa"]);
+        // The id named another row in the old order.
+        assert_eq!(
+            b.handle(Command::OpenFolder { id: old }),
+            Err(CommandError::UnknownRow)
+        );
+    }
+
+    #[test]
+    fn filter_runs_here_is_cut_and_clears_on_another_folder() {
+        let (_d, _home, mut b) = bridge(&["apple", "banana", "dir/x"]);
+        b.handle(Command::SetFilter { text: "ban".into() }).unwrap();
+        assert_eq!(names(&b.snapshot()), ["banana"]);
+        b.handle(Command::SetFilter {
+            text: "z".repeat(999),
+        })
+        .unwrap();
+        assert_eq!(b.snapshot().explorer.filter.len(), FILTER_MAX);
+        b.handle(Command::SetFilter { text: "dir".into() }).unwrap();
+        let id = id_of(&b.snapshot(), "dir");
+        b.handle(Command::OpenFolder { id }).unwrap();
+        assert_eq!(b.snapshot().explorer.filter, "");
+    }
+
+    #[test]
+    fn a_row_names_its_kids_and_safety() {
+        let (_d, _home, mut b) = bridge(&["dir/sub/x"]);
+        let snap = b.snapshot();
+        let row = &snap.explorer.rows[0];
+        assert_eq!(row.kids.len(), 1);
+        assert_eq!(row.kids[0].name, "sub");
+        assert!(["safe", "caution", "guard"].contains(&row.safety));
+    }
+
+    #[test]
+    fn review_body_lists_items_and_cleans_names() {
+        let (_d, _home, mut b) = bridge(&["new\nline", "a\u{202e}b"]);
+        let ids: Vec<String> = b
+            .snapshot()
+            .explorer
+            .rows
+            .iter()
+            .map(|r| r.id.clone())
+            .collect();
+        for id in ids {
+            b.handle(Command::ToggleMark {
+                page: "explorer".into(),
+                id,
+            })
+            .unwrap();
+        }
+        b.handle(Command::OpenReview).unwrap();
+        let v = serde_json::to_value(b.snapshot()).unwrap();
+        assert_eq!(v["dialog"]["kind"], "review");
+        assert_eq!(v["tray"]["marked"], 2);
+        let items = v["dialog"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        for i in items {
+            let path = i["path"].as_str().unwrap();
+            assert!(!path.chars().any(|c| c.is_control() || c == '\u{202e}'));
+        }
+    }
+
+    #[test]
+    fn held_items_are_listed_and_restored_by_id() {
+        let (_d, home, mut b) = bridge(&["a.txt", "b.txt"]);
+        move_away(&mut b, &["a.txt"]);
+        b.handle(Command::Show {
+            page: PageName::Tobedeleted,
+        })
+        .unwrap();
+        let snap = b.snapshot();
+        assert_eq!(snap.screen, "tobedeleted");
+        assert_eq!(snap.held.items.len(), 1);
+        assert!(snap.gauge.pending > 0);
+        let id = snap.held.items[0].id.clone();
+        for bad in ["0:0", "x", "999:0"] {
+            let r = b.handle(Command::Restore { id: bad.into() });
+            assert_eq!(r, Err(CommandError::UnknownRow), "{bad}");
+        }
+        b.handle(Command::Restore { id: id.clone() }).unwrap();
+        assert!(home.join("a.txt").exists());
+        b.snapshot();
+        assert_eq!(
+            b.handle(Command::Restore { id }),
+            Err(CommandError::UnknownRow)
+        );
+    }
+
+    #[test]
+    fn delete_forever_asks_natively() {
+        let (_d, _home, mut b) = bridge(&["a.txt"]);
+        move_away(&mut b, &["a.txt"]);
+        let id = b.snapshot().held.items[0].id.clone();
+        b.handle(Command::AskDeleteForever { id }).unwrap();
+        let d = b.snapshot().dialog.unwrap();
+        assert!(d.needs_y);
+        let r = b.handle(Command::Confirm { dialog: d.id });
+        assert!(matches!(r, Ok(Outcome::AskNative(_))), "{r:?}");
+        assert_eq!(b.snapshot().held.items.len(), 1);
+        b.handle(Command::Cancel).unwrap();
+        b.handle(Command::AskEmptyAll).unwrap();
+        assert!(b.snapshot().dialog.unwrap().needs_y);
+    }
+
+    #[test]
+    fn marking_is_refused_on_the_held_page() {
+        let (_d, _home, mut b) = bridge(&["a.txt"]);
+        let id = id_of(&b.snapshot(), "a.txt");
+        b.handle(Command::Show {
+            page: PageName::Tobedeleted,
+        })
+        .unwrap();
+        let r = b.handle(Command::ToggleMark {
+            page: "explorer".into(),
+            id,
+        });
+        assert_eq!(r, Err(CommandError::WrongPage));
+    }
+
     #[test]
     fn commands_shown_reaches_the_session_only_for_the_dialog_showing() {
         let (_d, _home, mut b) = bridge(&["a.txt"]);
@@ -778,7 +1186,10 @@ mod tests {
         let id = b.session.open_dialog(Dialog::Notice("hello".into()));
         let r = b.handle(Command::ToIrreversible { dialog: id.raw() });
         assert!(matches!(r, Err(CommandError::Refused(_))), "{r:?}");
-        assert_eq!(b.snapshot().dialog.unwrap().kind, "notice");
+        assert!(matches!(
+            b.snapshot().dialog.unwrap().body,
+            DialogBody::Notice { .. }
+        ));
     }
 
     #[test]
