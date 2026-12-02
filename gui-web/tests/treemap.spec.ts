@@ -84,3 +84,35 @@ test("no tooltip covers a motion; it appears when the motion is over", async ({
   await expect(page.locator(".ghost")).toHaveCount(0);
   await expect(page.locator(".tip")).toContainText("src");
 });
+
+test("the box under the pointer does not show through a motion", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const next = snap();
+  next.explorer.path = "/Users/demo/Developer";
+  next.explorer.can_go_up = true;
+  next.explorer.rows = [{ ...next.explorer.rows[0], key: "in", name: "src" }];
+  await page.mouse.move(2, 2);
+  await push(page, next);
+  await page.waitForSelector(".map.ghost [data-move]");
+  // Hold the motion still, so two pictures of it can be compared.
+  await page.evaluate(() => {
+    for (const a of document.getAnimations()) {
+      a.pause();
+      a.currentTime = 150;
+    }
+  });
+  const map = page.locator(".map.ghost");
+  const clip = (await map.boundingBox())!;
+  const before = await page.screenshot({ clip });
+  // Over the new box, whose real self lies finished under the motion.
+  await page.mouse.move(clip.x + clip.width / 2, clip.y + clip.height / 2);
+  await page.waitForTimeout(300);
+  expect((await page.screenshot({ clip })).equals(before)).toBe(true);
+  await expect(page.locator(".row.hov")).toHaveCount(0);
+  await page.evaluate(() => document.getAnimations().forEach((a) => a.play()));
+  await expect(page.locator(".ghost")).toHaveCount(0);
+  await expect(page.locator(".tile.hov")).toHaveCount(1);
+  await expect(page.locator(".row.hov")).toHaveCount(1);
+});

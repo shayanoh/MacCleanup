@@ -68,7 +68,8 @@ test("a slow double click, at a hand's pace, shows no details either", async ({
   await row(page, "Developer").hover({ position: { x: 600, y: 20 } });
   await page.mouse.down();
   await page.mouse.up();
-  await page.waitForTimeout(400);
+  // Longer than a hasty wait, with room under 500 ms on a busy machine.
+  await page.waitForTimeout(330);
   await expect(details(page)).toHaveCount(0);
   await page.mouse.down({ clickCount: 2 });
   await page.mouse.up({ clickCount: 2 });

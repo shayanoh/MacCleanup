@@ -415,6 +415,9 @@ button {
 /* ---------- treemap ---------- */
 .map {
   position: relative;
+  /* A hovered or selected box is raised above its neighbours only: not
+     above the motion laid over the whole map. */
+  isolation: isolate;
   height: 292px;
   border-radius: 14px;
   background: var(--panel);

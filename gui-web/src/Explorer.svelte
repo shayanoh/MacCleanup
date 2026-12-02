@@ -20,7 +20,7 @@
   // Selection and hover are the page's own. By key: ids change when the
   // listing does, and two names can look the same.
   let selected = $state<string | null>(null);
-  let hovered = $state<string | null>(null);
+  let pointed = $state<string | null>(null);
   let graph = $state<"treemap" | "bars">("treemap");
 
   let view = $derived(snapshot.explorer);
@@ -43,6 +43,8 @@
   let arrived = -Infinity;
   let moves = 0;
   let moving = $state(false);
+  // While a change of folder plays, nothing under the pointer lights up.
+  let hovered = $derived(moving ? null : pointed);
   const frame = () => new Promise((done) => requestAnimationFrame(done));
   // Before the page redraws for another folder, copy what is there now.
   $effect.pre(() => {
@@ -97,7 +99,7 @@
   $effect(() => {
     void path;
     selected = null;
-    hovered = null;
+    pointed = null;
     clearTimeout(timer);
     clearTimeout(clicking);
     filter = "";
@@ -241,7 +243,7 @@
           {moving}
           {selected}
           {hovered}
-          onhover={(n) => (hovered = n)}
+          onhover={(n) => (pointed = n)}
           onclick={click}
           onopen={doubleClick}
         />
@@ -256,8 +258,8 @@
               data-name={r.name}
               onclick={(e) => click(r, e)}
               ondblclick={() => doubleClick(r)}
-              onmouseenter={() => (hovered = r.key)}
-              onmouseleave={() => (hovered = null)}
+              onmouseenter={() => (pointed = r.key)}
+              onmouseleave={() => (pointed = null)}
             >
               <span class="label">{r.name}</span>
               <div class="track">
@@ -320,8 +322,8 @@
             onclick={(e) => click(r, e)}
             ondblclick={() => doubleClick(r)}
             onkeydown={(e) => key(e, r)}
-            onmouseenter={() => (hovered = r.key)}
-            onmouseleave={() => (hovered = null)}
+            onmouseenter={() => (pointed = r.key)}
+            onmouseleave={() => (pointed = null)}
           >
             <input
               class="chk"
