@@ -24,7 +24,7 @@
 - A review that only moves folders, with no password step, has no macOS alert: the page's own button confirms it, as Enter does in the terminal app.
 - The macOS alert names the first 20 commands; the rest are only counted (the review in the window lists them all).
 - The pinned graph, its Hide button and columns that give way in a narrow window are only on the cleanup lists, not yet in the Explorer.
-- Not checked by hand in the real window: the Runtimes, Uninstall and Leftovers pages, a review that asks for the password, and click delay while a large home folder is first scanned.
+- Not checked by hand in the real window: the Runtimes, Uninstall and Leftovers pages, a double click on an item's name in a list (its second click lands on the Explorer), a review that asks for the password, and click delay while a large home folder is first scanned.
 - The macOS alert that confirms an irreversible step names the first 8 paths only. `Return` presses Cancel.
 - The alert is a system alert, not a sheet attached to the window, so it can end up behind other windows.
 - Quitting from the Dock while a delete runs cannot be cancelled: the window freezes, without progress, until the running move or delete is finished, then the app quits. Force Quit, logout and shutdown can cut it off (section 12 of the GUI design).

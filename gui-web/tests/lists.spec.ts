@@ -788,6 +788,13 @@ test("an item outside the scan is not a way into the Explorer", async ({
   ).toHaveCount(0);
   await toy.locator(".why").click();
   expect(await sent(page)).toEqual([{ type: "inspect", id: "r2" }]);
+  await push(page, {
+    ...two(),
+    list: { ...two().list!, detail: detail({ id: "r2" }) },
+  });
+  await expect(
+    panel(page).getByRole("button", { name: "Show in Explorer" }),
+  ).toBeDisabled();
 });
 
 test("the rest of a double click that led here opens nothing", async ({

@@ -141,6 +141,7 @@
         </button>
         <button
           class="btn wide"
+          disabled={line?.kind === "row" && !line.can_show}
           onclick={() => send({ type: "show_in_explorer", id: detail.id })}
         >
           Show in Explorer

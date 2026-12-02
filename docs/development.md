@@ -32,6 +32,8 @@ Format the web files with `pnpm format` (inside `gui-web`); CI runs `pnpm format
 
 Playwright runs in Chromium; the window is WebKit, so after changing motion or layout also run `pnpm exec playwright install webkit && pnpm exec playwright test --browser webkit`.
 
+Under heavy machine load the timing test `catalog::command::tests::the_last_line_of_output_is_available_while_the_command_runs` can fail with the default thread count; run `cargo test -- --test-threads=4` then. In WebKit, Playwright's own waits before a click or double click take about 135 ms, longer than some of the page's delays: a test of a pending timer must use `dispatchEvent`.
+
 Only a real window shows threading, the macOS alert, the Dock icon and the security policy as the app applies it; the tests use a fake asker and a browser. Check those by hand after changing `src/bin/maccleanup-gui/` or the policy, always with a throwaway `HOME`.
 
 The page calls the held folder “To Be Deleted”; the terminal app and `~/ToBeDeleted` keep the one-word name.
