@@ -175,6 +175,10 @@ Treemap: one level, no nesting; boxes use the neutral "caution" colour.
   "VM disk trim" when marked, never added into the Mac's free space.
 - **Review problems:** shown, but the confirm buttons stay live. Disable them,
   and have the bridge refuse before it opens the native question.
+- (proposal, found building the mockups) **Review figures:** the recap counts only
+  folders, so a Docker-only review would say "+0 B free after cleaning". Show what
+  is freed inside Docker and the number of Docker items there too. The blocker
+  line says "(m marks them)", a terminal key: the GUI words it without a key.
 - **Finish dialog:** add `Docker.raw`'s size before and after (`vm_disk`).
 - **Docker warning** ("Docker still lists …") on the page's status line.
 - **Sidebar:** Docker stops being dimmed.
