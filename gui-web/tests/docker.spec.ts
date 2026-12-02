@@ -552,3 +552,12 @@ test("a filter still waiting in the browser stays there", async ({ page }) => {
   await page.waitForTimeout(300);
   expect(await sent(page)).toEqual([]);
 });
+
+test("the browser's table header goes up, once a click", async ({ page }) => {
+  await open(page, inside());
+  const upper = page.getByRole("button", { name: "Go up a folder" });
+  await expect(upper).toHaveCount(0);
+  await push(page, deeper());
+  await upper.dblclick();
+  expect(await sent(page)).toEqual([{ type: "browse_to", id: "top" }]);
+});

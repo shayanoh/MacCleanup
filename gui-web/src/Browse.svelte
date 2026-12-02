@@ -242,7 +242,18 @@
     <div class="stage" bind:this={listStage}>
       <div class="table browse" role="table" aria-label="Folder contents">
         <div class="row head" role="row">
-          <span></span>
+          {#if up}
+            <button
+              class="upper"
+              aria-label="Go up a folder"
+              title="Go up a folder"
+              onclick={(e) => above(up.id, e)}
+            >
+              <Icon name="up" />
+            </button>
+          {:else}
+            <span></span>
+          {/if}
           {#each columns as [k, title] (k)}
             <button
               class={k === "name" ? "left" : ""}
