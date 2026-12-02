@@ -205,3 +205,25 @@ test("a filter typed just before leaving a folder is not sent to the next", asyn
     text: "dev",
   });
 });
+
+test("the web view's menu is cancelled except in text fields", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const cancelled = (selector: string) =>
+    page
+      .locator(selector)
+      .first()
+      .evaluate((el) => {
+        const e = new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+        });
+        el.dispatchEvent(e);
+        return e.defaultPrevented;
+      });
+  expect(await cancelled(".side")).toBe(true);
+  expect(await cancelled(".table .row .name")).toBe(true);
+  expect(await cancelled(".table .row .chk")).toBe(true);
+  expect(await cancelled("input[type=search]")).toBe(false);
+});

@@ -14,6 +14,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Fixed
 
+- Desktop app: the right-click menu no longer offers "Reload" (text fields keep their own menu).
 - Desktop app: the macOS confirmation now lists every command (and the install that runs it, forced ones first), refuses a yes if what would run changed while it was open, and a finished run of commands is no longer called a move.
 - Building from source no longer shows Cargo's warning about a redundant `homepage` field.
 - Pressing `f` in a review now makes `y` wait until the changed command lines have been drawn to the end again.
