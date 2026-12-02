@@ -1,0 +1,376 @@
+<script lang="ts">
+  import { untrack } from "svelte";
+  import { count, date, humanSize, maybeSize } from "./format";
+  import Icon from "./Icon.svelte";
+  import Marked from "./Marked.svelte";
+  import Tray from "./Tray.svelte";
+  import Warnings from "./Warnings.svelte";
+  import type { LineView, ListView, Send, Snapshot, SortKey } from "./types";
+
+  let { snapshot, send }: { snapshot: Snapshot; send: Send } = $props();
+
+  type Section = Extract<LineView, { kind: "section" }>;
+  type Group = Extract<LineView, { kind: "group" }>;
+  type Row = Extract<LineView, { kind: "row" }>;
+  type Block =
+    | { id: string; section: Section }
+    | { id: string; group: Group | null; rows: Row[] };
+
+  const titles: Record<string, string> = {
+    caches: "Caches & Projects",
+    runtimes: "Runtimes",
+    uninstall: "Uninstall",
+    leftovers: "Leftovers",
+  };
+
+  // `App` shows this component only while the snapshot carries a list.
+  let list = $derived(snapshot.list as ListView);
+  let status = $derived(snapshot.status);
+
+  /** The lines as cards: a band, or a group with its rows. */
+  let blocks = $derived.by(() => {
+    const out: Block[] = [];
+    for (const line of list.lines) {
+      const last = out[out.length - 1];
+      if (line.kind === "section") out.push({ id: line.id, section: line });
+      else if (line.kind === "group")
+        out.push({ id: line.id, group: line, rows: [] });
+      else if (last && "rows" in last) last.rows.push(line);
+      else out.push({ id: line.id, group: null, rows: [line] });
+    }
+    return out;
+  });
+
+  /** Items of the groups under each section band. */
+  let sectionItems = $derived.by(() => {
+    const out = new Map<string, number>();
+    let band = "";
+    for (const line of list.lines) {
+      if (line.kind === "section") band = line.id;
+      else if (line.kind === "group")
+        out.set(band, (out.get(band) ?? 0) + line.items);
+    }
+    return out;
+  });
+
+  // Selection is the page's own; the details are whatever the bridge sends.
+  let selected = $state<string | null>(null);
+  let filter = $state("");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let table = $state<HTMLElement>();
+  // Another page: its own selection and filter.
+  $effect(() => {
+    void snapshot.screen;
+    untrack(() => {
+      clearTimeout(timer);
+      selected = null;
+      filter = list.filter;
+    });
+  });
+
+  function typed() {
+    clearTimeout(timer);
+    timer = setTimeout(() => send({ type: "set_filter", text: filter }), 150);
+  }
+
+  const markable = (line: LineView) =>
+    line.kind !== "row" || (line.locked === null && line.mark !== "covered");
+  const mark = (line: LineView) => {
+    if (markable(line))
+      void send({ type: "toggle_mark", page: snapshot.screen, id: line.id });
+  };
+  const fold = (g: Group) =>
+    void send({ type: "set_fold", id: g.id, open: !g.open });
+  const foldAll = (open: boolean) => void send({ type: "fold_all", open });
+  const show = (r: Row) => void send({ type: "show_in_explorer", id: r.id });
+  function select(line: LineView) {
+    selected = selected === line.id ? null : line.id;
+    void send({ type: "inspect", id: selected });
+  }
+  function click(line: LineView, event: MouseEvent) {
+    if (event.metaKey) return mark(line);
+    select(line);
+  }
+  /** A control inside a line acts alone: the line is not clicked too. */
+  function only(event: MouseEvent, act: () => void) {
+    event.preventDefault();
+    event.stopPropagation();
+    act();
+  }
+
+  function key(event: KeyboardEvent, line: LineView) {
+    if (event.target !== event.currentTarget) return;
+    const step = (by: number) => {
+      const all = Array.from(
+        table?.querySelectorAll<HTMLElement>("[data-line]") ?? [],
+      );
+      all[all.indexOf(event.currentTarget as HTMLElement) + by]?.focus();
+    };
+    if (event.key === "ArrowDown") step(1);
+    else if (event.key === "ArrowUp") step(-1);
+    else if (event.key === " ") mark(line);
+    else if (event.key === "i") select(line);
+    else if (event.key === "Enter" && line.kind === "group") fold(line);
+    else if (event.key === "Enter" && line.kind === "row") show(line);
+    else return;
+    event.preventDefault();
+  }
+
+  const columns: [SortKey, string][] = [
+    ["name", "Name"],
+    ["size", "Size"],
+    ["disk", "On disk"],
+    ["frees", "Frees"],
+    ["modified", "Modified"],
+  ];
+  function ariaSort(k: SortKey) {
+    if (list.sort !== k) return undefined;
+    return (k === "name") !== list.reversed ? "ascending" : "descending";
+  }
+  let works = $derived(
+    [status.apps, status.tools, status.building].filter((w) => w !== null),
+  );
+</script>
+
+<section class="main">
+  <div class="top">
+    <div class="crumbs">
+      <span class="path">{titles[snapshot.screen]}</span>
+    </div>
+    <div class="tools">
+      <button class="btn" onclick={() => send({ type: "rescan", all: true })}>
+        Rescan
+      </button>
+      <button class="btn" onclick={() => foldAll(false)}>Fold all</button>
+      <button class="btn" onclick={() => foldAll(true)}>Unfold all</button>
+      <label class="search">
+        ⌕<input
+          type="search"
+          placeholder="Filter"
+          aria-label="Filter"
+          maxlength="200"
+          bind:value={filter}
+          oninput={typed}
+        />
+      </label>
+    </div>
+  </div>
+
+  <div class="scroll">
+    <Warnings {status} />
+    {#if status.scanning || works.length}
+      <div class="progress" role="status" aria-label="Progress">
+        {#if status.scanning}<span>Scanning… {status.files} files</span>{/if}
+        {#each works as w, i (i)}
+          <span>
+            {w.phase}
+            {#if w.total}
+              {w.done}/{w.total}
+              <progress max={w.total} value={w.done}></progress>
+            {:else}
+              <progress></progress>
+            {/if}
+          </span>
+        {/each}
+      </div>
+    {/if}
+    <div class="stats">
+      <span><b>{count(list.items, "item")}</b></span>
+      <span><b>{humanSize(list.size)}</b>of files</span>
+      <span><b>{humanSize(list.disk)}</b>on disk</span>
+      {#if list.filter}<span>{list.shown} shown of {list.items}</span>{/if}
+    </div>
+
+    <div class="list" role="table" aria-label="List" bind:this={table}>
+      <div class="row head" role="row">
+        <span></span>
+        {#each columns as [k, title] (k)}
+          <button
+            class={k === "name" ? "left" : ""}
+            role="columnheader"
+            aria-sort={ariaSort(k)}
+            onclick={() => send({ type: "set_sort", by: k })}
+          >
+            {title}
+          </button>
+        {/each}
+        <span></span>
+      </div>
+      {#each blocks as block (block.id)}
+        {#if "section" in block}
+          {@const s = block.section}
+          {@const items = sectionItems.get(s.id) ?? 0}
+          <!-- svelte-ignore a11y_click_events_have_key_events -->
+          <div
+            class="row band"
+            class:sel={selected === s.id}
+            role="row"
+            tabindex="0"
+            data-line
+            data-name={s.title}
+            onclick={(e) => click(s, e)}
+            onkeydown={(e) => key(e, s)}
+          >
+            <input
+              class="chk"
+              type="checkbox"
+              tabindex="-1"
+              aria-label={`Mark ${s.title}`}
+              checked={s.marked > 0 && s.marked >= items}
+              indeterminate={s.marked > 0 && s.marked < items}
+              onclick={(e) => only(e, () => mark(s))}
+            />
+            <div class="said" role="cell">
+              <b>{s.title}</b>
+              <span>{humanSize(s.disk)} on disk</span>
+              {#if s.marked}
+                <span class="gain">
+                  {s.marked} marked, frees {maybeSize(s.frees)}
+                </span>
+              {/if}
+              {#if s.waiting}
+                <span>home folder still scanning: Frees fills in…</span>
+              {/if}
+            </div>
+          </div>
+        {:else}
+          <div class="card">
+            {#if block.group}
+              {@const g = block.group}
+              <div
+                class="row ghead"
+                class:sel={selected === g.id}
+                class:dim={g.apple || g.running}
+                role="row"
+                tabindex="0"
+                data-line
+                data-id={g.id}
+                data-name={g.title}
+                onclick={(e) => click(g, e)}
+                onkeydown={(e) => key(e, g)}
+              >
+                <input
+                  class="chk"
+                  type="checkbox"
+                  tabindex="-1"
+                  aria-label={`Mark ${g.title}`}
+                  checked={g.marked > 0 && g.marked >= g.items}
+                  indeterminate={g.marked > 0 && g.marked < g.items}
+                  onclick={(e) => only(e, () => mark(g))}
+                />
+                <div class="name" role="cell">
+                  <div class="line">
+                    <button
+                      class="fold"
+                      class:closed={!g.open}
+                      tabindex="-1"
+                      aria-label={`${g.open ? "Fold" : "Unfold"} ${g.title}`}
+                      aria-expanded={g.open}
+                      onclick={(e) => only(e, () => fold(g))}
+                    >
+                      ▾
+                    </button>
+                    <span class="t">
+                      <Marked text={g.title} hits={g.hits} />
+                    </span>
+                    {#if g.apple}<span class="tag">Apple's own</span>{/if}
+                    {#if g.running}<span class="tag">running</span>{/if}
+                  </div>
+                  <div class="why">
+                    {g.subtitle}{g.marked
+                      ? ` · ${g.marked}/${g.items} marked`
+                      : ""}
+                  </div>
+                </div>
+                <span class="num" role="cell">{humanSize(g.size)}</span>
+                <span class="num strong" role="cell">{humanSize(g.disk)}</span>
+                <span class="num" role="cell">{maybeSize(g.frees)}</span>
+                <span class="num" role="cell">{date(g.mtime)}</span>
+                <span></span>
+              </div>
+            {/if}
+            {#each block.rows as r (r.id)}
+              <div
+                class="row item"
+                class:sel={selected === r.id}
+                class:dim={r.locked !== null}
+                role="row"
+                tabindex="0"
+                data-line
+                data-name={r.name}
+                onclick={(e) => click(r, e)}
+                onkeydown={(e) => key(e, r)}
+              >
+                <input
+                  class="chk"
+                  type="checkbox"
+                  tabindex="-1"
+                  aria-label={`Mark ${r.name}`}
+                  checked={r.mark !== "unmarked"}
+                  disabled={!markable(r)}
+                  onclick={(e) => only(e, () => mark(r))}
+                />
+                <div class="name s-{r.safety}" role="cell">
+                  <div class="line">
+                    <i class="dot"></i>
+                    <Icon
+                      name={r.command !== null
+                        ? "command"
+                        : r.is_dir
+                          ? "folder"
+                          : "file"}
+                    />
+                    <span class="t">
+                      <Marked text={r.name} hits={r.hits} />
+                    </span>
+                    {#if r.kept}<span class="kept">kept</span>{/if}
+                    {#if r.locked}
+                      <span class="tag">
+                        {r.locked === "apple" ? "Apple's" : "running"}
+                      </span>
+                    {/if}
+                    {#if r.scanning !== null}
+                      <span class="tag">scanning, {r.scanning} files</span>
+                    {/if}
+                  </div>
+                  <div class="why">{r.regen}</div>
+                  {#if r.command !== null}
+                    <div class="cmd"><em>Runs</em>{r.command}</div>
+                  {/if}
+                  <div class="share">
+                    <i style:width="{r.share * 100}%"></i>
+                  </div>
+                </div>
+                <span class="num" role="cell">{humanSize(r.size)}</span>
+                <span class="num strong" role="cell">
+                  {r.queued ? "queued" : humanSize(r.disk)}
+                </span>
+                <span class="num" role="cell">
+                  {r.command !== null ? "≤" : ""}{maybeSize(r.frees)}
+                </span>
+                <span class="num" role="cell">{date(r.mtime)}</span>
+                <button
+                  class="info"
+                  tabindex="-1"
+                  aria-label={`Details of ${r.name}`}
+                  aria-pressed={selected === r.id}
+                  title="Show or hide details"
+                  onclick={(e) => only(e, () => select(r))}
+                >
+                  <Icon name="info" />
+                </button>
+              </div>
+            {/each}
+          </div>
+        {/if}
+      {/each}
+    </div>
+    {#if list.empty}<p class="empty">{list.empty}</p>{/if}
+    {#if list.more > 0}
+      <p class="empty">{list.more} more not shown. Filter to find them.</p>
+    {/if}
+  </div>
+  <Tray {snapshot} {send} />
+</section>
+
+<aside class="inspector" aria-label="Details"></aside>

@@ -35,6 +35,24 @@ pub struct ListView {
     pub empty: Option<String>,
     /// The inspected row, while it is among the lines.
     pub detail: Option<DetailView>,
+    /// The groups among the lines, for the graph.
+    pub graph: Vec<GraphGroupView>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct GraphGroupView {
+    /// The id of the group's header line.
+    pub id: String,
+    pub label: String,
+    pub size: u64,
+    pub disk: u64,
+    pub frees: Option<u64>,
+    /// How big to draw it: by the sorted column where that is a size.
+    pub weight: u64,
+    pub safety: &'static str,
+    pub marked: bool,
+    /// It, or a row of it, is the inspected line.
+    pub selected: bool,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -194,11 +212,15 @@ impl Bridge {
         lines.truncate(LINE_CAP);
         let mut table = HashMap::new();
         let mut views = Vec::with_capacity(lines.len());
+        let mut graph = Vec::new();
         for line in lines {
             let Some(key) = self.session.targets.key_of(line) else {
                 continue;
             };
             let id = line_id(&key);
+            if let Line::Group(g) = line {
+                graph.push(self.graph_group(id.clone(), g, &key));
+            }
             views.push(match line {
                 Line::Section(kind) => self.section_line(id.clone(), kind),
                 Line::Group(g) => self.group_line(id.clone(), g, &query),
@@ -222,7 +244,28 @@ impl Bridge {
             more,
             empty,
             detail,
+            graph,
         })
+    }
+
+    fn graph_group(&self, id: String, group: usize, key: &LineKey) -> GraphGroupView {
+        let g = &self.session.targets.groups[group];
+        let totals = g.as_row();
+        let selected = match (&self.inspected, key) {
+            (Some(LineKey::Group(a) | LineKey::Row { group: a, .. }), LineKey::Group(b)) => a == b,
+            _ => false,
+        };
+        GraphGroupView {
+            id,
+            label: clean_text(&g.label),
+            size: totals.size,
+            disk: totals.disk,
+            frees: totals.frees,
+            weight: weight(self.sort.column(), &totals),
+            safety: safety_name(g.safety()),
+            marked: self.session.group_marked(g),
+            selected,
+        }
     }
 
     fn detail_view(&mut self, page: Page) -> Option<DetailView> {
@@ -1063,5 +1106,33 @@ mod tests {
             home.join("web/node_modules").exists(),
             "nothing was touched"
         );
+    }
+
+    #[test]
+    fn the_graph_is_the_groups_shown() {
+        let (_d, home, mut b) = caches();
+        let v = view(&mut b);
+        assert_eq!(v.graph.len(), 2);
+        let web = v.graph.iter().find(|g| g.label == "web").expect("web");
+        assert_eq!(web.id, id_of_group(&v, "web"));
+        assert_eq!(
+            (web.safety, web.marked, web.selected),
+            ("safe", false, false)
+        );
+        assert!(web.disk > 0 && web.weight == web.disk);
+        let row = id_of_row(&v, "web");
+        inspect(&mut b, &row);
+        mark(&mut b, "caches", &row).unwrap();
+        let v = view(&mut b);
+        let web = v.graph.iter().find(|g| g.label == "web").expect("web");
+        assert!(web.marked && web.selected);
+        // A folded group is still shown; a filtered one is not.
+        inspect(&mut b, &web.id.clone());
+        b.handle(Command::FoldAll { open: false }).unwrap();
+        b.handle(Command::SetFilter { text: "web".into() }).unwrap();
+        let v = view(&mut b);
+        assert_eq!(v.graph.len(), 1);
+        assert!(v.graph[0].selected && v.detail.is_none());
+        assert!(home.join("web/node_modules").exists());
     }
 }

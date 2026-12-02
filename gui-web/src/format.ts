@@ -25,3 +25,20 @@ export function date(seconds: number): string {
 
 export const count = (n: number, word: string) =>
   `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** `text` cut into runs matched by the filter and runs that were not. `hits`
+ * count characters as Rust does, not UTF-16 units. */
+export function parts(
+  text: string,
+  hits: number[],
+): { text: string; hit: boolean }[] {
+  const wanted = new Set(hits);
+  const out: { text: string; hit: boolean }[] = [];
+  Array.from(text).forEach((c, i) => {
+    const hit = wanted.has(i);
+    const last = out[out.length - 1];
+    if (last && last.hit === hit) last.text += c;
+    else out.push({ text: c, hit });
+  });
+  return out;
+}

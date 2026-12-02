@@ -151,6 +151,19 @@ export interface ListView {
   more: number;
   empty: string | null;
   detail: DetailView | null;
+  graph: GraphGroupView[];
+}
+
+export interface GraphGroupView {
+  id: string;
+  label: string;
+  size: number;
+  disk: number;
+  frees: number | null;
+  weight: number;
+  safety: Safety;
+  marked: boolean;
+  selected: boolean;
 }
 
 export interface DetailView {

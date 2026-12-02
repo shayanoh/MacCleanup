@@ -27,7 +27,9 @@ use crate::usage::Usage;
 pub use dialogs::{
     CommandView, DialogBody, DialogView, OutcomeView, REVIEW_CAP, ReviewItemView, ReviewView,
 };
-pub use lists::{DetailView, HolderView, LINE_CAP, LineView, ListView, SpaceViewOut};
+pub use lists::{
+    DetailView, GraphGroupView, HolderView, LINE_CAP, LineView, ListView, SpaceViewOut,
+};
 pub use snapshot::{
     ExplorerView, Focus, GaugeView, HeldItemView, HeldView, KidView, MarkView, RowView, Snapshot,
     StatusView, TrayView, WorkView, clean_name,

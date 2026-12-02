@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { count, date, humanSize, maybeSize } from "./format";
+  import { date, humanSize, maybeSize } from "./format";
   import Icon from "./Icon.svelte";
   import {
     cover,
@@ -12,6 +12,7 @@
     slide,
     type Move,
   } from "./navigate";
+  import Tray from "./Tray.svelte";
   import Treemap from "./Treemap.svelte";
   import Warnings from "./Warnings.svelte";
   import type { RowView, Send, Snapshot, SortKey } from "./types";
@@ -25,7 +26,6 @@
   let graph = $state<"treemap" | "bars">("treemap");
 
   let view = $derived(snapshot.explorer);
-  let tray = $derived(snapshot.tray);
   let rows = $derived(view.rows);
   let current = $derived(rows.find((r) => r.key === selected) ?? null);
   let total = $derived(rows.reduce((s, r) => s + r.disk, 0));
@@ -402,27 +402,7 @@
       </p>
     {/if}
   </div>
-  <div
-    class="tray"
-    class:on={tray.marked > 0}
-    role="region"
-    aria-label="Selection"
-  >
-    {#if tray.marked > 0}
-      <div class="eq">
-        <span class="gain">+{maybeSize(tray.frees)}</span>
-        <span class="from">
-          {tray.frees === null
-            ? "working it out"
-            : `${humanSize(snapshot.free_now)} free becomes ${humanSize(snapshot.free_now + tray.frees)}`}
-        </span>
-      </div>
-      <span class="what">{count(tray.marked, "item")} marked</span>
-      <button class="btn primary" onclick={() => send({ type: "open_review" })}>
-        Review
-      </button>
-    {/if}
-  </div>
+  <Tray {snapshot} {send} />
 </section>
 
 <aside class="inspector" aria-label="Details">

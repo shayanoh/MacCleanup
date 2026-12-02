@@ -5,6 +5,7 @@
   import { humanSize, maybeSize } from "./format";
   import Held from "./Held.svelte";
   import Icon from "./Icon.svelte";
+  import List from "./List.svelte";
   import type { IconName } from "./icons";
   import { applyTheme, getTheme, setTheme, type Theme } from "./theme";
   import type { Transport } from "./transport";
@@ -51,7 +52,7 @@
       [
         ["Leftovers", "leftovers", null],
         ["Uninstall", "uninstall", null],
-        ["Caches & Projects", "caches", null],
+        ["Caches & Projects", "caches", "caches"],
         ["Runtimes", "runtimes", null],
         ["Docker", "docker", null],
         ["Time Machine", "time", null],
@@ -130,6 +131,8 @@
 
     {#if snapshot.screen === "explorer"}
       <Explorer {snapshot} {send} />
+    {:else if snapshot.list}
+      <List {snapshot} {send} />
     {:else}
       <Held {snapshot} {send} />
     {/if}

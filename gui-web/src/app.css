@@ -1402,3 +1402,124 @@ button:not(:disabled),
   color: var(--caution);
   font-size: 12.5px;
 }
+
+/* ---------- cleanup lists ---------- */
+.progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  padding: 0 2px 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.progress progress {
+  width: 90px;
+  height: 6px;
+  accent-color: var(--accent);
+  vertical-align: middle;
+}
+.list > .row.head {
+  grid-template-columns: 34px minmax(160px, 1fr) 92px 92px 92px 108px 40px;
+  border: 1px solid transparent;
+  background: none;
+}
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line-soft);
+  border-radius: 14px;
+  margin-bottom: 14px;
+  overflow: hidden;
+}
+.row.band {
+  grid-template-columns: 34px minmax(0, 1fr);
+  border-top: 0;
+  border-radius: 8px;
+  margin: 6px 0 10px;
+}
+.band .said {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.band .said b {
+  color: var(--text);
+  font-family: var(--display);
+  font-size: 14px;
+}
+.band .said .gain {
+  color: var(--marked);
+  font-weight: 600;
+}
+.row.ghead {
+  border-top: 0;
+  min-height: 52px;
+}
+.ghead .name .t {
+  font-family: var(--display);
+  font-size: 15px;
+}
+.row.item {
+  min-height: 52px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+.row.dim .name,
+.row.dim .num {
+  opacity: 0.55;
+}
+.fold {
+  background: none;
+  border: 0;
+  padding: 0 4px;
+  color: var(--muted);
+  transition: transform 0.18s;
+}
+.fold.closed {
+  transform: rotate(-90deg);
+}
+.name .why {
+  color: var(--muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.name mark {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+  color: inherit;
+  border-radius: 3px;
+}
+.tag {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.kept {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--guard);
+  border: 1px dashed var(--guard);
+  border-radius: 99px;
+  padding: 0 8px;
+}
+.cmd {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--line-soft);
+  border-radius: 7px;
+  padding: 3px 9px;
+  color: var(--muted);
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.cmd em {
+  color: var(--accent);
+  font-style: normal;
+  font-weight: 600;
+}

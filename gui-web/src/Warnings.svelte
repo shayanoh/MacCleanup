@@ -11,3 +11,6 @@
     again.
   </p>
 {/if}
+{#if status.root_note}
+  <p class="warnbar">{status.root_note}</p>
+{/if}

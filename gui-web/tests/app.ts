@@ -1,6 +1,6 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { sample } from "../src/transport.fake";
-import type { ReviewView, Snapshot } from "../src/types";
+import type { LineView, ListView, ReviewView, Snapshot } from "../src/types";
 
 /** Every test also fails on a page error or a policy violation. */
 export const test = base.extend<{ clean: void }>({
@@ -72,3 +72,96 @@ export const command = (n: number) => ({
   can_force: false,
   force: false,
 });
+
+type RowLine = Extract<LineView, { kind: "row" }>;
+type GroupLine = Extract<LineView, { kind: "group" }>;
+
+export const rowLine = (
+  id: string,
+  name: string,
+  patch: Partial<RowLine> = {},
+): RowLine => ({
+  kind: "row",
+  id,
+  name,
+  hits: [],
+  safety: "safe",
+  is_dir: true,
+  command: null,
+  regen: "comes back on the next install",
+  mark: "unmarked",
+  locked: null,
+  kept: false,
+  queued: false,
+  scanning: null,
+  size: 2000,
+  disk: 3000,
+  frees: 2500,
+  mtime: 1_700_000_000,
+  share: 0.5,
+  ...patch,
+});
+
+export const groupLine = (
+  id: string,
+  title: string,
+  patch: Partial<GroupLine> = {},
+): GroupLine => ({
+  kind: "group",
+  id,
+  title,
+  subtitle: "a project",
+  hits: [],
+  open: true,
+  items: 3,
+  marked: 0,
+  size: 4000,
+  disk: 6000,
+  frees: 5000,
+  mtime: 1_700_000_000,
+  apple: false,
+  running: false,
+  ...patch,
+});
+
+/** One section, an open group with three kinds of row, and a folded group. */
+export const listView = (patch: Partial<ListView> = {}): ListView => ({
+  sort: "disk",
+  reversed: false,
+  filter: "",
+  items: 4,
+  size: 8000,
+  disk: 12000,
+  shown: 3,
+  lines: [
+    {
+      kind: "section",
+      id: "s1",
+      section: "projects",
+      title: "PROJECTS",
+      disk: 12000,
+      marked: 0,
+      frees: null,
+      waiting: false,
+    },
+    groupLine("g1", "~/dev/web"),
+    rowLine("r1", "node_modules"),
+    rowLine("r2", "pnpm store", {
+      is_dir: false,
+      command: "pnpm store prune",
+      frees: 1000,
+    }),
+    rowLine("r3", "dist", { kept: true, queued: true }),
+    groupLine("g2", "~/dev/old", { open: false, items: 1 }),
+  ],
+  more: 0,
+  empty: null,
+  detail: null,
+  graph: [],
+  ...patch,
+});
+
+export const listSnap = (
+  list: Partial<ListView> = {},
+  patch: Partial<Snapshot> = {},
+): Snapshot => snap({ screen: "caches", list: listView(list), ...patch });
