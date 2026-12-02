@@ -13,6 +13,33 @@ cargo build && python3 -I scripts/smoke_pty.py target/debug/maccleanup   # end-t
 
 The smoke script drives the real binary in a throwaway `HOME` (explorer, filter, mark, review, soft delete, restore, rescan, the Caches & Projects screen, the irreversible path, quit); set `DUMP=1` to print the screens it sees. A few slow checks only run on request, for example `cargo test --release stress_ -- --ignored --nocapture` (timing on a clone-heavy tree) and `cargo test real_uv -- --ignored --nocapture` (cancelling the real `uv` while it waits on a held cache lock, in a throwaway cache).
 
+## The desktop app (`maccleanup-gui`)
+
+Built with `--features gui`; a default build compiles no Tauri crate and needs
+no Node.
+
+```bash
+pnpm -C gui-web install && pnpm -C gui-web build        # the page; gui-web/dist is committed
+pnpm -C gui-web check && pnpm -C gui-web test           # types and Playwright (fake transport)
+cargo run --release --features gui --bin maccleanup-gui # the real window
+cargo clippy --all-targets --features gui -- -D warnings && cargo test --features gui
+node scripts/make-icons.mjs                             # icons/ from icons/icon.svg
+```
+
+The window always loads the committed `gui-web/dist`, so rebuild it after
+changing the page (CI fails when it differs from a rebuild).
+
+Rules the front end must keep:
+
+- The page is not trusted. It names things only by ids from the last snapshot.
+- Anything that needs an explicit yes (a review with commands, delete for good,
+  the quit warning) is asked in a native dialog from Rust
+  (`Outcome::AskNative`, `Bridge::confirm_after_native`); the page cannot give
+  that consent, and has no dialog permission.
+- Quit goes through `Session::request_quit`. The menu's Quit is our own item.
+  Dock Quit cannot be cancelled, so `RunEvent::Exit` blocks until no job runs
+  (`quit::finish`); nothing there may use `println!`.
+
 ## Design documents
 
 - Design: [`superpowers/specs/2026-11-06-maccleanup-design.md`](superpowers/specs/2026-11-06-maccleanup-design.md)

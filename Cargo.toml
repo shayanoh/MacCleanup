@@ -26,6 +26,9 @@ targets = ["aarch64-apple-darwin"]
 anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive"] }
 libc = "0.2.191"
+objc2 = { version = "0.6", optional = true }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage", "NSResponder"], optional = true }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData"], optional = true }
 plist = "1.10.3"
 ratatui = "0.30.2"
 rayon = "1.12.0"
@@ -42,7 +45,7 @@ tempfile = "3.27.0"
 
 [features]
 # The desktop front end; `cargo install maccleanup --features gui` installs both programs.
-gui = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:signal-hook", "tauri/custom-protocol"]
+gui = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:signal-hook", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", "tauri/custom-protocol"]
 
 [[bin]]
 name = "maccleanup"

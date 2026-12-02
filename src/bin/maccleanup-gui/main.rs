@@ -1,5 +1,6 @@
 //! The desktop front end (built with `--features gui`).
 
+mod dock;
 mod glue;
 mod menu;
 mod native;
@@ -81,6 +82,7 @@ fn run(cli: Cli) -> Result<()> {
             }
         })
         .setup(move |app| {
+            dock::set_icon();
             quit::watch(app.handle().clone(), watched)?;
             Ok(())
         })
