@@ -48,7 +48,7 @@ Split in two plans, because the mockup gate decides what 2b builds:
 2a status (2026-12-02): tasks 1 to 8 are built. Tasks 1 to 3 are on `main`; 4 to 8
 are on branch `gui` (not pushed). The mockups are in `gui-web/mockups/`
 (`open gui-web/mockups/index.html`; `?theme=day`, `#caches-marked`, `#review`
-show other states). **Waiting for the owner's approval of the look.** Layout
+show other states). **Look approved 2026-12-02** (one change: hovering a list row highlights its treemap tile and the reverse; plus an app icon). Plan 2b: `2026-12-02-gui-phase2b-explorer-dialogs-quit.md`. Layout
 differs from the TUI on purpose: treemap above the list, an inspector on the
 right, and a selection tray that shows the space you would get back.
 
