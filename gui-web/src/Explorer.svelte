@@ -72,18 +72,18 @@
     app?.classList.add("still");
     await tick();
     for (const part of parts) if (part) cover(part.stage, part.old);
+    const [map, list] = parts;
+    const bars = map?.live.classList.contains("bars");
+    // Sliding starts at once: a longer new list would show below the old one.
+    if (list) slide(list.stage, list.old, list.live, step.into);
+    if (map && bars) slide(map.stage, map.old, map.live, step.into);
     // The map hears of a new width a frame late.
     await frame();
     await frame();
     if (turn !== moves) return;
     app?.classList.remove("still");
-    const [map, list] = parts;
-    if (map?.live.isConnected) {
-      if (map.live.classList.contains("bars"))
-        slide(map.stage, map.old, map.live, step.into);
-      else morph(map.stage, map.old, map.tiles, map.live, step);
-    }
-    if (list) slide(list.stage, list.old, list.live, step.into);
+    if (map && !bars && map.live.isConnected)
+      morph(map.stage, map.old, map.tiles, map.live, step);
   }
 
   let filter = $state("");

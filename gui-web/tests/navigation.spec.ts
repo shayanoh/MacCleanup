@@ -246,6 +246,59 @@ test("a second move during the first leaves nothing behind", async ({
   await expect(page.locator(".map.gliding")).toHaveCount(1);
 });
 
+test("a shared box never shows its two names at once", async ({ page }) => {
+  await page.goto("/");
+  const next = inside();
+  next.explorer.rows = [{ ...next.explorer.rows[0], name: "target" }];
+  await push(page, next);
+  await page.waitForSelector('.map.ghost [data-move="was"]');
+  const worst = await page.evaluate(() => {
+    const names = ["was", "become"].map((role) =>
+      document.querySelector(`.map.ghost [data-move="${role}"] > :not(.kid)`)!,
+    );
+    let both = 0;
+    for (let t = 0; t <= 600; t += 20) {
+      for (const a of document.getAnimations()) {
+        a.pause();
+        a.currentTime = t;
+      }
+      const [x, y] = names.map((n) => Number(getComputedStyle(n).opacity));
+      both = Math.max(both, Math.min(x, y));
+    }
+    document.getAnimations().forEach((a) => a.play());
+    return both;
+  });
+  expect(worst).toBeLessThan(0.01);
+});
+
+test("a longer new list does not show before it slides in", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const next = inside();
+  next.explorer.rows = Array.from({ length: 12 }, (_, i) => ({
+    ...snap().explorer.rows[3],
+    id: `2:${i}`,
+    key: `in/${i}`,
+    name: `file ${i}`,
+  }));
+  // Watch every frame from the change until the slide runs.
+  await page.evaluate(() => {
+    const look = () => {
+      const old = document.querySelector(".table.ghost");
+      const live = document.querySelector<HTMLElement>(".table:not(.ghost)")!;
+      if (old && live.getAnimations().length === 0)
+        document.body.dataset.bare = "yes";
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  await push(page, next);
+  await expect(page.locator(".table.ghost")).toHaveCount(1);
+  await expect(page.locator(".ghost")).toHaveCount(0);
+  await expect(page.locator("body")).not.toHaveAttribute("data-bare");
+});
+
 test("nothing moves when animation is off", async ({ page }) => {
   await page.goto("/");
   await push(page, snap({ animate: false }));

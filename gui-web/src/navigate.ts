@@ -238,9 +238,21 @@ export function morph(
       { ...at(t.rect), opacity: 1 },
     ]);
   }
+  // The two looks differ in padding and type, so their names never show
+  // together: the old one is gone before the new one comes.
+  const label = (el: HTMLElement, frames: Keyframe[]) =>
+    el
+      .querySelectorAll(":scope > :not(.kid)")
+      .forEach((part) => motions.push(part.animate(frames, TIMING)));
   // Both looks of a shared box travel together, the old one fading off the new.
   for (const { from, to } of pairs) {
     if (into) lateKids(to.el);
+    label(from.el, [
+      { opacity: 1 },
+      { opacity: 0, offset: 0.4 },
+      { opacity: 0 },
+    ]);
+    label(to.el, [{ opacity: 0 }, { opacity: 0, offset: 0.4 }, { opacity: 1 }]);
     add(to.el, "become", [at(from.rect), at(to.rect)]);
     add(from.el, "was", [
       { ...at(from.rect), opacity: 1 },
