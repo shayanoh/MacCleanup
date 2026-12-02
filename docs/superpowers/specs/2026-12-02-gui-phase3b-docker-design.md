@@ -1,6 +1,7 @@
 # GUI phase 3b: Docker and its file browser
 
-Status: written 2026-12-02; waiting for the owner's approval.
+Status: approved 2026-12-02, mockups included (`gui-web/mockups/docker.html`);
+the proposals the mockups show are decided.
 
 Builds on `2026-12-01-gui-design.md` and `2026-12-02-gui-phase3a-list-pages-design.md`;
 everything there still holds. Behaviour of the page itself:
@@ -90,6 +91,9 @@ before (`tests/render.rs`, `smoke_pty.py`):
   the filtered lines (the filter can hide the trim line). (proposal) It says
   when the trim came along with marked removals. Clicking it shows its details
   in the inspector. Without the trim item (no VM disk found) there is no strip.
+- **(decided)** Tab and band figures count items by kind, as the terminal's
+  sections do: a volume held by a container shows under Images and counts under
+  Volumes.
 - Each tab keeps its section band, which marks in bulk (`mark_docker_bulk` with
   the keys of the bridge's own shown lines; Volumes refuses with its notice).
 - Columns: Name, Size, Frees, Last used (`~` when worked out), Created; no On
