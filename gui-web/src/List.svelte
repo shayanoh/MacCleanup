@@ -84,6 +84,11 @@
     untrack(() => {
       const was = places.get(at);
       selected = was?.selected ?? null;
+      // The bridge keeps one inspected line a page: the other tab may have
+      // moved it.
+      const id = selected;
+      if (id && list.detail?.id !== id && list.lines.some((x) => x.id === id))
+        void send({ type: "inspect", id });
       // The scroll was measured at the final width: the details column must
       // not still be sliding in, or the browser shifts the list under it.
       const root = document.documentElement.dataset;

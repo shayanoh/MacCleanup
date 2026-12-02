@@ -477,6 +477,7 @@ impl Bridge {
             ListEmpty::NothingFound => "(nothing found)".into(),
             ListEmpty::NothingToClean => "(nothing to clean was found in the scan)".into(),
             ListEmpty::Scanning => "(scanning…)".into(),
+            ListEmpty::LookingForTools => "(looking for installed tools…)".into(),
         }
     }
 

@@ -24,6 +24,7 @@ pub enum ListEmpty {
     NothingFound,
     NothingToClean,
     Scanning,
+    LookingForTools,
 }
 
 impl Session {
@@ -40,6 +41,7 @@ impl Session {
         match (page, &self.targets.leftovers_note) {
             (Page::Leftovers, Some(why)) => ListEmpty::Nothing(why.clone()),
             (Page::Uninstall | Page::Leftovers, _) => ListEmpty::NothingFound,
+            _ if self.tools_looking() => ListEmpty::LookingForTools,
             _ if self.scanner.is_idle() => ListEmpty::NothingToClean,
             _ => ListEmpty::Scanning,
         }
@@ -303,6 +305,27 @@ mod tests {
         assert!(!s.tools_looking(), "the tools are asked once");
         finish_discovery(&mut s);
         assert_eq!(fake.calls().len(), asked);
+    }
+
+    #[test]
+    fn an_empty_list_does_not_say_nothing_was_found_while_tools_are_asked() {
+        let (_dir, _home, mut s) = session(&["a.txt"]);
+        s.runner = Arc::new(FakeRunner::new(&[]));
+        s.show(Screen::Targets);
+        assert!(s.tools_looking());
+        // The list build is over; the tools have not answered yet.
+        for _ in 0..4000 {
+            s.poll_targets();
+            if !s.targets_building() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for page in [Page::Caches, Page::Runtimes] {
+            assert_eq!(s.list_empty(page, false), ListEmpty::LookingForTools);
+        }
+        finish_discovery(&mut s);
+        assert_eq!(s.list_empty(Page::Caches, false), ListEmpty::NothingToClean);
     }
 
     #[test]

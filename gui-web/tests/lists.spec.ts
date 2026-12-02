@@ -713,3 +713,15 @@ test("other pages keep Modified and never say never", async ({ page }) => {
   ).toBeVisible();
   await expect(page.getByText("never")).toHaveCount(0);
 });
+
+test("a tab shows the details of the row it has selected", async ({ page }) => {
+  await open(page, tabbed("projects"));
+  await page.getByRole("button", { name: "Details of folder20" }).click();
+  const first = (await sent(page))?.[0];
+  const other = tabbed("tools", { lines: [rowLine("t1", "cache")] });
+  await push(page, { ...other, seq: 3 });
+  await page.getByRole("button", { name: "Details of cache" }).click();
+  // Back again: the bridge still has the row of the other tab.
+  await push(page, { ...tabbed("projects"), seq: 4 });
+  await expect.poll(async () => (await sent(page)).at(-1)).toEqual(first);
+});

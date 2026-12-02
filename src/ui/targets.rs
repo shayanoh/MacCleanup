@@ -121,6 +121,9 @@ fn render_list(frame: &mut Frame, area: Rect, app: &mut App) {
                 Some("(nothing to clean was found in the scan)".to_string())
             }
             ListEmpty::Scanning => Some(format!("(scanning{})", g.ellipsis())),
+            ListEmpty::LookingForTools => {
+                Some(format!("(looking for installed tools{})", g.ellipsis()))
+            }
         };
         match msg {
             Some(msg) => lines.push(TextLine::from(Span::styled(msg, Style::default().fg(DIM)))),
