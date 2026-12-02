@@ -1,9 +1,9 @@
 // The motion between two folders. The old picture is a copy of the DOM as it
-// was, laid over the live one and thrown away when the motion ends.
+// was, laid over the live one until the motion is under way.
 
 export interface Move {
   into: boolean;
-  /** The child folder entered or left: the tile that is zoomed. */
+  /** The child folder entered or left: the box that opens or closes. */
   child: string;
 }
 
@@ -14,7 +14,20 @@ export interface Rect {
   h: number;
 }
 
-const TIMING = { duration: 320, easing: "cubic-bezier(0.3, 0.7, 0.2, 1)" };
+/** A box of the treemap as drawn, with the boxes inside it (map coordinates). */
+export interface Tile {
+  name: string;
+  rect: Rect;
+  el: HTMLElement;
+  kids: { name: string; rect: Rect; el: HTMLElement }[];
+}
+
+export const DURATION = 600;
+const TIMING: KeyframeAnimationOptions = {
+  duration: DURATION,
+  easing: "cubic-bezier(0.45, 0, 0.25, 1)",
+  fill: "both",
+};
 
 /** `null` when the new folder is neither below nor above the old one. */
 export function move(from: string, to: string): Move | null {
@@ -31,51 +44,68 @@ export function move(from: string, to: string): Move | null {
   return null;
 }
 
-export function tileRect(map: HTMLElement, name: string): Rect | null {
-  const tile = [...map.querySelectorAll<HTMLElement>(".tile")].find(
-    (t) => t.dataset.name === name,
-  );
-  if (!tile) return null;
-  return {
-    x: tile.offsetLeft,
-    y: tile.offsetTop,
-    w: tile.offsetWidth,
-    h: tile.offsetHeight,
-  };
+function lifeless(el: HTMLElement): HTMLElement {
+  for (const e of [el, ...el.querySelectorAll<HTMLElement>("*")]) {
+    // Nothing may find or focus a copy.
+    e.removeAttribute("data-name");
+    e.removeAttribute("data-kid");
+    e.removeAttribute("role");
+    e.removeAttribute("aria-label");
+  }
+  return el;
 }
 
 /** A lifeless copy of what is on screen now. */
 export function ghost(live: HTMLElement): HTMLElement {
-  const copy = live.cloneNode(true) as HTMLElement;
-  for (const el of [copy, ...copy.querySelectorAll<HTMLElement>("*")]) {
-    // Nothing may find or focus the copy.
-    el.removeAttribute("data-name");
-    el.removeAttribute("role");
-    el.removeAttribute("aria-label");
-  }
+  const copy = lifeless(live.cloneNode(true) as HTMLElement);
   copy.classList.add("ghost");
   copy.setAttribute("aria-hidden", "true");
   copy.inert = true;
   return copy;
 }
 
-function play(
-  stage: HTMLElement,
-  old: HTMLElement,
-  live: HTMLElement,
-  leaving: Keyframe[],
-  coming: Keyframe[],
-) {
+/** Where an element is headed: its own style, not a place half way there. */
+function placed(el: HTMLElement): Rect {
+  const px = (v: string) => parseFloat(v) || 0;
+  const s = el.style;
+  return { x: px(s.left), y: px(s.top), w: px(s.width), h: px(s.height) };
+}
+
+export function readMap(map: HTMLElement): Tile[] {
+  const copy = (el: HTMLElement) => {
+    const c = lifeless(el.cloneNode(true) as HTMLElement);
+    c.classList.remove("sel", "hov");
+    return c;
+  };
+  return [...map.querySelectorAll<HTMLElement>(":scope > .tile")].map((el) => {
+    const rect = placed(el);
+    return {
+      name: el.dataset.name ?? "",
+      rect,
+      el: copy(el),
+      kids: [...el.querySelectorAll<HTMLElement>(":scope > .kid")].map((k) => {
+        const r = placed(k);
+        return {
+          name: k.dataset.kid ?? "",
+          rect: { ...r, x: rect.x + r.x, y: rect.y + r.y },
+          el: copy(k),
+        };
+      }),
+    };
+  });
+}
+
+/** Lays the old picture over the live one; it keeps its room until it goes. */
+export function cover(stage: HTMLElement, old: HTMLElement) {
   stage.querySelectorAll(":scope > .ghost").forEach((g) => g.remove());
-  // The old picture keeps its room until it is gone.
+  stage.style.minHeight = "";
   stage.append(old);
   stage.style.minHeight = `${old.offsetHeight}px`;
-  const motions = [
-    old.animate(leaving, { ...TIMING, fill: "forwards" }),
-    live.animate(coming, TIMING),
-  ];
+}
+
+function finish(stage: HTMLElement, top: HTMLElement, motions: Animation[]) {
   const done = () => {
-    old.remove();
+    top.remove();
     if (!stage.querySelector(":scope > .ghost")) stage.style.minHeight = "";
   };
   Promise.all(motions.map((m) => m.finished)).then(done, done);
@@ -89,50 +119,136 @@ export function slide(
   into: boolean,
 ) {
   const side = into ? 1 : -1;
-  play(
-    stage,
-    old,
-    live,
-    [
-      { transform: "none", opacity: 1 },
-      { transform: `translateX(${-100 * side}%)`, opacity: 0 },
-    ],
-    [
-      { transform: `translateX(${100 * side}%)`, opacity: 0 },
-      { transform: "none", opacity: 1 },
-    ],
-  );
+  finish(stage, old, [
+    old.animate(
+      [
+        { transform: "none", opacity: 1 },
+        { transform: `translateX(${-100 * side}%)`, opacity: 0 },
+      ],
+      TIMING,
+    ),
+    live.animate(
+      [
+        { transform: `translateX(${100 * side}%)`, opacity: 0 },
+        { transform: "none", opacity: 1 },
+      ],
+      { ...TIMING, fill: "none" },
+    ),
+  ]);
 }
 
-/** Going in, a box grows to fill the map; going up, the map shrinks back. */
-export function zoom(
+const at = (r: Rect) => ({
+  left: `${r.x}px`,
+  top: `${r.y}px`,
+  width: `${r.w}px`,
+  height: `${r.h}px`,
+});
+
+/** The same box, smaller, about its middle. */
+const small = (r: Rect): Rect => ({
+  x: r.x + r.w * 0.2,
+  y: r.y + r.h * 0.2,
+  w: r.w * 0.6,
+  h: r.h * 0.6,
+});
+
+/** Where `r`, a box of the whole map, lands when the map is squeezed into `box`. */
+const within = (r: Rect, map: Rect, box: Rect): Rect => ({
+  x: box.x + (r.x / map.w) * box.w,
+  y: box.y + (r.y / map.h) * box.h,
+  w: (r.w / map.w) * box.w,
+  h: (r.h / map.h) * box.h,
+});
+
+/**
+ * The boxes shared by the two folders move, resize and change colour; the
+ * others fade and zoom in or out. Going in, the entered box opens up to the
+ * whole map; going up, the map closes into the box of the folder left.
+ */
+export function morph(
   stage: HTMLElement,
   old: HTMLElement,
+  before: Tile[],
   live: HTMLElement,
-  into: boolean,
-  box: Rect | null,
+  { into, child }: Move,
 ) {
-  const width = live.offsetWidth;
-  const height = live.offsetHeight;
-  if (!width || !height) return;
-  const r =
-    box && box.w > 0 && box.h > 0
-      ? box
-      : { x: width / 4, y: height / 4, w: width / 2, h: height / 2 };
-  const inBox = `translate(${r.x}px, ${r.y}px) scale(${r.w / width}, ${r.h / height})`;
-  const blownUp = `scale(${width / r.w}, ${height / r.h}) translate(${-r.x}px, ${-r.y}px)`;
-  const origin = { transformOrigin: "0 0" };
-  play(
-    stage,
-    old,
-    live,
-    [
-      { ...origin, transform: "none", opacity: 1 },
-      { ...origin, transform: into ? blownUp : inBox, opacity: 0 },
-    ],
-    [
-      { ...origin, transform: into ? inBox : blownUp, opacity: 0.2 },
-      { ...origin, transform: "none", opacity: 1 },
-    ],
+  const after = readMap(live);
+  const map = { x: 0, y: 0, w: live.clientWidth, h: live.clientHeight };
+  if (!map.w || !map.h) return finish(stage, old, []);
+  // The box standing for the folder entered (before) or left (after).
+  const folder = (into ? before : after).find((t) => t.name === child);
+  const inner = new Map(folder?.kids.map((k) => [k.name, k]));
+  const pairs = (into ? after : before).flatMap((tile) => {
+    const kid = inner.get(tile.name);
+    if (!kid) return [];
+    return [into ? { from: kid, to: tile } : { from: tile, to: kid }];
+  });
+  const paired = new Set(pairs.flatMap((p) => [p.from.el, p.to.el]));
+  const leaving = before.filter(
+    (t) => !paired.has(t.el) && !(into && t === folder),
   );
+  const arriving = after.filter(
+    (t) => !paired.has(t.el) && !(!into && t === folder),
+  );
+  // Nothing inside the box to follow: the whole map grows out of it instead.
+  const squeeze = pairs.length === 0 ? folder?.rect : undefined;
+
+  const scene = old.cloneNode(false) as HTMLElement;
+  scene.inert = true;
+  const motions: Animation[] = [];
+  const add = (el: HTMLElement, role: string, frames: Keyframe[]) => {
+    el.dataset.move = role;
+    scene.append(el);
+    motions.push(el.animate(frames, TIMING));
+  };
+  const lateKids = (el: HTMLElement) =>
+    el
+      .querySelectorAll(":scope > .kid")
+      .forEach((k) =>
+        motions.push(
+          k.animate(
+            [{ opacity: 0 }, { opacity: 0, offset: 0.6 }, { opacity: 1 }],
+            TIMING,
+          ),
+        ),
+      );
+
+  for (const t of leaving) {
+    const end = !into && squeeze ? within(t.rect, map, squeeze) : small(t.rect);
+    add(t.el, "leave", [
+      { ...at(t.rect), opacity: 1 },
+      { opacity: 0, offset: 0.7 },
+      { ...at(end), opacity: 0 },
+    ]);
+  }
+  if (folder) {
+    folder.el.querySelectorAll(":scope > .kid").forEach((k) => k.remove());
+    add(folder.el, "folder", [
+      { ...at(into ? folder.rect : map), opacity: into ? 1 : 0 },
+      { ...at(into ? map : folder.rect), opacity: into ? 0 : 1 },
+    ]);
+  }
+  for (const t of arriving) {
+    const start =
+      into && squeeze ? within(t.rect, map, squeeze) : small(t.rect);
+    lateKids(t.el);
+    add(t.el, "arrive", [
+      { ...at(start), opacity: 0 },
+      { opacity: 0, offset: 0.25 },
+      { ...at(t.rect), opacity: 1 },
+    ]);
+  }
+  // Both looks of a shared box travel together, the old one fading off the new.
+  for (const { from, to } of pairs) {
+    if (into) lateKids(to.el);
+    add(to.el, "become", [at(from.rect), at(to.rect)]);
+    add(from.el, "was", [
+      { ...at(from.rect), opacity: 1 },
+      { ...at(to.rect), opacity: 0 },
+    ]);
+  }
+
+  stage.append(scene);
+  old.remove();
+  finish(stage, scene, motions);
 }

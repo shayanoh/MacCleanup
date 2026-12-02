@@ -2,7 +2,16 @@
   import { tick, untrack } from "svelte";
   import { count, date, humanSize, maybeSize } from "./format";
   import Icon from "./Icon.svelte";
-  import { ghost, move, slide, tileRect, zoom } from "./navigate";
+  import {
+    cover,
+    DURATION,
+    ghost,
+    morph,
+    move,
+    readMap,
+    slide,
+    type Move,
+  } from "./navigate";
   import Treemap from "./Treemap.svelte";
   import type { RowView, Send, Snapshot, SortKey } from "./types";
 
@@ -32,6 +41,8 @@
   let listStage = $state<HTMLElement>();
   let shown = "";
   let arrived = -Infinity;
+  let moves = 0;
+  const frame = () => new Promise((done) => requestAnimationFrame(done));
   // Before the page redraws for another folder, copy what is there now.
   $effect.pre(() => {
     const next = path;
@@ -40,35 +51,41 @@
       if (shown && next !== shown) arrived = performance.now();
       shown = next;
       if (
-        !step ||
-        !snapshot.animate ||
-        matchMedia("(prefers-reduced-motion: reduce)").matches
+        step &&
+        snapshot.animate &&
+        !matchMedia("(prefers-reduced-motion: reduce)").matches
       )
-        return;
-      const parts = [mapStage, listStage].map((stage) => {
-        const live = stage?.firstElementChild as HTMLElement | null;
-        return stage && live ? { stage, live, old: ghost(live) } : null;
-      });
-      const box =
-        step.into && parts[0] ? tileRect(parts[0].live, step.child) : null;
-      void tick().then(() => {
-        const [map, list] = parts;
-        if (map?.live.isConnected) {
-          if (map.live.classList.contains("bars"))
-            slide(map.stage, map.old, map.live, step.into);
-          else
-            zoom(
-              map.stage,
-              map.old,
-              map.live,
-              step.into,
-              step.into ? box : tileRect(map.live, step.child),
-            );
-        }
-        if (list) slide(list.stage, list.old, list.live, step.into);
-      });
+        void animate(step);
     });
   });
+
+  async function animate(step: Move) {
+    const turn = ++moves;
+    const parts = [mapStage, listStage].map((stage) => {
+      const live = stage?.firstElementChild as HTMLElement | null;
+      if (!stage || !live) return null;
+      return { stage, live, old: ghost(live), tiles: readMap(live) };
+    });
+    // A sidebar that closes on the way must not still be sliding while the
+    // new boxes are measured.
+    const app = mapStage?.closest(".app");
+    app?.classList.add("still");
+    await tick();
+    for (const part of parts) if (part) cover(part.stage, part.old);
+    // The map hears of a new width a frame late.
+    await frame();
+    await frame();
+    if (turn !== moves) return;
+    app?.classList.remove("still");
+    const [map, list] = parts;
+    if (map?.live.isConnected) {
+      if (map.live.classList.contains("bars"))
+        slide(map.stage, map.old, map.live, step.into);
+      else morph(map.stage, map.old, map.tiles, map.live, step);
+    }
+    if (list) slide(list.stage, list.old, list.live, step.into);
+  }
+
   let filter = $state("");
   let timer: ReturnType<typeof setTimeout> | undefined;
   // Another folder: its own selection and filter.
@@ -215,6 +232,7 @@
       {#if graph === "treemap"}
         <Treemap
           {rows}
+          gliding={view.scanning}
           {selected}
           {hovered}
           onhover={(n) => (hovered = n)}

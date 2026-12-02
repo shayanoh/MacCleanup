@@ -6,7 +6,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Added
 
-- An experimental desktop app, `maccleanup-gui`, built from source with `--features gui`: the Explorer with a nested treemap (or bars), marking, sort and filter, an inspector, the review and delete dialogs, and a To Be Deleted page, in a night and a day theme, with animated moves between folders. Steps that cannot be undone are confirmed in a macOS alert. The other pages are only in the terminal app so far; releases still ship the terminal app only.
+- An experimental desktop app, `maccleanup-gui`, built from source with `--features gui`: the Explorer with a nested treemap (or bars), marking, sort and filter, an inspector, the review and delete dialogs, and a To Be Deleted page, in a night and a day theme, with animated moves between folders (the boxes inside a folder open out into its page, and close again on the way up). Steps that cannot be undone are confirmed in a macOS alert. The other pages are only in the terminal app so far; releases still ship the terminal app only.
 
 ### Changed
 

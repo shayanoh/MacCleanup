@@ -116,6 +116,136 @@ test("changing folder moves the old picture out, then drops it", async ({
   await expect(page.locator(".ghost")).toHaveCount(0);
 });
 
+test("going in, the inner boxes become the new ones; going up, back", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(tile(page, "Developer").locator(".kid")).toHaveCount(2);
+  const kid = await tile(page, "Developer").evaluate((el) => {
+    const k = el.querySelector<HTMLElement>('.kid[data-kid="target"]')!;
+    const px = parseFloat;
+    return {
+      left: px(el.style.left) + px(k.style.left),
+      width: px(k.style.width),
+    };
+  });
+  const next = inside();
+  next.explorer.rows = ["target", "new.bin"].map((name, i) => ({
+    ...snap().explorer.rows[0],
+    id: `2:${i}`,
+    key: `in/${name}`,
+    name,
+    kids: [],
+  }));
+  /** The boxes in motion, held still, with where each starts and ends. */
+  const scene = async () => {
+    await page.waitForSelector(".map.ghost [data-move]");
+    return page.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>(".map.ghost [data-move]")].map(
+        (el) => {
+          const a = el.getAnimations()[0];
+          const frames = a.effect!.getComputedTiming();
+          const keys = (a.effect as KeyframeEffect).getKeyframes();
+          const end = keys[keys.length - 1];
+          return {
+            role: el.dataset.move,
+            text: el.textContent!.trim(),
+            from: parseFloat(keys[0].left as string),
+            to: parseFloat(end.left as string),
+            width: parseFloat(keys[0].width as string),
+            endWidth: parseFloat(end.width as string),
+            ms: frames.duration,
+          };
+        },
+      ),
+    );
+  };
+  await push(page, next);
+  const down = await scene();
+  const became = down.find((m) => m.role === "become")!;
+  expect(became.text).toContain("target");
+  expect(became.from).toBeCloseTo(kid.left, 0);
+  expect(became.width).toBeCloseTo(kid.width, 0);
+  expect(became.ms).toBe(600);
+  const count = (list: typeof down, role: string) =>
+    list.filter((m) => m.role === role).length;
+  // target is shared, new.bin is new, the other outer boxes leave.
+  expect(count(down, "become")).toBe(1);
+  expect(count(down, "was")).toBe(1);
+  expect(count(down, "arrive")).toBe(1);
+  expect(count(down, "folder")).toBe(1);
+  expect(count(down, "leave")).toBeGreaterThan(0);
+  await expect(page.locator(".ghost")).toHaveCount(0);
+
+  await push(page, snap({ seq: 3 }));
+  const back = await scene();
+  const closes = back.find((m) => m.role === "become")!;
+  expect(closes.to).toBeCloseTo(kid.left, 0);
+  expect(closes.endWidth).toBeCloseTo(kid.width, 0);
+  expect(count(back, "leave")).toBe(1);
+  await expect(page.locator(".ghost")).toHaveCount(0);
+  await expect(tile(page, "Developer")).toBeVisible();
+});
+
+test("a box with nothing drawn inside still opens", async ({ page }) => {
+  await page.goto("/");
+  const next = inside();
+  next.explorer.path = "/Users/demo/Library";
+  await push(page, next);
+  await page.waitForSelector('.map.ghost [data-move="arrive"]');
+  await expect(page.locator('.map.ghost [data-move="folder"]')).toHaveCount(1);
+  await expect(page.locator('.map.ghost [data-move="become"]')).toHaveCount(0);
+  await expect(page.locator(".ghost")).toHaveCount(0);
+});
+
+test("leaving with the sidebar open lands the boxes where they belong", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Details of Developer" }).click();
+  await page.waitForTimeout(400);
+  await push(page, inside());
+  await page.waitForSelector('.map.ghost [data-move="arrive"]');
+  const off = await page.evaluate(() => {
+    const ends = [
+      ...document.querySelectorAll<HTMLElement>(
+        '.map.ghost [data-move="arrive"]',
+      ),
+    ].map((el) => {
+      const keys = (
+        el.getAnimations()[0].effect as KeyframeEffect
+      ).getKeyframes();
+      return parseFloat(keys[keys.length - 1].width as string);
+    });
+    return ends;
+  });
+  await expect(page.locator(".ghost")).toHaveCount(0);
+  const widths = await page
+    .locator(".map:not(.bars) > .tile")
+    .evaluateAll((els) =>
+      els.map((e) => parseFloat((e as HTMLElement).style.width)),
+    );
+  expect(off).toEqual(widths);
+});
+
+test("a second move during the first leaves nothing behind", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await push(page, inside());
+  await push(page, snap({ seq: 3 }));
+  await page.waitForTimeout(200);
+  await push(page, { ...inside(), seq: 4 });
+  await expect(page.locator(".ghost")).toHaveCount(0);
+  await expect(page.locator(".app.still")).toHaveCount(0);
+  await expect(page.locator(".map.gliding")).toHaveCount(0);
+  const busy = inside();
+  busy.seq = 5;
+  busy.explorer.scanning = true;
+  await push(page, busy);
+  await expect(page.locator(".map.gliding")).toHaveCount(1);
+});
+
 test("nothing moves when animation is off", async ({ page }) => {
   await page.goto("/");
   await push(page, snap({ animate: false }));

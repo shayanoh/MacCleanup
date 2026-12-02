@@ -6,6 +6,7 @@
 
   let {
     rows,
+    gliding,
     selected,
     hovered,
     onhover,
@@ -13,6 +14,8 @@
     onopen,
   }: {
     rows: RowView[];
+    /** Sizes are still coming in: boxes glide to them. */
+    gliding: boolean;
     selected: string | null;
     hovered: string | null;
     onhover: (key: string | null) => void;
@@ -67,6 +70,7 @@
 <div
   class="map"
   class:in={settled}
+  class:gliding
   role="group"
   aria-label="Folder sizes"
   bind:clientWidth={width}
@@ -102,6 +106,7 @@
       {#each kids(t.row, w, h) as k, n (n)}
         <div
           class="kid {k.safety}"
+          data-kid={k.name}
           class:tiny={k.w < 90 || k.h < 34}
           style:left="{k.x + GAP}px"
           style:top="{k.y + GAP}px"
