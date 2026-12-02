@@ -3,7 +3,13 @@
 export type MarkView = "unmarked" | "marked" | "covered";
 export type Safety = "safe" | "caution" | "guard";
 export type SortKey = "name" | "size" | "disk" | "frees" | "modified";
-export type PageName = "explorer" | "tobedeleted";
+export type PageName =
+  | "explorer"
+  | "tobedeleted"
+  | "caches"
+  | "runtimes"
+  | "uninstall"
+  | "leftovers";
 
 export interface KidView {
   name: string;
@@ -115,6 +121,66 @@ export interface HeldItemView {
   deleted_at: number;
 }
 
+export interface ListView {
+  sort: SortKey;
+  reversed: boolean;
+  filter: string;
+  items: number;
+  size: number;
+  disk: number;
+  shown: number;
+  lines: LineView[];
+  more: number;
+}
+
+export type LineView =
+  | {
+      kind: "section";
+      id: string;
+      section: string;
+      title: string;
+      disk: number;
+      marked: number;
+      frees: number | null;
+      waiting: boolean;
+    }
+  | {
+      kind: "group";
+      id: string;
+      title: string;
+      subtitle: string;
+      hits: number[];
+      open: boolean;
+      items: number;
+      marked: number;
+      size: number;
+      disk: number;
+      frees: number | null;
+      mtime: number;
+      apple: boolean;
+      running: boolean;
+    }
+  | {
+      kind: "row";
+      id: string;
+      name: string;
+      hits: number[];
+      safety: Safety;
+      is_dir: boolean;
+      command: string | null;
+      regen: string;
+      mark: MarkView;
+      locked: "running" | "apple" | null;
+      kept: boolean;
+      queued: boolean;
+      scanning: number | null;
+      size: number;
+      disk: number;
+      frees: number | null;
+      mtime: number;
+      share: number;
+    };
+
 export interface Snapshot {
   seq: number;
   screen: PageName;
@@ -123,7 +189,9 @@ export interface Snapshot {
   notice: string | null;
   dialog: DialogView | null;
   explorer: ExplorerView;
-  tray: { marked: number; frees: number | null };
+  /** Only on one of the four list pages. */
+  list: ListView | null;
+  tray: { marked: number; frees: number | null; up_to: number };
   gauge: {
     total: number;
     free_now: number;
@@ -136,7 +204,9 @@ export interface Snapshot {
 export type Command =
   | { type: "open_folder"; id: string }
   | { type: "up" }
-  | { type: "toggle_mark"; page: "explorer"; id: string }
+  | { type: "toggle_mark"; page: PageName; id: string }
+  | { type: "set_fold"; id: string; open: boolean }
+  | { type: "fold_all"; open: boolean }
   | { type: "commands_shown"; dialog: number }
   | { type: "to_irreversible"; dialog: number }
   | { type: "confirm"; dialog: number }

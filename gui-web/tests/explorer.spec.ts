@@ -126,7 +126,10 @@ test("the tray shows what you get back and opens the review", async ({
   page,
 }) => {
   await page.goto("/");
-  await push(page, snap({ tray: { marked: 2, frees: 30_000_000_000 } }));
+  await push(
+    page,
+    snap({ tray: { marked: 2, frees: 30_000_000_000, up_to: 0 } }),
+  );
   const tray = page.getByRole("region", { name: "Selection" });
   await expect(tray).toContainText("+30.0 GB");
   await expect(tray).toContainText("becomes 150 GB");

@@ -59,6 +59,48 @@ impl SectionKind {
         }
     }
 
+    /// The heading of the section.
+    pub fn title(self) -> &'static str {
+        match self {
+            SectionKind::Projects => "PROJECTS",
+            SectionKind::Tools => "TOOLS & CACHES",
+            SectionKind::NodeVersions => "NODE VERSIONS",
+            SectionKind::NodeGlobals => "NODE GLOBAL PACKAGES",
+            SectionKind::PnpmGlobals => "PNPM GLOBAL PACKAGES",
+            SectionKind::PackageManagers => "PACKAGE MANAGERS (COREPACK)",
+            SectionKind::PythonVersions => "PYTHON (UV)",
+            SectionKind::UvTools => "UV TOOLS",
+            SectionKind::RustToolchains => "RUST TOOLCHAINS",
+            SectionKind::RustTargets => "RUST TARGETS",
+            SectionKind::CargoBinaries => "CARGO BINARIES",
+            SectionKind::AndroidSdk => "ANDROID SDK",
+            SectionKind::Simulators => "IOS SIMULATORS",
+            SectionKind::Apps => "INSTALLED APPS",
+            SectionKind::Leftovers => "LEFT BEHIND BY REMOVED APPS",
+        }
+    }
+
+    /// A short fixed name for the section.
+    pub fn key(self) -> &'static str {
+        match self {
+            SectionKind::Projects => "projects",
+            SectionKind::Tools => "tools",
+            SectionKind::NodeVersions => "node_versions",
+            SectionKind::NodeGlobals => "node_globals",
+            SectionKind::PnpmGlobals => "pnpm_globals",
+            SectionKind::PackageManagers => "package_managers",
+            SectionKind::PythonVersions => "python_versions",
+            SectionKind::UvTools => "uv_tools",
+            SectionKind::RustToolchains => "rust_toolchains",
+            SectionKind::RustTargets => "rust_targets",
+            SectionKind::CargoBinaries => "cargo_binaries",
+            SectionKind::AndroidSdk => "android_sdk",
+            SectionKind::Simulators => "simulators",
+            SectionKind::Apps => "apps",
+            SectionKind::Leftovers => "leftovers",
+        }
+    }
+
     /// Sections in the order they are listed.
     pub const ALL: [SectionKind; 15] = [
         SectionKind::Projects,
@@ -176,6 +218,30 @@ impl Group {
         self.outer_rows().map(|r| r.row.disk).sum()
     }
 
+    /// A group is only as safe as its least safe row.
+    pub fn safety(&self) -> Safety {
+        if self.rows.iter().all(|t| t.safety == Safety::Safe) {
+            Safety::Safe
+        } else {
+            Safety::Caution
+        }
+    }
+
+    /// Where `query` matched the group's name inside its title, as character
+    /// positions. The name is the end of the title (`~/dev/` + name).
+    pub fn title_hits(&self, query: &Query) -> Vec<usize> {
+        if query.is_empty() || !self.title.ends_with(&self.label) {
+            return Vec::new();
+        }
+        let shift = self.title.chars().count() - self.label.chars().count();
+        query
+            .matches(&self.label)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| p + shift)
+            .collect()
+    }
+
     /// Sum of the rows' own Frees (None while any is unknown).
     pub fn frees(&self) -> Option<u64> {
         self.outer_rows().map(|r| r.row.frees).sum()
@@ -200,6 +266,15 @@ impl Group {
     }
 }
 
+/// How big a line is drawn: by the sorted column where that is a size.
+pub fn weight(sort: SortBy, r: &Row) -> u64 {
+    match sort {
+        SortBy::Size => r.size,
+        SortBy::Frees if r.frees.is_some_and(|f| f > 0) => r.frees.unwrap_or(0),
+        _ => r.disk,
+    }
+}
+
 /// One line of the flattened list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Line {
@@ -209,7 +284,7 @@ pub enum Line {
 }
 
 /// Names a line across rebuilds of the list (indices do not survive one).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum LineKey {
     Section(SectionKind),
     Group(String),

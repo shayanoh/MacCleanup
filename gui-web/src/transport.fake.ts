@@ -63,7 +63,8 @@ export const sample: Snapshot = {
       row("1:3", "notes.txt", 4096, { is_dir: false, size: 1200 }),
     ],
   },
-  tray: { marked: 0, frees: 0 },
+  list: null,
+  tray: { marked: 0, frees: 0, up_to: 0 },
   gauge: {
     total: 494_000_000_000,
     free_now: 120_000_000_000,

@@ -79,6 +79,17 @@ impl Session {
         }
     }
 
+    /// Is every folder a header mark would take from `g` marked? (The graph
+    /// shows such a group as marked.)
+    pub fn group_marked(&self, g: &crate::targets::Group) -> bool {
+        let mut folders = g
+            .rows
+            .iter()
+            .filter(|t| !t.is_command() && !t.kept)
+            .peekable();
+        folders.peek().is_some() && folders.all(|t| self.row_mark(t) != MarkState::Unmarked)
+    }
+
     /// A Node version that is marked removes its global packages too, and a
     /// marked Rust toolchain its targets, so the marks of those are dropped:
     /// nothing runs twice.

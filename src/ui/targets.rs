@@ -16,12 +16,12 @@ use super::{
     safety_word, text_width,
 };
 use crate::anim;
-use crate::app::{App, GraphMode, MarkState, SortBy};
+use crate::app::{App, GraphMode, MarkState};
 use crate::filter::{self, Query};
 use crate::fmt::{eighths_bar, human_size, marquee};
 use crate::glyphs::Glyphs;
 use crate::scan::Row;
-use crate::targets::{Line, RowKind, SectionKind, TRow};
+use crate::targets::{Line, RowKind, SectionKind, weight};
 
 /// Below this width the side pane would be unreadable, so only the list shows.
 const SIDE_MIN_TOTAL: u16 = 76;
@@ -412,23 +412,17 @@ fn filter_line(app: &App, width: usize) -> TextLine<'static> {
 /// A full-width band: blue PROJECTS, purple TOOLS & CACHES.
 fn section_line(app: &App, kind: SectionKind, width: usize) -> TextLine<'static> {
     let g = &app.glyphs;
-    let (title, bg) = match kind {
-        SectionKind::Projects => (" PROJECTS", Color::Blue),
-        SectionKind::Tools => (" TOOLS & CACHES", Color::Magenta),
-        SectionKind::NodeVersions => (" NODE VERSIONS", Color::Green),
-        SectionKind::NodeGlobals => (" NODE GLOBAL PACKAGES", Color::Cyan),
-        SectionKind::PnpmGlobals => (" PNPM GLOBAL PACKAGES", Color::Cyan),
-        SectionKind::PackageManagers => (" PACKAGE MANAGERS (COREPACK)", Color::Yellow),
-        SectionKind::PythonVersions => (" PYTHON (UV)", Color::Blue),
-        SectionKind::UvTools => (" UV TOOLS", Color::Magenta),
-        SectionKind::RustToolchains => (" RUST TOOLCHAINS", Color::Red),
-        SectionKind::RustTargets => (" RUST TARGETS", Color::Red),
-        SectionKind::CargoBinaries => (" CARGO BINARIES", Color::LightRed),
-        SectionKind::AndroidSdk => (" ANDROID SDK", Color::Green),
-        SectionKind::Simulators => (" IOS SIMULATORS", Color::LightBlue),
-        SectionKind::Apps => (" INSTALLED APPS", Color::Green),
-        SectionKind::Leftovers => (" LEFT BEHIND BY REMOVED APPS", Color::Yellow),
+    let bg = match kind {
+        SectionKind::Projects | SectionKind::PythonVersions => Color::Blue,
+        SectionKind::Tools | SectionKind::UvTools => Color::Magenta,
+        SectionKind::NodeVersions | SectionKind::AndroidSdk | SectionKind::Apps => Color::Green,
+        SectionKind::NodeGlobals | SectionKind::PnpmGlobals => Color::Cyan,
+        SectionKind::PackageManagers | SectionKind::Leftovers => Color::Yellow,
+        SectionKind::RustToolchains | SectionKind::RustTargets => Color::Red,
+        SectionKind::CargoBinaries => Color::LightRed,
+        SectionKind::Simulators => Color::LightBlue,
     };
+    let title = format!(" {}", kind.title());
     let (mut disk, mut marked) = (0u64, 0usize);
     for grp in app.targets.groups.iter().filter(|x| x.section == kind) {
         disk += grp.disk();
@@ -488,18 +482,12 @@ fn group_line(app: &App, gi: usize, c: &Cols) -> TextLine<'static> {
     // Where the filter matched the group's name (its folder name or tool).
     let query = filter::parse(&app.filter.query);
     let lead = c.prefix_w.saturating_sub(2);
-    let positions: Vec<usize> = if query.is_empty() || !grp.title.ends_with(&grp.label) {
-        Vec::new()
-    } else {
-        // The name is the end of the title: "v " + "~/dev/" + <label>.
-        let shift = lead + 2 + grp.title.chars().count() - grp.label.chars().count();
-        query
-            .matches(&grp.label)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|p| p + shift)
-            .collect()
-    };
+    // The title is drawn after the fold mark and a space.
+    let positions: Vec<usize> = grp
+        .title_hits(&query)
+        .into_iter()
+        .map(|p| p + lead + 2)
+        .collect();
     let name_cell = format!("{}{}", " ".repeat(lead), fit_pad(&title, c.name_w + 2, g));
     let base = Style::default()
         .fg(Color::White)
@@ -552,14 +540,6 @@ fn group_line(app: &App, gi: usize, c: &Cols) -> TextLine<'static> {
     );
     spans.extend(if dim_line { dimmed(numbers) } else { numbers });
     TextLine::from(spans)
-}
-
-fn weight(sort: SortBy, r: &Row) -> u64 {
-    match sort {
-        SortBy::Size => r.size,
-        SortBy::Frees if r.frees.is_some_and(|f| f > 0) => r.frees.unwrap_or(0),
-        _ => r.disk,
-    }
 }
 
 fn row_line(app: &App, query: &Query, gi: usize, ri: usize, c: &Cols) -> TextLine<'static> {
@@ -803,33 +783,11 @@ fn graph_data(app: &App) -> GraphData {
         total: weights.iter().sum(),
         safeties: shown
             .iter()
-            .map(|&g| {
-                // A project is only as safe as its least safe row.
-                let grp = &app.targets.groups[g];
-                if grp
-                    .rows
-                    .iter()
-                    .all(|t| t.safety == crate::safety::Safety::Safe)
-                {
-                    crate::safety::Safety::Safe
-                } else {
-                    crate::safety::Safety::Caution
-                }
-            })
+            .map(|&g| app.targets.groups[g].safety())
             .collect(),
         marked: shown
             .iter()
-            .map(|&g| {
-                let folders: Vec<&TRow> = app.targets.groups[g]
-                    .rows
-                    .iter()
-                    .filter(|t| !t.is_command() && !t.kept)
-                    .collect();
-                !folders.is_empty()
-                    && folders
-                        .iter()
-                        .all(|t| app.row_mark(t) != MarkState::Unmarked)
-            })
+            .map(|&g| app.group_marked(&app.targets.groups[g]))
             .collect(),
         // A click on a project selects its header line.
         keys: shown.iter().map(|&g| (g, usize::MAX)).collect(),

@@ -6,6 +6,7 @@ use std::ffi::OsStr;
 use serde::Serialize;
 
 use super::dialogs::DialogView;
+use super::lists::ListView;
 use crate::session::MarkState;
 
 /// Everything the page needs to draw one frame.
@@ -13,7 +14,7 @@ use crate::session::MarkState;
 pub struct Snapshot {
     /// Counts snapshots that differ from the one before.
     pub seq: u64,
-    /// The page shown: `"explorer"` or `"tobedeleted"`.
+    /// The page shown: `"explorer"`, `"tobedeleted"` or a list page.
     pub screen: &'static str,
     /// False with `--no-animation`.
     pub animate: bool,
@@ -21,6 +22,8 @@ pub struct Snapshot {
     pub notice: Option<String>,
     pub dialog: Option<DialogView>,
     pub explorer: ExplorerView,
+    /// Only on one of the four list pages.
+    pub list: Option<ListView>,
     pub tray: TrayView,
     pub gauge: GaugeView,
     pub held: HeldView,
@@ -32,6 +35,8 @@ pub struct TrayView {
     pub marked: usize,
     /// What deleting everything marked frees; `None` while it is worked out.
     pub frees: Option<u64>,
+    /// What the marked tool commands might add on top (an upper bound).
+    pub up_to: u64,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]

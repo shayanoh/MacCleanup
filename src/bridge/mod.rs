@@ -4,8 +4,10 @@
 //! send a path nor reach a rule the session enforces.
 
 mod dialogs;
+mod lists;
 mod snapshot;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -16,13 +18,16 @@ use thiserror::Error;
 use crate::catalog::CommandSpec;
 use crate::scan::{Node, Row};
 use crate::session::{
-    Change, Consent, Dialog, DialogId, ForeverTarget, Review, ReviewItem, Session, SortBy, cmp_rows,
+    Change, Consent, Dialog, DialogId, ForeverTarget, Review, ReviewItem, Screen, Session, SortBy,
+    cmp_rows,
 };
+use crate::targets::{LineKey, Page};
 use crate::usage::Usage;
 
 pub use dialogs::{
     CommandView, DialogBody, DialogView, OutcomeView, REVIEW_CAP, ReviewItemView, ReviewView,
 };
+pub use lists::{LINE_CAP, LineView, ListView};
 pub use snapshot::{
     ExplorerView, GaugeView, HeldItemView, HeldView, KidView, MarkView, RowView, Snapshot,
     TrayView, clean_name,
@@ -93,6 +98,14 @@ pub enum Command {
     Show {
         page: PageName,
     },
+    /// Fold or open the group a list line stands for.
+    SetFold {
+        id: String,
+        open: bool,
+    },
+    FoldAll {
+        open: bool,
+    },
     Restore {
         id: String,
     },
@@ -139,6 +152,45 @@ impl SortKey {
 pub enum PageName {
     Explorer,
     Tobedeleted,
+    Caches,
+    Runtimes,
+    Uninstall,
+    Leftovers,
+}
+
+impl PageName {
+    fn name(self) -> &'static str {
+        match self {
+            PageName::Explorer => PAGE,
+            PageName::Tobedeleted => HELD_PAGE,
+            PageName::Caches => "caches",
+            PageName::Runtimes => "runtimes",
+            PageName::Uninstall => "uninstall",
+            PageName::Leftovers => "leftovers",
+        }
+    }
+
+    fn screen(self) -> Screen {
+        match self {
+            PageName::Explorer => Screen::Explorer,
+            PageName::Tobedeleted => Screen::Holding,
+            PageName::Caches => Screen::Targets,
+            PageName::Runtimes => Screen::Runtimes,
+            PageName::Uninstall => Screen::Uninstall,
+            PageName::Leftovers => Screen::Leftovers,
+        }
+    }
+
+    /// The sections this page lists, if it is a list page.
+    fn list(self) -> Option<Page> {
+        match self {
+            PageName::Explorer | PageName::Tobedeleted => None,
+            PageName::Caches => Some(Page::Caches),
+            PageName::Runtimes => Some(Page::Runtimes),
+            PageName::Uninstall => Some(Page::Uninstall),
+            PageName::Leftovers => Some(Page::Leftovers),
+        }
+    }
 }
 
 /// What a handled command asks of the glue.
@@ -188,6 +240,8 @@ pub struct Bridge {
     /// The ids of held items the last snapshot listed, and which listing.
     held_table: Vec<String>,
     held_epoch: u64,
+    /// The list lines the last snapshot named.
+    line_table: HashMap<String, LineKey>,
     /// The paths the last snapshot listed, in order, and which listing it was.
     table: Vec<PathBuf>,
     epoch: u64,
@@ -218,6 +272,7 @@ impl Bridge {
             disk_total,
             held_table: Vec::new(),
             held_epoch: 0,
+            line_table: HashMap::new(),
             table: Vec::new(),
             epoch: 0,
             seq: 0,
@@ -269,8 +324,12 @@ impl Bridge {
     pub fn snapshot(&mut self) -> Snapshot {
         let changes = self.session.poll();
         self.apply(changes);
-        self.refresh_rows();
-        let rows = &self.rows;
+        let list = self.list_view();
+        // A list page lists no folder: nothing is read or sent for it.
+        if list.is_none() {
+            self.refresh_rows();
+        }
+        let rows: &[Row] = if list.is_some() { &[] } else { &self.rows };
         let table: Vec<PathBuf> = rows.iter().take(ROW_CAP).map(|r| r.path.clone()).collect();
         // Ids stay valid while the listing does not change.
         if table != self.table {
@@ -304,10 +363,7 @@ impl Bridge {
         let held = self.held_view();
         Snapshot {
             seq: self.seq,
-            screen: match self.page {
-                PageName::Explorer => PAGE,
-                PageName::Tobedeleted => HELD_PAGE,
-            },
+            screen: self.page.name(),
             animate: self.animate,
             free_now: self.session.free_now,
             notice: self.session.notice.as_deref().map(snapshot::clean_text),
@@ -326,9 +382,11 @@ impl Bridge {
                 total_rows,
                 rows: views,
             },
+            list,
             tray: TrayView {
                 marked: self.session.marks.len() + self.session.tool_marks.len(),
                 frees: self.session.joint_frees(),
+                up_to: self.session.tools_up_to(),
             },
             gauge: GaugeView {
                 total: self.disk_total,
@@ -557,6 +615,15 @@ impl Bridge {
                 Ok(())
             }
             Command::ToggleMark { page, id } => {
+                if let Some(list) = self.page.list() {
+                    if page != self.page.name() {
+                        return Err(CommandError::WrongPage);
+                    }
+                    let key = self.resolve_line(&id)?;
+                    // What cannot be marked is said in the session's notice.
+                    self.session.toggle_target(&key, list);
+                    return Ok(());
+                }
                 if page != PAGE || self.page != PageName::Explorer {
                     return Err(CommandError::WrongPage);
                 }
@@ -634,6 +701,8 @@ impl Bridge {
             Command::SetSort { by } => {
                 self.reversed = by == self.sort && !self.reversed;
                 self.sort = by;
+                self.session.list_sort = by.column();
+                self.session.targets.sort(by.column());
                 self.dirty = true;
                 Ok(())
             }
@@ -643,13 +712,25 @@ impl Bridge {
                 Ok(())
             }
             Command::Show { page } => {
-                self.page = page;
-                if page == PageName::Tobedeleted {
-                    self.session.show(crate::session::Screen::Holding);
-                    self.session.refresh_held();
-                } else {
-                    self.session.show(crate::session::Screen::Explorer);
+                // A filter belongs to the page it was typed on.
+                if page != self.page {
+                    self.filter.clear();
+                    self.line_table.clear();
                 }
+                self.page = page;
+                self.dirty = true;
+                self.session.show(page.screen());
+                if page == PageName::Tobedeleted {
+                    self.session.refresh_held();
+                }
+                Ok(())
+            }
+            Command::SetFold { id, open } => self.set_fold(&id, open),
+            Command::FoldAll { open } => {
+                if self.page.list().is_none() {
+                    return Err(CommandError::WrongPage);
+                }
+                self.session.set_all_groups_open(open);
                 Ok(())
             }
             Command::Restore { id } => {
