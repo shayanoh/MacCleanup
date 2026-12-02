@@ -1,10 +1,10 @@
 //! The desktop front end (built with `--features gui`).
 
 mod glue;
+mod native;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use clap::Parser;
@@ -55,9 +55,10 @@ fn run(cli: Cli) -> Result<()> {
     let session = Session::new(scanner, root, policy, holding, Accounting::new(free));
     // `--no-animation` is read by the page in phase 2b.
     let _ = cli.no_animation;
-    let shared = glue::Shared(Arc::new(Mutex::new(Bridge::new(session))));
+    let shared = glue::Shared::new(Bridge::new(session));
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(shared)
         .invoke_handler(tauri::generate_handler![
             glue::command,

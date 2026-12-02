@@ -48,11 +48,39 @@ pub enum Command {
     ToIrreversible {
         dialog: u64,
     },
+    /// The page's yes button. A dialog that needs an explicit yes is not
+    /// confirmed by this: the bridge answers [`Outcome::AskNative`] and the
+    /// glue asks in a native dialog (the page cannot claim consent).
     Confirm {
         dialog: u64,
-        /// An explicit act (a button that means "yes"), not the default key.
-        explicit: bool,
     },
+    /// Review everything marked.
+    OpenReview,
+    /// Close the dialog (a running delete keeps going).
+    Cancel,
+    ToggleForce,
+    RetryForced,
+    ManualCopy,
+    ManualRan,
+    /// Every way out of the window ends here.
+    Quit,
+}
+
+/// What a handled command asks of the glue.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Done,
+    /// Ask in a native dialog; if the answer is yes, call
+    /// [`Bridge::confirm_after_native`] with the same dialog.
+    AskNative(NativePrompt),
+}
+
+/// The words of a native confirmation, built here so the page cannot write them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NativePrompt {
+    pub dialog: u64,
+    pub title: String,
+    pub body: String,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -175,9 +203,75 @@ impl Bridge {
     }
 
     /// Run a command from the page. Nothing changes when it is refused.
-    pub fn handle(&mut self, command: Command) -> Result<(), CommandError> {
+    pub fn handle(&mut self, command: Command) -> Result<Outcome, CommandError> {
         // Like the terminal app: an old notice goes away with the next act.
         self.session.notice = None;
+        if let Command::Confirm { dialog } = command {
+            let id = self.dialog_named(dialog)?;
+            if let Some(prompt) = self.native_prompt(id) {
+                return Ok(Outcome::AskNative(prompt));
+            }
+            return if self.session.confirm(id, Consent::DefaultKey) {
+                Ok(Outcome::Done)
+            } else {
+                Err(self.refused("that cannot be confirmed now"))
+            };
+        }
+        self.apply_command(command).map(|()| Outcome::Done)
+    }
+
+    /// The native yes arrived: confirm the dialog if it is still the one asked
+    /// about. The only place `Consent::Explicit` is given.
+    pub fn confirm_after_native(&mut self, dialog: u64) -> Result<(), CommandError> {
+        let id = self.dialog_named(dialog)?;
+        if self.session.confirm(id, Consent::Explicit) {
+            Ok(())
+        } else {
+            Err(self.refused("that needs the commands to be seen first"))
+        }
+    }
+
+    /// Words for the native question when the dialog needs an explicit yes.
+    fn native_prompt(&self, id: DialogId) -> Option<NativePrompt> {
+        let (title, body) = match self.session.dialog.as_ref()? {
+            Dialog::Review(r) if r.needs_y() => (
+                "Run these commands?".to_string(),
+                format!(
+                    "{} folder(s) go to ToBeDeleted and {} command(s) run. Commands cannot be undone.",
+                    r.items.len(),
+                    r.commands.len()
+                ),
+            ),
+            Dialog::Irreversible(r) => (
+                "Delete for good?".to_string(),
+                format!(
+                    "{} item(s), {} on disk, are deleted now. This cannot be undone.",
+                    r.items.len(),
+                    crate::fmt::human_size(r.total.disk)
+                ),
+            ),
+            Dialog::ConfirmForever(_) => (
+                "Delete for good?".to_string(),
+                "What is in ToBeDeleted is deleted now. This cannot be undone.".to_string(),
+            ),
+            Dialog::QuitWarning(w) => (
+                "Quit and leave items in ToBeDeleted?".to_string(),
+                format!(
+                    "{} item(s), {}, are still waiting in ToBeDeleted.",
+                    w.count,
+                    crate::fmt::human_size(w.usage.disk)
+                ),
+            ),
+            _ => return None,
+        };
+        Some(NativePrompt {
+            dialog: id.raw(),
+            title,
+            body,
+        })
+    }
+
+    fn apply_command(&mut self, command: Command) -> Result<(), CommandError> {
         match command {
             Command::OpenFolder { id } => {
                 let path = self.resolve(&id)?;
@@ -231,18 +325,45 @@ impl Bridge {
                     Err(self.refused("that needs the commands to be seen first"))
                 }
             }
-            Command::Confirm { dialog, explicit } => {
-                let id = self.dialog_named(dialog)?;
-                let consent = if explicit {
-                    Consent::Explicit
-                } else {
-                    Consent::DefaultKey
-                };
-                if self.session.confirm(id, consent) {
+            Command::Confirm { .. } => unreachable!("handled in `handle`"),
+            Command::OpenReview => {
+                self.session.open_review();
+                if matches!(self.session.dialog, Some(Dialog::Review(_))) {
                     Ok(())
                 } else {
-                    Err(self.refused("that needs an explicit yes"))
+                    Err(self.refused("nothing marked"))
                 }
+            }
+            Command::Cancel => {
+                self.session.cancel();
+                Ok(())
+            }
+            Command::ToggleForce => {
+                self.session.toggle_force();
+                Ok(())
+            }
+            Command::RetryForced => {
+                if self.session.retry_forced() {
+                    Ok(())
+                } else {
+                    Err(self.refused("nothing to retry"))
+                }
+            }
+            Command::ManualCopy => {
+                self.session.manual_copy();
+                Ok(())
+            }
+            Command::ManualRan => {
+                if self.session.manual_ran() {
+                    self.dirty = true;
+                    Ok(())
+                } else {
+                    Err(self.refused("no such dialog"))
+                }
+            }
+            Command::Quit => {
+                self.session.request_quit();
+                Ok(())
             }
         }
     }
@@ -457,41 +578,135 @@ mod tests {
         b.session.open_review();
         let second = b.snapshot().dialog.unwrap().id;
         assert_ne!(first, second);
-        let r = b.handle(Command::Confirm {
-            dialog: first,
-            explicit: true,
-        });
+        let r = b.handle(Command::Confirm { dialog: first });
         assert_eq!(r, Err(CommandError::StaleDialog));
         assert!(home.join("a.txt").exists());
         assert!(b.session.dialog.is_some());
     }
 
     #[test]
-    fn the_default_button_cannot_confirm_the_irreversible_question() {
+    fn confirm_of_an_irreversible_dialog_asks_native_and_does_not_run() {
         let (_d, home, mut b) = bridge(&["a.txt"]);
         mark(&mut b, "a.txt");
-        b.session.open_review();
+        b.handle(Command::OpenReview).unwrap();
         let review = b.snapshot().dialog.unwrap().id;
         b.handle(Command::ToIrreversible { dialog: review })
             .unwrap();
-        let snap = b.snapshot();
-        let dialog = snap.dialog.unwrap();
+        let dialog = b.snapshot().dialog.unwrap();
         assert_eq!(dialog.kind, "irreversible");
-        // The old review id no longer works, the new one needs an explicit yes.
+        // The old review id no longer works.
         assert_eq!(
-            b.handle(Command::Confirm {
-                dialog: review,
-                explicit: true
-            }),
+            b.handle(Command::Confirm { dialog: review }),
             Err(CommandError::StaleDialog)
         );
-        let r = b.handle(Command::Confirm {
-            dialog: dialog.id,
-            explicit: false,
-        });
-        assert!(matches!(r, Err(CommandError::Refused(_))), "{r:?}");
+        let r = b.handle(Command::Confirm { dialog: dialog.id });
+        assert!(
+            matches!(&r, Ok(Outcome::AskNative(p)) if p.dialog == dialog.id),
+            "{r:?}"
+        );
         assert!(home.join("a.txt").exists());
         assert_eq!(b.snapshot().dialog.unwrap().kind, "irreversible");
+    }
+
+    #[test]
+    fn confirm_after_native_runs_it() {
+        let (_d, home, mut b) = bridge(&["a.txt"]);
+        mark(&mut b, "a.txt");
+        b.handle(Command::OpenReview).unwrap();
+        let review = b.snapshot().dialog.unwrap().id;
+        b.handle(Command::ToIrreversible { dialog: review })
+            .unwrap();
+        let id = b.snapshot().dialog.unwrap().id;
+        b.confirm_after_native(id).unwrap();
+        // The move ran (a job now holds the dialog or it already finished).
+        for _ in 0..200 {
+            b.snapshot();
+            if !home.join("a.txt").exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!home.join("a.txt").exists());
+    }
+
+    #[test]
+    fn confirm_after_native_with_a_stale_id_does_nothing() {
+        let (_d, home, mut b) = bridge(&["a.txt"]);
+        mark(&mut b, "a.txt");
+        b.handle(Command::OpenReview).unwrap();
+        let review = b.snapshot().dialog.unwrap().id;
+        b.handle(Command::ToIrreversible { dialog: review })
+            .unwrap();
+        let asked = b.snapshot().dialog.unwrap().id;
+        // The dialog is replaced while the native question is open.
+        b.handle(Command::Cancel).unwrap();
+        b.handle(Command::OpenReview).unwrap();
+        assert_eq!(
+            b.confirm_after_native(asked),
+            Err(CommandError::StaleDialog)
+        );
+        assert!(home.join("a.txt").exists());
+    }
+
+    #[test]
+    fn plain_soft_review_confirms_without_native() {
+        let (_d, home, mut b) = bridge(&["a.txt"]);
+        mark(&mut b, "a.txt");
+        b.handle(Command::OpenReview).unwrap();
+        let id = b.snapshot().dialog.unwrap().id;
+        assert_eq!(b.handle(Command::Confirm { dialog: id }), Ok(Outcome::Done));
+        for _ in 0..200 {
+            b.snapshot();
+            if !home.join("a.txt").exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!home.join("a.txt").exists());
+    }
+
+    #[test]
+    fn a_page_cannot_confirm_a_quit_warning_alone() {
+        let (_d, home, mut b) = bridge(&["a.txt"]);
+        mark(&mut b, "a.txt");
+        b.handle(Command::OpenReview).unwrap();
+        let id = b.snapshot().dialog.unwrap().id;
+        b.handle(Command::Confirm { dialog: id }).unwrap();
+        for _ in 0..200 {
+            b.snapshot();
+            if !home.join("a.txt").exists() && b.session.job.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // Dismiss the finish dialog; something is now waiting in ToBeDeleted.
+        let fin = b.snapshot().dialog.map(|d| d.id);
+        if let Some(fin) = fin {
+            b.handle(Command::Confirm { dialog: fin }).unwrap();
+        }
+        b.handle(Command::Quit).unwrap();
+        let d = b.snapshot().dialog.expect("quit warning");
+        assert_eq!(d.kind, "quit_warning");
+        let r = b.handle(Command::Confirm { dialog: d.id });
+        assert!(matches!(r, Ok(Outcome::AskNative(_))), "{r:?}");
+        assert!(!b.session.should_quit);
+        b.confirm_after_native(d.id).unwrap();
+        assert!(b.session.should_quit);
+    }
+
+    #[test]
+    fn open_review_with_nothing_marked_is_refused() {
+        let (_d, _home, mut b) = bridge(&["a.txt"]);
+        let r = b.handle(Command::OpenReview);
+        assert!(matches!(r, Err(CommandError::Refused(_))), "{r:?}");
+        assert!(b.session.dialog.is_none());
+    }
+
+    #[test]
+    fn quit_with_nothing_held_quits() {
+        let (_d, _home, mut b) = bridge(&["a.txt"]);
+        b.handle(Command::Quit).unwrap();
+        assert!(b.session.should_quit);
     }
 
     #[test]
