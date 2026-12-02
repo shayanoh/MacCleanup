@@ -9,9 +9,42 @@ use crate::catalog::appsdata::{AppsInput, discover_apps};
 use crate::catalog::discover_tools;
 use crate::catalog::resolve::Places;
 use crate::catalog::runtimes::discover_slow;
-use crate::targets::{BuildSource, Targets};
+use crate::targets::{BuildSource, Page, Targets};
+
+/// Why a list has no lines. Every front end words it itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListEmpty {
+    /// Still being read; `apps` if it is the installed apps.
+    Busy {
+        apps: bool,
+    },
+    NoMatch,
+    /// The leftovers could not be looked for, and why.
+    Nothing(String),
+    NothingFound,
+    NothingToClean,
+    Scanning,
+}
 
 impl Session {
+    /// Why the list of `page` is empty.
+    pub fn list_empty(&self, page: Page, filtering: bool) -> ListEmpty {
+        if filtering {
+            return ListEmpty::NoMatch;
+        }
+        if self.apps_looking() || self.targets_building() {
+            return ListEmpty::Busy {
+                apps: self.apps_looking(),
+            };
+        }
+        match (page, &self.targets.leftovers_note) {
+            (Page::Leftovers, Some(why)) => ListEmpty::Nothing(why.clone()),
+            (Page::Uninstall | Page::Leftovers, _) => ListEmpty::NothingFound,
+            _ if self.scanner.is_idle() => ListEmpty::NothingToClean,
+            _ => ListEmpty::Scanning,
+        }
+    }
+
     /// A front end now shows `screen`: start whatever it needs read.
     pub fn show(&mut self, screen: Screen) {
         self.screen_shown = screen;

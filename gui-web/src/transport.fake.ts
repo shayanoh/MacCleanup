@@ -43,6 +43,15 @@ export const sample: Snapshot = {
   free_now: 120_000_000_000,
   notice: null,
   dialog: null,
+  status: {
+    scanning: false,
+    files: 0,
+    tools: null,
+    apps: null,
+    building: null,
+    fda_missing: false,
+    root_note: null,
+  },
   explorer: {
     sort: "disk",
     reversed: false,

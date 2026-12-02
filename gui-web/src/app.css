@@ -1394,3 +1394,11 @@ button:not(:disabled),
 .stage > .ghost .tile {
   transition: none;
 }
+.warnbar {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--caution) 50%, transparent);
+  border-radius: 10px;
+  color: var(--caution);
+  font-size: 12.5px;
+}

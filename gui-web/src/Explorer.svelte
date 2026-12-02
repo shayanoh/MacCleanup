@@ -13,6 +13,7 @@
     type Move,
   } from "./navigate";
   import Treemap from "./Treemap.svelte";
+  import Warnings from "./Warnings.svelte";
   import type { RowView, Send, Snapshot, SortKey } from "./types";
 
   let { snapshot, send }: { snapshot: Snapshot; send: Send } = $props();
@@ -201,6 +202,12 @@
       <span class="path">{view.path}</span>
     </div>
     <div class="tools">
+      <button class="btn" onclick={() => send({ type: "rescan", all: false })}>
+        Rescan
+      </button>
+      <button class="btn" onclick={() => send({ type: "rescan", all: true })}>
+        Rescan all
+      </button>
       <label class="search">
         ⌕<input
           type="search"
@@ -229,6 +236,7 @@
   </div>
 
   <div class="scroll">
+    <Warnings status={snapshot.status} />
     <div class="stats">
       <span><b>{humanSize(total)}</b>on disk in this folder</span>
       <span><b>{maybeSize(frees)}</b>would be freed if all of it went</span>

@@ -230,3 +230,16 @@ test("the web view's menu is cancelled except in text fields", async ({
   expect(await cancelled(".table .row .chk")).toBe(true);
   expect(await cancelled("input[type=search]")).toBe(false);
 });
+
+test("the disk access warning and the rescan buttons", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByText("Full Disk Access is missing")).toHaveCount(0);
+  await push(page, snap({ status: { ...snap().status, fda_missing: true } }));
+  await expect(page.getByText("Full Disk Access is missing")).toBeVisible();
+  await page.getByRole("button", { name: "Rescan", exact: true }).click();
+  await page.getByRole("button", { name: "Rescan all" }).click();
+  expect(await sent(page)).toEqual([
+    { type: "rescan", all: false },
+    { type: "rescan", all: true },
+  ]);
+});

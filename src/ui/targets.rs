@@ -21,6 +21,7 @@ use crate::filter::{self, Query};
 use crate::fmt::{eighths_bar, human_size, marquee};
 use crate::glyphs::Glyphs;
 use crate::scan::Row;
+use crate::session::ListEmpty;
 use crate::targets::{Line, RowKind, SectionKind, weight};
 
 /// Below this width the side pane would be unreadable, so only the list shows.
@@ -110,29 +111,21 @@ fn render_list(frame: &mut Frame, area: Rect, app: &mut App) {
             }
         })
         .collect();
-    let busy = !app.filter.active() && (app.apps_looking() || app.targets_building());
-    if app.tlines.is_empty() && busy {
-        lines.extend(busy_lines(app));
-    } else if app.tlines.is_empty() {
-        let msg = if app.filter.active() {
-            "(nothing matches the filter)".to_string()
-        } else if app.targets_building() || app.apps_looking() {
-            format!("(looking at the installed apps{})", g.ellipsis())
-        } else if let (crate::app::Screen::Leftovers, Some(why)) =
-            (app.screen, &app.targets.leftovers_note)
-        {
-            format!("(nothing is listed: {why})")
-        } else if matches!(
-            app.screen,
-            crate::app::Screen::Uninstall | crate::app::Screen::Leftovers
-        ) {
-            "(nothing found)".to_string()
-        } else if app.scanner.is_idle() {
-            "(nothing to clean was found in the scan)".to_string()
-        } else {
-            format!("(scanning{})", g.ellipsis())
+    if app.tlines.is_empty() {
+        let msg = match app.list_empty(app.page(), app.filter.active()) {
+            ListEmpty::Busy { .. } => None,
+            ListEmpty::NoMatch => Some("(nothing matches the filter)".to_string()),
+            ListEmpty::Nothing(why) => Some(format!("(nothing is listed: {why})")),
+            ListEmpty::NothingFound => Some("(nothing found)".to_string()),
+            ListEmpty::NothingToClean => {
+                Some("(nothing to clean was found in the scan)".to_string())
+            }
+            ListEmpty::Scanning => Some(format!("(scanning{})", g.ellipsis())),
         };
-        lines.push(TextLine::from(Span::styled(msg, Style::default().fg(DIM))));
+        match msg {
+            Some(msg) => lines.push(TextLine::from(Span::styled(msg, Style::default().fg(DIM)))),
+            None => lines.extend(busy_lines(app)),
+        }
     }
     frame.render_widget(Paragraph::new(lines), list_area);
     if app.tlines.len() > list_rows {

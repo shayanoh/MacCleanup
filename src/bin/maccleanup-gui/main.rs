@@ -19,7 +19,7 @@ use maccleanup::safety::Policy;
 use maccleanup::scan::Scanner;
 use maccleanup::session::Session;
 use maccleanup::softdelete::Holding;
-use maccleanup::{startup, volume};
+use maccleanup::{perms, startup, volume};
 
 /// The desktop version of MacCleanup.
 #[derive(Parser, Debug)]
@@ -60,6 +60,7 @@ fn run(cli: Cli) -> Result<()> {
     let session = Session::new(scanner, root, policy, holding, Accounting::new(free));
     let mut bridge = Bridge::new(session);
     bridge.set_animate(!cli.no_animation);
+    bridge.set_fda_missing(perms::full_disk_access_missing(&paths.home));
     let shared = glue::Shared::new(bridge);
     let bridge = Arc::clone(&shared.bridge);
     let on_menu = Arc::clone(&shared.bridge);

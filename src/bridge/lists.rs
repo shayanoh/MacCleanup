@@ -9,7 +9,7 @@ use serde::Serialize;
 use super::dialogs::safety_name;
 use super::snapshot::{MarkView, clean_name, clean_text};
 use super::{Bridge, CommandError};
-use crate::session::MarkState;
+use crate::session::{ListEmpty, MarkState};
 use crate::targets::{Group, Line, LineKey, Page, RowKind, SectionKind, weight};
 
 /// Lines sent per snapshot; the page says how many more there are.
@@ -30,6 +30,8 @@ pub struct ListView {
     pub lines: Vec<LineView>,
     /// Lines beyond [`LINE_CAP`].
     pub more: usize,
+    /// Why there are no lines, in words.
+    pub empty: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -153,6 +155,7 @@ impl Bridge {
             table.insert(id, key);
         }
         self.line_table = table;
+        let empty = views.is_empty().then(|| self.empty_words(page));
         let on_page = || self.groups_of(page);
         Some(ListView {
             sort: self.sort.name(),
@@ -164,7 +167,20 @@ impl Bridge {
             shown,
             lines: views,
             more,
+            empty,
         })
+    }
+
+    fn empty_words(&self, page: Page) -> String {
+        match self.session.list_empty(page, !self.filter.is_empty()) {
+            ListEmpty::Busy { apps: true } => "Looking at your installed apps".into(),
+            ListEmpty::Busy { apps: false } => "Building the list".into(),
+            ListEmpty::NoMatch => "(nothing matches the filter)".into(),
+            ListEmpty::Nothing(why) => format!("(nothing is listed: {})", clean_text(&why)),
+            ListEmpty::NothingFound => "(nothing found)".into(),
+            ListEmpty::NothingToClean => "(nothing to clean was found in the scan)".into(),
+            ListEmpty::Scanning => "(scanning…)".into(),
+        }
     }
 
     fn groups_of(&self, page: Page) -> impl Iterator<Item = &Group> {
@@ -648,5 +664,92 @@ mod tests {
             !json.contains('\u{202e}') && !json.contains("\\n"),
             "{json}"
         );
+    }
+
+    #[test]
+    fn an_empty_list_says_why() {
+        let (_d, _home, mut s) = session(&["proj/package.json", "proj/node_modules/x/a.js"]);
+        s.runner = Arc::new(FakeRunner::new(&[]));
+        let mut b = Bridge::new(s);
+        b.handle(Command::Show {
+            page: PageName::Caches,
+        })
+        .unwrap();
+        assert_eq!(view(&mut b).empty.as_deref(), Some("Building the list"));
+        settle(&mut b);
+        assert_eq!(view(&mut b).empty, None);
+        b.handle(Command::SetFilter {
+            text: "zzzz".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            view(&mut b).empty.as_deref(),
+            Some("(nothing matches the filter)")
+        );
+    }
+
+    #[test]
+    fn leftovers_without_spotlight_say_so() {
+        let (_d, _home, mut b) = caches();
+        b.handle(Command::Show {
+            page: PageName::Leftovers,
+        })
+        .unwrap();
+        settle(&mut b);
+        b.session.targets.groups.clear();
+        b.session.targets.leftovers_note = Some("Spotlight is off".into());
+        b.session.targets_synced = true;
+        // Hand-made state: keep the apps lookup and the list build out of it.
+        b.session.apps_rx = None;
+        assert_eq!(
+            view(&mut b).empty.as_deref(),
+            Some("(nothing is listed: Spotlight is off)")
+        );
+    }
+
+    #[test]
+    fn rescan_picks_up_a_new_file() {
+        let (_d, home, s) = session(&["a.txt"]);
+        let mut b = Bridge::new(s);
+        std::fs::write(home.join("new.txt"), b"x").unwrap();
+        b.handle(Command::Rescan { all: false }).unwrap();
+        assert!(b.session.scanner.wait_idle(Duration::from_secs(20)));
+        let names: Vec<String> = b
+            .snapshot()
+            .explorer
+            .rows
+            .into_iter()
+            .map(|r| r.name)
+            .collect();
+        assert!(names.contains(&"new.txt".to_string()), "{names:?}");
+    }
+
+    #[test]
+    fn rescan_while_scanning_only_says_so() {
+        let (_d, home, s) = session(&["a.txt"]);
+        for i in 0..3000 {
+            std::fs::create_dir_all(home.join(format!("many/{i}"))).unwrap();
+        }
+        let mut b = Bridge::new(s);
+        b.handle(Command::Rescan { all: true }).unwrap();
+        let root = Arc::clone(&b.session.root);
+        assert!(!b.session.scanner.is_idle(), "the scan is still running");
+        b.handle(Command::Rescan { all: true }).unwrap();
+        assert!(Arc::ptr_eq(&root, &b.session.root), "no second scan");
+        assert_eq!(
+            b.snapshot().notice.as_deref(),
+            Some("A scan is still running. Wait for it to finish.")
+        );
+    }
+
+    #[test]
+    fn the_disk_access_warning_reaches_the_page() {
+        let (_d, _home, mut b) = caches();
+        assert!(!b.snapshot().status.fda_missing);
+        b.set_fda_missing(true);
+        let status = b.snapshot().status;
+        assert!(status.fda_missing && !status.scanning);
+        assert_eq!(status.root_note, None);
+        assert!(status.tools.is_none() && status.apps.is_none() && status.building.is_none());
     }
 }

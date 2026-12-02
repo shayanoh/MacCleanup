@@ -30,7 +30,7 @@ pub use dialogs::{
 pub use lists::{LINE_CAP, LineView, ListView};
 pub use snapshot::{
     ExplorerView, GaugeView, HeldItemView, HeldView, KidView, MarkView, RowView, Snapshot,
-    TrayView, clean_name,
+    StatusView, TrayView, WorkView, clean_name,
 };
 
 /// Rows sent per snapshot. (shortcut: the first rows only; windows over long
@@ -105,6 +105,10 @@ pub enum Command {
     },
     FoldAll {
         open: bool,
+    },
+    /// Scan again: everything, or (in the Explorer) the folder shown.
+    Rescan {
+        all: bool,
     },
     Restore {
         id: String,
@@ -240,6 +244,8 @@ pub struct Bridge {
     /// The ids of held items the last snapshot listed, and which listing.
     held_table: Vec<String>,
     held_epoch: u64,
+    /// Full Disk Access is off, so some folders cannot be read.
+    fda_missing: bool,
     /// The list lines the last snapshot named.
     line_table: HashMap<String, LineKey>,
     /// The paths the last snapshot listed, in order, and which listing it was.
@@ -272,6 +278,7 @@ impl Bridge {
             disk_total,
             held_table: Vec::new(),
             held_epoch: 0,
+            fda_missing: false,
             line_table: HashMap::new(),
             table: Vec::new(),
             epoch: 0,
@@ -285,6 +292,10 @@ impl Bridge {
     }
 
     /// `--no-animation`.
+    pub fn set_fda_missing(&mut self, missing: bool) {
+        self.fda_missing = missing;
+    }
+
     pub fn set_animate(&mut self, animate: bool) {
         self.animate = animate;
     }
@@ -372,6 +383,7 @@ impl Bridge {
                 .dialog
                 .as_ref()
                 .map(|d| dialogs::dialog_view(d, &self.session)),
+            status: self.status_view(),
             explorer: ExplorerView {
                 sort: self.sort.name(),
                 reversed: self.reversed,
@@ -396,6 +408,63 @@ impl Bridge {
             },
             held,
         }
+    }
+
+    fn status_view(&self) -> StatusView {
+        let s = &self.session;
+        let root = &self.stack[0].path;
+        StatusView {
+            scanning: !s.scanner.is_idle(),
+            files: s.scanner.stats().files,
+            tools: s
+                .tools_looking()
+                .then(|| WorkView::of(&s.tools_work, "looking for installed tools")),
+            apps: s
+                .apps_looking()
+                .then(|| WorkView::of(&s.apps_work, "looking at the installed apps")),
+            building: s
+                .targets_building()
+                .then(|| WorkView::of(&s.build_work, "building the list")),
+            fda_missing: self.fda_missing,
+            root_note: (root != s.policy.home()).then(|| {
+                format!(
+                    "scan root is {}: only what is under it is listed",
+                    clean_name(root.as_os_str())
+                )
+            }),
+        }
+    }
+
+    /// Scan again, as `r`/`R` do in the terminal app. A list page is built
+    /// from the whole tree, so there it is always everything.
+    fn rescan(&mut self, all: bool) {
+        if self.page == PageName::Tobedeleted {
+            return;
+        }
+        if !self.session.scanner.is_idle() {
+            self.session.notice = Some("A scan is still running. Wait for it to finish.".into());
+            return;
+        }
+        if all || self.page.list().is_some() || self.stack.len() == 1 {
+            let Some(root) = self.session.rescan_everything() else {
+                return;
+            };
+            // Another folder is shown now, so its filter goes.
+            if self.page == PageName::Explorer && self.stack.len() > 1 {
+                self.filter.clear();
+            }
+            self.stack = vec![root];
+            self.session.notice = Some("Rescanning everything...".into());
+        } else {
+            let Some(fresh) = self.session.scanner.rescan_dir(self.current()) else {
+                return;
+            };
+            let name = clean_name(&fresh.name);
+            let last = self.stack.len() - 1;
+            self.stack[last] = fresh;
+            self.session.notice = Some(format!("Rescanning {name}..."));
+        }
+        self.dirty = true;
     }
 
     fn kids(&self, row: &Row) -> Vec<KidView> {
@@ -726,6 +795,10 @@ impl Bridge {
                 Ok(())
             }
             Command::SetFold { id, open } => self.set_fold(&id, open),
+            Command::Rescan { all } => {
+                self.rescan(all);
+                Ok(())
+            }
             Command::FoldAll { open } => {
                 if self.page.list().is_none() {
                     return Err(CommandError::WrongPage);

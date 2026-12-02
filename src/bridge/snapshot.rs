@@ -21,6 +21,7 @@ pub struct Snapshot {
     pub free_now: u64,
     pub notice: Option<String>,
     pub dialog: Option<DialogView>,
+    pub status: StatusView,
     pub explorer: ExplorerView,
     /// Only on one of the four list pages.
     pub list: Option<ListView>,
@@ -63,6 +64,44 @@ pub struct HeldItemView {
     pub size: u64,
     pub disk: u64,
     pub deleted_at: u64,
+}
+
+/// What is going on behind the page.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct StatusView {
+    pub scanning: bool,
+    /// Files counted by the scan so far.
+    pub files: u64,
+    pub tools: Option<WorkView>,
+    pub apps: Option<WorkView>,
+    pub building: Option<WorkView>,
+    pub fda_missing: bool,
+    /// Set when the scan root is not the home folder.
+    pub root_note: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct WorkView {
+    pub phase: String,
+    pub done: usize,
+    /// 0 when the number of steps is not known.
+    pub total: usize,
+}
+
+impl WorkView {
+    pub(super) fn of(work: &crate::bg::Work, fallback: &str) -> WorkView {
+        let s = work.snapshot();
+        let phase = if s.phase.is_empty() {
+            fallback
+        } else {
+            &s.phase
+        };
+        WorkView {
+            phase: clean_text(phase),
+            done: s.done.min(s.total),
+            total: s.total,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]

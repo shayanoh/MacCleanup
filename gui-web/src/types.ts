@@ -121,6 +121,22 @@ export interface HeldItemView {
   deleted_at: number;
 }
 
+export interface WorkView {
+  phase: string;
+  done: number;
+  total: number;
+}
+
+export interface StatusView {
+  scanning: boolean;
+  files: number;
+  tools: WorkView | null;
+  apps: WorkView | null;
+  building: WorkView | null;
+  fda_missing: boolean;
+  root_note: string | null;
+}
+
 export interface ListView {
   sort: SortKey;
   reversed: boolean;
@@ -131,6 +147,7 @@ export interface ListView {
   shown: number;
   lines: LineView[];
   more: number;
+  empty: string | null;
 }
 
 export type LineView =
@@ -188,6 +205,7 @@ export interface Snapshot {
   free_now: number;
   notice: string | null;
   dialog: DialogView | null;
+  status: StatusView;
   explorer: ExplorerView;
   /** Only on one of the four list pages. */
   list: ListView | null;
@@ -207,6 +225,7 @@ export type Command =
   | { type: "toggle_mark"; page: PageName; id: string }
   | { type: "set_fold"; id: string; open: boolean }
   | { type: "fold_all"; open: boolean }
+  | { type: "rescan"; all: boolean }
   | { type: "commands_shown"; dialog: number }
   | { type: "to_irreversible"; dialog: number }
   | { type: "confirm"; dialog: number }
