@@ -6,7 +6,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Added
 
-- Desktop app: the Caches & Projects page, with marking, folds, sort, filter and progress.
+- Desktop app: the Caches & Projects page, with marking, folds, sort, filter, progress, a graph of the groups, details of a row and the folders sharing its data, and Show in Explorer.
 - Desktop app: Rescan buttons, and a warning when Full Disk Access is missing.
 - An experimental desktop app, `maccleanup-gui`, built from source with `--features gui`: the Explorer with a nested treemap (or bars), marking, sort and filter, an inspector, the review and delete dialogs, and a To Be Deleted page, in a night and a day theme, with animated moves between folders (the boxes inside a folder open out into its page, and close again on the way up). Steps that cannot be undone are confirmed in a macOS alert. The other pages are only in the terminal app so far; releases still ship the terminal app only.
 

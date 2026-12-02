@@ -1523,3 +1523,31 @@ button:not(:disabled),
   font-style: normal;
   font-weight: 600;
 }
+.graph {
+  margin-bottom: 14px;
+}
+.map.groups .tile {
+  transition: none;
+}
+.holders {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  font-size: 12.5px;
+}
+.holders li {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--muted);
+}
+.holders li span:first-child {
+  overflow-wrap: anywhere;
+}
+.inspector .in {
+  max-height: 100vh;
+  overflow-y: auto;
+}
+.inspector code {
+  overflow-wrap: anywhere;
+}

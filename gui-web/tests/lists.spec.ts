@@ -9,6 +9,7 @@ import {
   test,
 } from "./app";
 import type { Page } from "@playwright/test";
+import type { DetailView } from "../src/types";
 
 const row = (page: Page, name: string) =>
   page.locator(`.row.item[data-name="${name}"]`);
@@ -231,4 +232,161 @@ test("markup in a list name stays text", async ({ page }) => {
   await open(page, listSnap({ lines: [rowLine("r1", evil, { regen: evil })] }));
   await expect(page.locator(".row.item")).toContainText(evil);
   expect(await page.evaluate(() => window.__pwned)).toBeUndefined();
+});
+
+const detail = (patch: Partial<DetailView> = {}): DetailView => ({
+  id: "r1",
+  name: "node_modules",
+  path: "/Users/demo/dev/web/node_modules",
+  safety: "safe",
+  regen: "the next install",
+  note: "linked from two apps",
+  command: null,
+  program: null,
+  mark: "unmarked",
+  locked: null,
+  space: {
+    kind: "measured",
+    frees_now: 1000,
+    snapshots: 2000,
+    shared_outside: 3000,
+    shared_inside: 4000,
+    saved: 5000,
+  },
+  set_frees: 7000,
+  any_marked: true,
+  holders: [{ path: "~/dev/old/node_modules", disk: 9000, mark: "unmarked" }],
+  can_relate: true,
+  ...patch,
+});
+
+const panel = (page: Page) =>
+  page.getByRole("complementary", { name: "Details" });
+
+test("clicking a row asks for its details and clicking again drops them", async ({
+  page,
+}) => {
+  await open(page);
+  await row(page, "node_modules").click();
+  await row(page, "node_modules").click();
+  expect(await sent(page)).toEqual([
+    { type: "inspect", id: "r1" },
+    { type: "inspect", id: null },
+  ]);
+});
+
+test("the inspector shows the details and acts on the row", async ({
+  page,
+}) => {
+  await open(page, listSnap({ detail: detail() }));
+  const p = panel(page);
+  await expect(p).toContainText("comes back: the next install");
+  await expect(p).toContainText("linked from two apps");
+  await expect(p).toContainText("frees now 1.0 KB");
+  await expect(p).toContainText("held by snapshots 2.0 KB");
+  await expect(p).toContainText("shared with other places 3.0 KB (stays)");
+  await expect(p).toContainText("with everything you marked: frees 7.0 KB");
+  await expect(p).toContainText("also holds this data (1 not marked)");
+  await expect(p).toContainText("~/dev/old/node_modules");
+  await p.getByRole("button", { name: "Mark related" }).click();
+  await p.getByRole("button", { name: "Mark for cleanup" }).click();
+  await p.getByRole("button", { name: "Show in Explorer" }).click();
+  expect(await sent(page)).toEqual([
+    { type: "mark_related", id: "r1" },
+    { type: "toggle_mark", page: "caches", id: "r1" },
+    { type: "show_in_explorer", id: "r1" },
+  ]);
+});
+
+test("a command row's details say what runs it; no related button elsewhere", async ({
+  page,
+}) => {
+  await open(
+    page,
+    listSnap({
+      detail: detail({
+        command: "pnpm store prune",
+        program: "/opt/pnpm",
+        space: { kind: "outside", disk: 6000 },
+        can_relate: false,
+        locked: "it is running",
+      }),
+    }),
+  );
+  const p = panel(page);
+  await expect(p).toContainText("cleaned with: pnpm store prune");
+  await expect(p).toContainText("via /opt/pnpm");
+  await expect(p).toContainText("outside the scan");
+  await expect(p).toContainText("it is running");
+  await expect(p.getByRole("button", { name: "Mark related" })).toHaveCount(0);
+  await expect(
+    p.getByRole("button", { name: "Mark for cleanup" }),
+  ).toBeDisabled();
+});
+
+test("a selected header says what marking it does", async ({ page }) => {
+  await open(page);
+  await page.locator('.row.band[data-name="PROJECTS"] .said').click();
+  await expect(panel(page)).toContainText(
+    "Marking this marks every folder in this section",
+  );
+  await group(page, "~/dev/web").click();
+  await expect(panel(page)).toContainText(
+    "Marking this marks every folder here",
+  );
+});
+
+const tiles = [
+  {
+    id: "g1",
+    label: "web",
+    size: 4000,
+    disk: 6000,
+    frees: 5000,
+    weight: 6000,
+    safety: "safe" as const,
+    marked: false,
+    selected: false,
+  },
+  {
+    id: "g2",
+    label: "old",
+    size: 2000,
+    disk: 3000,
+    frees: null,
+    weight: 3000,
+    safety: "caution" as const,
+    marked: true,
+    selected: false,
+  },
+];
+
+test("the graph shows the groups and is linked to their headers", async ({
+  page,
+}) => {
+  await open(page, listSnap({ graph: tiles }));
+  const tile = page.locator('.tile[data-name="web"]');
+  await expect(page.locator('.tile[data-name="old"]')).toHaveClass(/marked/);
+  await group(page, "~/dev/web").hover();
+  await expect(tile).toHaveClass(/hov/);
+  await tile.click();
+  await expect(group(page, "~/dev/web")).toHaveClass(/sel/);
+  expect(await sent(page)).toEqual([{ type: "inspect", id: "g1" }]);
+  await page.getByRole("button", { name: "Bars" }).click();
+  await expect(page.locator('.bar-row[data-name="web"]')).toHaveClass(/sel/);
+});
+
+test("the Explorer selects the row asked for, once", async ({ page }) => {
+  await page.goto("/");
+  const base = snap().explorer;
+  const asked = snap({
+    explorer: { ...base, focus: { key: "notes.txt", seq: 1 } },
+  });
+  await push(page, asked);
+  const notes = page.locator('.row[data-name="notes.txt"]');
+  await expect(notes).toHaveClass(/sel/);
+  await page.getByRole("button", { name: "Details of .cargo" }).click();
+  await push(page, { ...asked, seq: 3 });
+  await expect(page.locator('.row[data-name=".cargo"]')).toHaveClass(/sel/);
+  await expect(notes).not.toHaveClass(/sel/);
 });

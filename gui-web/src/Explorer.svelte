@@ -106,6 +106,19 @@
     filter = "";
   });
 
+  // A row another page asked for: selected once, then the user's again. This
+  // comes after the effect above, which clears the selection of a new folder.
+  let focused = 0;
+  $effect(() => {
+    const focus = view.focus;
+    if (!focus || focus.seq === focused) return;
+    focused = focus.seq;
+    selected = focus.key;
+    void tick().then(() =>
+      listStage?.querySelector(".row.sel")?.scrollIntoView({ block: "center" }),
+    );
+  });
+
   function typed() {
     clearTimeout(timer);
     timer = setTimeout(() => send({ type: "set_filter", text: filter }), 150);

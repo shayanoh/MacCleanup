@@ -1,7 +1,9 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { count, date, humanSize, maybeSize } from "./format";
+  import GroupMap from "./GroupMap.svelte";
   import Icon from "./Icon.svelte";
+  import ListInspector from "./ListInspector.svelte";
   import Marked from "./Marked.svelte";
   import Tray from "./Tray.svelte";
   import Warnings from "./Warnings.svelte";
@@ -55,6 +57,9 @@
 
   // Selection is the page's own; the details are whatever the bridge sends.
   let selected = $state<string | null>(null);
+  let pointed = $state<string | null>(null);
+  let graph = $state<"treemap" | "bars">("treemap");
+  let chosen = $derived(list.lines.find((x) => x.id === selected) ?? null);
   let filter = $state("");
   let timer: ReturnType<typeof setTimeout> | undefined;
   let table = $state<HTMLElement>();
@@ -86,6 +91,14 @@
   function select(line: LineView) {
     selected = selected === line.id ? null : line.id;
     void send({ type: "inspect", id: selected });
+  }
+  /** A box of the graph: select its header and bring it into view. */
+  function pick(id: string) {
+    selected = id;
+    table
+      ?.querySelector(`[data-id="${CSS.escape(id)}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+    void send({ type: "inspect", id });
   }
   function click(line: LineView, event: MouseEvent) {
     if (event.metaKey) return mark(line);
@@ -153,6 +166,20 @@
           oninput={typed}
         />
       </label>
+      <div class="seg" role="group" aria-label="Graph">
+        <button
+          aria-pressed={graph === "treemap"}
+          onclick={() => (graph = "treemap")}
+        >
+          Treemap
+        </button>
+        <button
+          aria-pressed={graph === "bars"}
+          onclick={() => (graph = "bars")}
+        >
+          Bars
+        </button>
+      </div>
     </div>
   </div>
 
@@ -180,6 +207,19 @@
       <span><b>{humanSize(list.disk)}</b>on disk</span>
       {#if list.filter}<span>{list.shown} shown of {list.items}</span>{/if}
     </div>
+
+    {#if list.graph.length}
+      <div class="graph">
+        <GroupMap
+          groups={list.graph}
+          kind={graph}
+          {selected}
+          hovered={pointed}
+          onhover={(id) => (pointed = id)}
+          onpick={pick}
+        />
+      </div>
+    {/if}
 
     <div class="list" role="table" aria-label="List" bind:this={table}>
       <div class="row head" role="row">
@@ -240,6 +280,7 @@
               <div
                 class="row ghead"
                 class:sel={selected === g.id}
+                class:hov={pointed === g.id}
                 class:dim={g.apple || g.running}
                 role="row"
                 tabindex="0"
@@ -248,6 +289,8 @@
                 data-name={g.title}
                 onclick={(e) => click(g, e)}
                 onkeydown={(e) => key(e, g)}
+                onmouseenter={() => (pointed = g.id)}
+                onmouseleave={() => (pointed = null)}
               >
                 <input
                   class="chk"
@@ -373,4 +416,4 @@
   <Tray {snapshot} {send} />
 </section>
 
-<aside class="inspector" aria-label="Details"></aside>
+<ListInspector {list} line={chosen} page={snapshot.screen} {send} />
