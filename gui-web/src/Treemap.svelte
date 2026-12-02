@@ -7,6 +7,7 @@
   let {
     rows,
     gliding,
+    moving,
     selected,
     hovered,
     onhover,
@@ -16,6 +17,8 @@
     rows: RowView[];
     /** Sizes are still coming in: boxes glide to them. */
     gliding: boolean;
+    /** A change of folder is being played: nothing may cover it. */
+    moving: boolean;
     selected: string | null;
     hovered: string | null;
     onhover: (key: string | null) => void;
@@ -121,7 +124,7 @@
 </div>
 
 <!-- A box that went away under the pointer says nothing more. -->
-{#if tip && rows.some((r) => r.key === tip?.row.key)}
+{#if !moving && tip && rows.some((r) => r.key === tip?.row.key)}
   <div
     class="tip on"
     style:left="{Math.min(tip.x + 14, window.innerWidth - 280)}px"

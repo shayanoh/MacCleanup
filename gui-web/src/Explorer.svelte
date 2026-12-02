@@ -42,6 +42,7 @@
   let shown = "";
   let arrived = -Infinity;
   let moves = 0;
+  let moving = $state(false);
   const frame = () => new Promise((done) => requestAnimationFrame(done));
   // Before the page redraws for another folder, copy what is there now.
   $effect.pre(() => {
@@ -61,6 +62,7 @@
 
   async function animate(step: Move) {
     const turn = ++moves;
+    moving = true;
     const parts = [mapStage, listStage].map((stage) => {
       const live = stage?.firstElementChild as HTMLElement | null;
       if (!stage || !live) return null;
@@ -75,15 +77,18 @@
     const [map, list] = parts;
     const bars = map?.live.classList.contains("bars");
     // Sliding starts at once: a longer new list would show below the old one.
-    if (list) slide(list.stage, list.old, list.live, step.into);
-    if (map && bars) slide(map.stage, map.old, map.live, step.into);
+    const done: Promise<void>[] = [];
+    if (list) done.push(slide(list.stage, list.old, list.live, step.into));
+    if (map && bars) done.push(slide(map.stage, map.old, map.live, step.into));
     // The map hears of a new width a frame late.
     await frame();
     await frame();
     if (turn !== moves) return;
     app?.classList.remove("still");
     if (map && !bars && map.live.isConnected)
-      morph(map.stage, map.old, map.tiles, map.live, step);
+      done.push(morph(map.stage, map.old, map.tiles, map.live, step));
+    await Promise.all(done);
+    if (turn === moves) moving = false;
   }
 
   let filter = $state("");
@@ -233,6 +238,7 @@
         <Treemap
           {rows}
           gliding={view.scanning}
+          {moving}
           {selected}
           {hovered}
           onhover={(n) => (hovered = n)}

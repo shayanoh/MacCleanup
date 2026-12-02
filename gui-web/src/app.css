@@ -1181,6 +1181,13 @@ button {
 .kid.tiny span {
   display: none;
 }
+/* Padding is a floor on a box's size: with it, the smallest boxes grew past
+   their slots and lay on top of each other. They show no text anyway. */
+.tile.tiny,
+.kid.tiny {
+  padding: 0;
+  border-radius: 3px;
+}
 .tile.marked .kid {
   opacity: 0.5;
 }

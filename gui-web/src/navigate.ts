@@ -103,12 +103,17 @@ export function cover(stage: HTMLElement, old: HTMLElement) {
   stage.style.minHeight = `${old.offsetHeight}px`;
 }
 
-function finish(stage: HTMLElement, top: HTMLElement, motions: Animation[]) {
+/** Settles when the motion is over, or was cut short by another. */
+function finish(
+  stage: HTMLElement,
+  top: HTMLElement,
+  motions: Animation[],
+): Promise<void> {
   const done = () => {
     top.remove();
     if (!stage.querySelector(":scope > .ghost")) stage.style.minHeight = "";
   };
-  Promise.all(motions.map((m) => m.finished)).then(done, done);
+  return Promise.all(motions.map((m) => m.finished)).then(done, done);
 }
 
 /** The new list comes from the right going in, from the left going up. */
@@ -117,9 +122,9 @@ export function slide(
   old: HTMLElement,
   live: HTMLElement,
   into: boolean,
-) {
+): Promise<void> {
   const side = into ? 1 : -1;
-  finish(stage, old, [
+  return finish(stage, old, [
     old.animate(
       [
         { transform: "none", opacity: 1 },
@@ -171,7 +176,7 @@ export function morph(
   before: Tile[],
   live: HTMLElement,
   { into, child }: Move,
-) {
+): Promise<void> {
   const after = readMap(live);
   const map = { x: 0, y: 0, w: live.clientWidth, h: live.clientHeight };
   if (!map.w || !map.h) return finish(stage, old, []);
@@ -262,5 +267,5 @@ export function morph(
 
   stage.append(scene);
   old.remove();
-  finish(stage, scene, motions);
+  return finish(stage, scene, motions);
 }
