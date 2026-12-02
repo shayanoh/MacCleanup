@@ -622,6 +622,8 @@ test("narrow with details open: the progress takes the totals' place", async ({
   await open(page, dockerSnap({ detail: detail() }));
   const words = page.locator(".stats").getByText("in use inside Docker");
   await expect(words).toBeInViewport({ ratio: 1 });
+  // A web font arriving later would move things on its own.
+  await page.evaluate(() => document.fonts.ready);
   const before = await top(page, ".headbar");
   const reading = { phase: "reading image layers", done: 12, total: 400 };
   await push(

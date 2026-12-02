@@ -6,6 +6,7 @@
 mod browse;
 mod dialogs;
 mod docker;
+mod home;
 mod lists;
 mod snapshot;
 
@@ -35,6 +36,7 @@ pub use docker::{
     DockerBandView, DockerDetailView, DockerLineView, DockerPageView, DockerStatusView,
     DockerTabView, DockerTotalsView, FreesView, StripView, TextLineView,
 };
+pub use home::{HomeFolderView, HomeView, ReminderView};
 pub use lists::{
     DetailView, GraphGroupView, HolderView, LINE_CAP, LineView, ListView, SpaceViewOut,
 };
@@ -132,6 +134,10 @@ pub enum Command {
     ShowInExplorer {
         id: String,
     },
+    /// Open the Explorer inside one of Home's folders.
+    OpenHomeFolder {
+        id: String,
+    },
     /// Scan again: everything, or (in the Explorer) the folder shown.
     Rescan {
         all: bool,
@@ -201,6 +207,9 @@ impl SortKey {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum PageName {
+    Home,
+    #[serde(rename = "time_machine")]
+    TimeMachine,
     Explorer,
     Tobedeleted,
     Caches,
@@ -213,6 +222,8 @@ pub enum PageName {
 impl PageName {
     fn name(self) -> &'static str {
         match self {
+            PageName::Home => "home",
+            PageName::TimeMachine => "time_machine",
             PageName::Explorer => PAGE,
             PageName::Tobedeleted => HELD_PAGE,
             PageName::Caches => "caches",
@@ -225,6 +236,8 @@ impl PageName {
 
     fn screen(self) -> Screen {
         match self {
+            PageName::Home => Screen::Home,
+            PageName::TimeMachine => Screen::Snapshots,
             PageName::Explorer => Screen::Explorer,
             PageName::Tobedeleted => Screen::Holding,
             PageName::Caches => Screen::Targets,
@@ -238,7 +251,11 @@ impl PageName {
     /// The sections this page lists, if it is a list page.
     fn list(self) -> Option<Page> {
         match self {
-            PageName::Explorer | PageName::Tobedeleted | PageName::Docker => None,
+            PageName::Home
+            | PageName::TimeMachine
+            | PageName::Explorer
+            | PageName::Tobedeleted
+            | PageName::Docker => None,
             PageName::Caches => Some(Page::Caches),
             PageName::Runtimes => Some(Page::Runtimes),
             PageName::Uninstall => Some(Page::Uninstall),
@@ -311,6 +328,8 @@ pub struct Bridge {
     fda_missing: bool,
     /// The list lines the last snapshot named.
     line_table: HashMap<String, LineKey>,
+    /// The folders Home last listed: all a Home folder id can name.
+    home_table: Vec<PathBuf>,
     /// The paths the last snapshot listed: all a row id can name.
     table: Vec<PathBuf>,
     seq: u64,
@@ -354,6 +373,7 @@ impl Bridge {
             fda_missing: false,
             line_table: HashMap::new(),
             table: Vec::new(),
+            home_table: Vec::new(),
             seq: 0,
             last_json: None,
             rows: Vec::new(),
@@ -411,8 +431,12 @@ impl Bridge {
         let focus = self.focus_view();
         let docker = self.docker_view();
         let browse = self.browse_view();
+        let home = self.home_view();
         // Only the Explorer lists a folder: nothing is read or sent elsewhere.
-        let no_folder = list.is_some() || docker.is_some() || browse.is_some();
+        let no_folder = list.is_some()
+            || docker.is_some()
+            || browse.is_some()
+            || matches!(self.page, PageName::Home | PageName::TimeMachine);
         if !no_folder {
             self.refresh_rows();
         }
@@ -471,6 +495,7 @@ impl Bridge {
             list,
             docker,
             browse,
+            home,
             tray: self.tray_view(),
             gauge: GaugeView {
                 total: self.disk_total,
@@ -493,6 +518,7 @@ impl Bridge {
             }
             (self.filter, self.inspected) = self.places.remove(page.name()).unwrap_or_default();
             self.line_table.clear();
+            self.home_table.clear();
             self.docker.forget_ids();
             self.back = None;
         }
@@ -549,7 +575,7 @@ impl Bridge {
             self.session.notice = Some("A scan is still running. Wait for it to finish.".into());
             return;
         }
-        if all || self.page.list().is_some() || self.stack.len() == 1 {
+        if all || self.page != PageName::Explorer || self.stack.len() == 1 {
             let Some(root) = self.session.rescan_everything() else {
                 return;
             };
@@ -950,6 +976,7 @@ impl Bridge {
             }
             Command::MarkRelated { id } => self.mark_related(&id),
             Command::ShowInExplorer { id } => self.show_in_explorer(&id),
+            Command::OpenHomeFolder { id } => self.open_home_folder(&id),
             Command::Rescan { all } => {
                 self.rescan(all);
                 Ok(())

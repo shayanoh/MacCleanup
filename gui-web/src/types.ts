@@ -12,6 +12,8 @@ export type SortKey =
   | "last_used"
   | "created";
 export type PageName =
+  | "home"
+  | "time_machine"
   | "explorer"
   | "tobedeleted"
   | "caches"
@@ -54,6 +56,33 @@ export interface ExplorerView {
   /** A row another page asked to select; apply once per `seq`. */
   focus: { key: string; seq: number } | null;
   back: PageName | null;
+}
+
+export interface HomeView {
+  /** The whole volume; 0 when unknown. */
+  total: number;
+  free: number;
+  /** The scan root's part of the used space. */
+  yours: number;
+  yours_label: string;
+  /** The part of `yours` that local snapshots also hold. */
+  also: number;
+  other: number;
+  scanning: boolean;
+  files: number;
+  bytes: number;
+  disk: number;
+  /** Folders the scan could not read. */
+  denied: number;
+  folders: {
+    id: string;
+    name: string;
+    size: number;
+    disk: number;
+    /** Of the biggest folder's on-disk size, 0 to 1. */
+    share: number;
+  }[];
+  reminders: { page: PageName; text: string }[];
 }
 
 export interface ReviewView {
@@ -404,6 +433,8 @@ export interface Snapshot {
   docker: DockerPageView | null;
   /** The Docker page's file browser, in place of `docker` while open. */
   browse: BrowseView | null;
+  /** Only on Home. */
+  home: HomeView | null;
   tray: {
     marked: number;
     frees: number | null;
@@ -435,6 +466,7 @@ export type Command =
   | { type: "inspect"; id: string | null }
   | { type: "mark_related"; id: string }
   | { type: "show_in_explorer"; id: string }
+  | { type: "open_home_folder"; id: string }
   | { type: "commands_shown"; dialog: number }
   | { type: "to_irreversible"; dialog: number }
   | { type: "confirm"; dialog: number }

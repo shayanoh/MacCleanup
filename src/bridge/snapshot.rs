@@ -8,6 +8,7 @@ use serde::Serialize;
 use super::browse::BrowseView;
 use super::dialogs::DialogView;
 use super::docker::DockerPageView;
+use super::home::HomeView;
 use super::lists::ListView;
 use crate::session::MarkState;
 
@@ -16,7 +17,8 @@ use crate::session::MarkState;
 pub struct Snapshot {
     /// Counts snapshots that differ from the one before.
     pub seq: u64,
-    /// The page shown: `"explorer"`, `"tobedeleted"` or a list page.
+    /// The page shown: `"home"`, `"explorer"`, `"tobedeleted"`,
+    /// `"time_machine"`, `"docker"` or a list page.
     pub screen: &'static str,
     /// False with `--no-animation`.
     pub animate: bool,
@@ -31,6 +33,8 @@ pub struct Snapshot {
     pub docker: Option<DockerPageView>,
     /// The Docker page's file browser, in place of `docker` while open.
     pub browse: Option<BrowseView>,
+    /// Only on Home.
+    pub home: Option<HomeView>,
     pub tray: TrayView,
     pub gauge: GaugeView,
     pub held: HeldView,

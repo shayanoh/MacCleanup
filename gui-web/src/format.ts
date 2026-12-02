@@ -50,6 +50,8 @@ export function parts(
 }
 
 export const pageTitles: Record<PageName, string> = {
+  home: "Home",
+  time_machine: "Time Machine",
   explorer: "Explorer",
   tobedeleted: "To Be Deleted",
   caches: "Caches & Projects",

@@ -77,6 +77,7 @@ export const sample: Snapshot = {
   list: null,
   docker: null,
   browse: null,
+  home: null,
   tray: {
     marked: 0,
     frees: 0,
