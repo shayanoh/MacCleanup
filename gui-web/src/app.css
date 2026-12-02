@@ -841,6 +841,8 @@ button {
   transition: transform 0.42s cubic-bezier(0.2, 1.1, 0.3, 1);
   z-index: 10;
   white-space: nowrap;
+  width: max-content;
+  max-width: calc(100% - 32px);
 }
 .tray.on {
   transform: translate(-50%, 0);
@@ -864,6 +866,12 @@ button {
   color: var(--muted);
   border-left: 1px solid var(--line);
   padding-left: 18px;
+  /* a longer line of marks wraps instead of pushing the tray off screen */
+  min-width: 0;
+  white-space: normal;
+}
+.tray .btn {
+  flex: none;
 }
 
 /* ---------- review dialog ---------- */
@@ -1087,12 +1095,12 @@ button {
 }
 
 @media (max-width: 1120px) {
-  .tray .what {
+  .tray .what:not(.keep) {
     display: none;
   }
 }
 @media (max-width: 990px) {
-  .tray .from {
+  .tray .from:not(.keep) {
     display: none;
   }
 }

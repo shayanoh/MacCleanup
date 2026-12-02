@@ -3,9 +3,10 @@
 use serde::Serialize;
 
 use super::snapshot::{clean_name, clean_text};
+use crate::docker::analysis::TRIM_ITEM;
 use crate::jobs::Phase;
 use crate::safety::Safety;
-use crate::session::{Dialog, ForeverTarget, Review, Session};
+use crate::session::{Dialog, ForeverTarget, Review, Session, is_docker_id};
 
 /// Review rows sent; a longer review says how many more there are.
 // shortcut: the rest cannot be scrolled to in the page; window them if
@@ -53,6 +54,8 @@ pub enum DialogBody {
         first_failure: Option<String>,
         commands: Vec<OutcomeView>,
         can_retry: bool,
+        /// `Docker.raw` on the Mac before and after Docker commands.
+        vm_disk: Option<(u64, u64)>,
     },
     Notice {
         text: String,
@@ -82,6 +85,34 @@ pub struct ReviewView {
     pub problems: Vec<String>,
     /// The session has been told the last command was drawn.
     pub commands_shown: bool,
+    /// Only when the review holds Docker commands.
+    pub docker: Option<DockerFigureView>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct DockerFigureView {
+    /// What the removals free inside Docker, and how many there are.
+    pub frees: Option<u64>,
+    pub items: usize,
+    /// The most the VM-disk trim can give back to the Mac.
+    pub trim: Option<u64>,
+    /// Nothing but Docker commands is reviewed.
+    pub only: bool,
+}
+
+fn docker_figure(r: &Review, session: &Session) -> Option<DockerFigureView> {
+    let docker = |c: &&crate::session::ReviewCommand| is_docker_id(&c.id);
+    r.commands.iter().find(docker)?;
+    let tray = session.docker_marked();
+    let items = tray.iter().filter(|id| *id != TRIM_ITEM).count();
+    Some(DockerFigureView {
+        frees: session.docker_frees(),
+        items,
+        trim: (r.commands.iter())
+            .find(|c| c.id == TRIM_ITEM)
+            .map(|c| c.up_to),
+        only: r.items.is_empty() && r.commands.iter().all(|c| docker(&c)),
+    })
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -155,6 +186,7 @@ fn review_view(r: &Review, session: &Session) -> ReviewView {
         free_now: session.free_now,
         problems: r.problems.iter().map(|p| clean_text(p)).collect(),
         commands_shown: session.commands_shown,
+        docker: docker_figure(r, session),
     }
 }
 
@@ -215,6 +247,7 @@ pub(super) fn dialog_view(dialog: &Dialog, session: &Session) -> DialogView {
                 })
                 .collect(),
             can_retry: !f.retry.is_empty(),
+            vm_disk: f.vm_disk,
         },
         Dialog::Notice(text) => DialogBody::Notice {
             text: clean_text(text),

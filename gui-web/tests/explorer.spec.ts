@@ -1,4 +1,4 @@
-import { expect, push, sent, snap, test } from "./app";
+import { expect, push, sent, snap, test, tray } from "./app";
 
 declare global {
   interface Window {
@@ -126,14 +126,11 @@ test("the tray shows what you get back and opens the review", async ({
   page,
 }) => {
   await page.goto("/");
-  await push(
-    page,
-    snap({ tray: { marked: 2, frees: 30_000_000_000, up_to: 0 } }),
-  );
-  const tray = page.getByRole("region", { name: "Selection" });
-  await expect(tray).toContainText("+30.0 GB");
-  await expect(tray).toContainText("becomes 150 GB");
-  await tray.getByRole("button", { name: "Review" }).click();
+  await push(page, snap({ tray: tray({ marked: 2, frees: 30_000_000_000 }) }));
+  const region = page.getByRole("region", { name: "Selection" });
+  await expect(region).toContainText("+30.0 GB");
+  await expect(region).toContainText("becomes 150 GB");
+  await region.getByRole("button", { name: "Review" }).click();
   expect(await sent(page)).toEqual([{ type: "open_review" }]);
 });
 

@@ -77,7 +77,14 @@ export const sample: Snapshot = {
   list: null,
   docker: null,
   browse: null,
-  tray: { marked: 0, frees: 0, up_to: 0 },
+  tray: {
+    marked: 0,
+    frees: 0,
+    up_to: 0,
+    docker: 0,
+    docker_frees: null,
+    trim: null,
+  },
   gauge: {
     total: 494_000_000_000,
     free_now: 120_000_000_000,

@@ -27,6 +27,9 @@
     !!review && review.commands.length > 0 && !review.commands_shown,
   );
 
+  /** Docker would refuse part of it: nothing to confirm until it is fixed. */
+  let blocked = $derived(!!review && review.problems.length > 0);
+
   // Tell the app once the last command has been on screen.
   async function look() {
     await tick();
@@ -96,18 +99,39 @@
       </header>
       <div class="body" bind:this={body} onscroll={look}>
         <div class="recap">
-          <div class="gain">
-            <b>+{maybeSize(review.frees)}</b><small>free after cleaning</small>
-          </div>
-          <div><b>{humanSize(review.disk)}</b><small>on disk</small></div>
-          <div>
-            <b>{review.items.length + review.more}</b>
-            <small>
-              {review.items.length + review.more === 1
-                ? "folder or file"
-                : "folders and files"}
-            </small>
-          </div>
+          {#if !review.docker?.only}
+            <div class="gain">
+              <b>+{maybeSize(review.frees)}</b><small>
+                free after cleaning
+              </small>
+            </div>
+            <div><b>{humanSize(review.disk)}</b><small>on disk</small></div>
+            <div>
+              <b>{review.items.length + review.more}</b>
+              <small>
+                {review.items.length + review.more === 1
+                  ? "folder or file"
+                  : "folders and files"}
+              </small>
+            </div>
+          {/if}
+          {#if review.docker?.items}
+            <div class:gain={review.docker.only}>
+              <b>{maybeSize(review.docker.frees)}</b>
+              <small>freed inside Docker</small>
+            </div>
+            <div>
+              <b>{review.docker.items}</b>
+              <small>
+                {review.docker.items === 1 ? "Docker item" : "Docker items"}
+              </small>
+            </div>
+          {:else if review.docker?.only}
+            <div class="gain">
+              <b>≤ {humanSize(review.docker.trim ?? 0)}</b>
+              <small>back to the Mac, at most</small>
+            </div>
+          {/if}
         </div>
         {#each review.problems as problem, i (i)}
           <p class="warnline">{problem}</p>
@@ -140,9 +164,11 @@
         <span class="hint" role="status">
           {waiting
             ? "Waiting for your answer"
-            : unseen
-              ? "Scroll to the last command to continue"
-              : ""}
+            : blocked
+              ? "Cancel, then mark the containers it needs"
+              : unseen
+                ? "Scroll to the last command to continue"
+                : ""}
         </span>
         {#if review.kind === "review"}
           {#if review.commands.some((c) => c.can_force)}
@@ -154,7 +180,7 @@
           {/if}
           <button
             class="btn danger"
-            disabled={unseen || waiting}
+            disabled={blocked || unseen || waiting}
             onclick={act({ type: "to_irreversible", dialog: dialog.id })}
           >
             Delete for good…
@@ -169,7 +195,7 @@
         </button>
         <button
           class="btn {review.kind === 'review' ? 'primary' : 'danger'}"
-          disabled={unseen || waiting}
+          disabled={blocked || unseen || waiting}
           onclick={confirm}
         >
           {review.kind === "irreversible"
@@ -250,6 +276,13 @@
             <b>{humanSize(dialog.free_after)}</b><small>free now</small>
           </div>
         </div>
+        {#if dialog.vm_disk}
+          <p class="sub">
+            Docker.raw on this Mac: {humanSize(dialog.vm_disk[0])} before, {humanSize(
+              dialog.vm_disk[1],
+            )} after
+          </p>
+        {/if}
         {#if dialog.failures}
           <p class="warnline">
             {count(dialog.failures, "item")} could not be moved. {dialog.first_failure ??

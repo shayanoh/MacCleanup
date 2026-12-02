@@ -57,6 +57,13 @@ export interface ExplorerView {
 }
 
 export interface ReviewView {
+  /** Only when the review holds Docker commands. */
+  docker: {
+    frees: number | null;
+    items: number;
+    trim: number | null;
+    only: boolean;
+  } | null;
   items: {
     path: string;
     size: number;
@@ -117,6 +124,8 @@ export type DialogBody =
         note: string;
       }[];
       can_retry: boolean;
+      /** `Docker.raw` on the Mac before and after Docker commands. */
+      vm_disk: [number, number] | null;
     }
   | { kind: "notice"; text: string }
   | { kind: "manual"; reason: string; lines: string[]; copied: boolean }
@@ -395,7 +404,17 @@ export interface Snapshot {
   docker: DockerPageView | null;
   /** The Docker page's file browser, in place of `docker` while open. */
   browse: BrowseView | null;
-  tray: { marked: number; frees: number | null; up_to: number };
+  tray: {
+    marked: number;
+    frees: number | null;
+    up_to: number;
+    /** Marked Docker removals, and what they free inside Docker (never part
+     * of `frees`). */
+    docker: number;
+    docker_frees: number | null;
+    /** The VM-disk trim is marked: the most it can give back to the Mac. */
+    trim: number | null;
+  };
   gauge: {
     total: number;
     free_now: number;

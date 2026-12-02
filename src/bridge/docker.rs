@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use super::dialogs::safety_name;
 use super::lists::{GraphGroupView, LINE_CAP};
-use super::snapshot::{WorkView, clean_text, page_size};
+use super::snapshot::{TrayView, WorkView, clean_text, page_size};
 use super::{Bridge, CommandError, PageName, SortKey};
 use crate::docker::analysis::TRIM_ITEM;
 use crate::docker::describe::{self, Detail, RowFrees};
@@ -433,6 +433,23 @@ impl Bridge {
         }
     }
 
+    /// The selection, with Docker's part apart: space freed inside Docker is
+    /// not space freed on the Mac.
+    pub(super) fn tray_view(&self) -> TrayView {
+        let s = &self.session;
+        let marked = s.docker_marked();
+        let trim = marked.contains(TRIM_ITEM);
+        let docker = marked.len() - usize::from(trim);
+        TrayView {
+            marked: s.marks.len() + s.tool_marks.len(),
+            frees: s.joint_frees(),
+            up_to: s.tools_up_to(),
+            docker,
+            docker_frees: (docker > 0).then(|| s.docker_frees()).flatten(),
+            trim: trim.then(|| s.dock.facts(TRIM_ITEM).map_or(0, |f| f.frees_alone)),
+        }
+    }
+
     fn strip_view(&self) -> Option<StripView> {
         let dock = &self.session.dock;
         let facts = dock.facts(TRIM_ITEM)?;
@@ -593,7 +610,7 @@ pub(super) mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::bridge::{Bridge, Command, CommandError, PageName, SortKey};
+    use crate::bridge::{Bridge, Command, CommandError, DialogBody, Outcome, PageName, SortKey};
     use crate::catalog::command::FakeRunner;
     use crate::docker::analysis::TRIM_ITEM;
     use crate::testutil::session;
@@ -988,6 +1005,108 @@ pub(super) mod tests {
         let why = v.status.error.expect("a reason");
         assert_eq!(v.empty, Some(why));
         assert!(v.status.totals.is_none());
+    }
+
+    fn finish(b: &mut Bridge) -> DialogBody {
+        for _ in 0..4000 {
+            if let Some(d) = b.snapshot().dialog
+                && matches!(d.body, DialogBody::Finish { .. })
+            {
+                return d.body;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the commands did not finish");
+    }
+
+    #[test]
+    fn docker_marks_show_their_own_figure_in_the_tray() {
+        let (_d, mut b) = docker();
+        let v = view(&mut b);
+        let strip = v.strip.clone().unwrap();
+        mark(&mut b, &strip.id).unwrap();
+        let tray = b.snapshot().tray;
+        assert_eq!((tray.docker, tray.docker_frees), (0, None));
+        assert_eq!(tray.trim, Some(strip.up_to));
+        mark(&mut b, &id_of(&v, "old")).unwrap();
+        let tray = b.snapshot().tray;
+        assert_eq!((tray.marked, tray.docker), (2, 1));
+        assert_eq!(tray.docker_frees, b.session.docker_frees());
+        for _ in 0..2000 {
+            if b.snapshot().tray.frees == Some(0) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!(
+            "Docker space was counted as the Mac's: {:?}",
+            b.snapshot().tray
+        );
+    }
+
+    #[test]
+    fn a_docker_only_review_says_what_it_frees_inside_docker() {
+        let (_d, mut b) = docker();
+        let old = id_of(&view(&mut b), "old");
+        mark(&mut b, &old).unwrap();
+        b.handle(Command::OpenReview).unwrap();
+        let Some(DialogBody::Review(r)) = b.snapshot().dialog.map(|d| d.body) else {
+            panic!("no review");
+        };
+        let docker = r.docker.expect("a Docker figure");
+        assert_eq!((docker.items, docker.only), (1, true));
+        assert_eq!(docker.frees, b.session.docker_frees());
+        assert!(docker.trim.is_some() && r.problems.is_empty());
+    }
+
+    #[test]
+    fn a_review_with_a_blocker_asks_nothing() {
+        let (_d, mut b) = docker();
+        let v = view(&mut b);
+        let image = v
+            .lines
+            .iter()
+            .find(|l| l.kind == "image" && !l.refused)
+            .unwrap()
+            .id
+            .clone();
+        mark(&mut b, &image).unwrap();
+        b.handle(Command::OpenReview).unwrap();
+        let d = b.snapshot().dialog.unwrap();
+        let DialogBody::Review(r) = &d.body else {
+            panic!("no review");
+        };
+        assert!(r.problems[0].contains("old"), "{:?}", r.problems);
+        assert!(!r.problems[0].contains("m marks"), "no terminal key");
+        b.handle(Command::CommandsShown { dialog: d.id }).unwrap();
+        for command in [
+            Command::Confirm { dialog: d.id },
+            Command::ToIrreversible { dialog: d.id },
+        ] {
+            let refused = b.handle(command).unwrap_err();
+            assert!(refused.to_string().contains("old"), "{refused}");
+        }
+        assert!(!b.busy());
+    }
+
+    #[test]
+    fn finish_carries_the_vm_disk() {
+        let (_d, mut b) = docker();
+        let old = id_of(&view(&mut b), "old");
+        mark(&mut b, &old).unwrap();
+        b.handle(Command::OpenReview).unwrap();
+        let d = b.snapshot().dialog.unwrap();
+        b.handle(Command::CommandsShown { dialog: d.id }).unwrap();
+        let Outcome::AskNative(asked) = b.handle(Command::Confirm { dialog: d.id }).unwrap() else {
+            panic!("a command needs the native question");
+        };
+        assert!(asked.body.contains("container rm"), "{}", asked.body);
+        b.confirm_after_native(&asked).unwrap();
+        let DialogBody::Finish { vm_disk, .. } = finish(&mut b) else {
+            unreachable!()
+        };
+        let (before, after) = vm_disk.expect("Docker commands ran");
+        assert!(before >= 8192 && after >= 8192);
     }
 
     #[test]

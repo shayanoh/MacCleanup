@@ -44,6 +44,12 @@ pub struct TrayView {
     pub frees: Option<u64>,
     /// What the marked tool commands might add on top (an upper bound).
     pub up_to: u64,
+    /// Marked Docker removals, and what they free inside Docker (never part
+    /// of `frees`).
+    pub docker: usize,
+    pub docker_frees: Option<u64>,
+    /// The VM-disk trim is marked: the most it can give back to the Mac.
+    pub trim: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]

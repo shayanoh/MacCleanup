@@ -21,6 +21,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Fixed
 
+- "Move, then empty now" (`x`) in a review no longer goes ahead when Docker would refuse part of it (an image or volume still held by an unmarked container).
 - An empty Caches & Projects or Runtimes list says it is still looking for installed tools, not that nothing was found.
 - GUI: clicks no longer wait while a scan runs (long lists made the page redraw for longer than the time between updates), and a click on a row that has since moved in the Explorer reaches that row instead of saying it is not in the last list.
 - Each section of the cleanup lists now shows what its own marks free (Runtimes, Uninstall and Leftovers sections used to show one combined figure).

@@ -407,9 +407,10 @@ impl Session {
                         .map_or_else(|| id.clone(), |f| f.name.clone())
                 };
                 format!(
-                    "{} is held by container(s) {} that are not marked (m marks them)",
+                    "{} is held by container(s) {} that are not marked{}",
                     name(&item),
-                    missing.iter().map(name).collect::<Vec<_>>().join(", ")
+                    missing.iter().map(name).collect::<Vec<_>>().join(", "),
+                    self.blocker_hint
                 )
             })
             .collect()
@@ -610,6 +611,37 @@ mod tests {
         assert!(s.tool_marks.contains(TRIM_ITEM));
         s.toggle_docker_item(first);
         assert!(s.tool_marks.is_empty(), "{:?}", s.tool_marks);
+    }
+
+    #[test]
+    fn a_blocked_review_cannot_take_the_delete_for_good_way_round() {
+        let (_dir, _home, mut s) = session(&["a.txt"]);
+        let fake = Arc::new(FakeRunner::new(&["docker"]).answering(&[
+            ("context inspect", fixture!("context_inspect.json")),
+            ("/_ping", "OK"),
+            ("/system/df", fixture!("system_df.json")),
+            ("/containers/json?all=1", fixture!("containers.json")),
+        ]));
+        s.runner = fake.clone();
+        s.reload_docker();
+        for _ in 0..2000 {
+            if s.poll_docker() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        s.toggle_docker_item("image:sha256:bbb2");
+        s.open_review();
+        let id = s.dialog_id;
+        s.report_commands_shown(id);
+        s.to_irreversible(id);
+        assert!(
+            matches!(s.dialog, Some(Dialog::Review(_))),
+            "{:?}",
+            s.dialog
+        );
+        assert!(s.notice.as_deref().unwrap().contains("old"));
+        assert!(fake.calls().is_empty());
     }
 
     #[test]

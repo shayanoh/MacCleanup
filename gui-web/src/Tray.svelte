@@ -4,6 +4,49 @@
 
   let { snapshot, send }: { snapshot: Snapshot; send: Send } = $props();
   let tray = $derived(snapshot.tray);
+  /** Marks that are not Docker's: their figure is the Mac's, and leads. */
+  let mac = $derived(tray.marked - tray.docker - (tray.trim === null ? 0 : 1));
+  let hasDocker = $derived(tray.docker > 0 || tray.trim !== null);
+  let figure = $derived.by(() => {
+    if (mac > 0 || !hasDocker)
+      return {
+        gain: `+${maybeSize(tray.frees)}`,
+        from:
+          tray.frees === null
+            ? "working it out"
+            : `${humanSize(snapshot.free_now)} free becomes ${humanSize(snapshot.free_now + tray.frees)}`,
+      };
+    if (tray.docker > 0)
+      return {
+        gain: maybeSize(tray.docker_frees),
+        from: "freed inside Docker",
+      };
+    return {
+      gain: `≤ ${humanSize(tray.trim ?? 0)}`,
+      from: "back to the Mac, at most",
+    };
+  });
+  let what = $derived.by(() => {
+    const upTo =
+      tray.up_to > 0 ? `, up to ${humanSize(tray.up_to)} by tool commands` : "";
+    if (!hasDocker) return `${count(tray.marked, "item")} marked${upTo}`;
+    const items = count(tray.docker, "Docker item");
+    const trim = tray.trim === null ? "" : "VM disk trim";
+    const parts =
+      mac > 0
+        ? [
+            `${count(mac, "item")} marked${upTo}`,
+            tray.docker > 0 ? items : "",
+            tray.docker > 0
+              ? `${maybeSize(tray.docker_frees)} inside Docker`
+              : "",
+            trim,
+          ]
+        : tray.docker > 0
+          ? [`${items} marked`, trim]
+          : [`${trim} marked`];
+    return parts.filter(Boolean).join(" · ");
+  });
 </script>
 
 <div
@@ -14,18 +57,12 @@
 >
   {#if tray.marked > 0}
     <div class="eq">
-      <span class="gain">+{maybeSize(tray.frees)}</span>
-      <span class="from">
-        {tray.frees === null
-          ? "working it out"
-          : `${humanSize(snapshot.free_now)} free becomes ${humanSize(snapshot.free_now + tray.frees)}`}
-      </span>
+      <span class="gain">{figure.gain}</span>
+      <!-- Docker's words stay in a narrow window: without them the figure
+        would read as space on the Mac. -->
+      <span class="from" class:keep={hasDocker}>{figure.from}</span>
     </div>
-    <span class="what">
-      {count(tray.marked, "item")} marked{tray.up_to > 0
-        ? `, up to ${humanSize(tray.up_to)} by tool commands`
-        : ""}
-    </span>
+    <span class="what" class:keep={hasDocker}>{what}</span>
     <button class="btn primary" onclick={() => send({ type: "open_review" })}>
       Review
     </button>

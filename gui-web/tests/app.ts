@@ -60,6 +60,12 @@ export const review = (
   free_now: 120_000_000_000,
   problems: [],
   commands_shown: false,
+  docker: null,
+  ...patch,
+});
+
+export const tray = (patch: Partial<Snapshot["tray"]> = {}) => ({
+  ...sample.tray,
   ...patch,
 });
 

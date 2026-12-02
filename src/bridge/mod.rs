@@ -28,7 +28,8 @@ use crate::usage::Usage;
 
 pub use browse::{BrowseView, CrumbView, EntryView};
 pub use dialogs::{
-    CommandView, DialogBody, DialogView, OutcomeView, REVIEW_CAP, ReviewItemView, ReviewView,
+    CommandView, DialogBody, DialogView, DockerFigureView, OutcomeView, REVIEW_CAP, ReviewItemView,
+    ReviewView,
 };
 pub use docker::{
     DockerBandView, DockerDetailView, DockerLineView, DockerPageView, DockerStatusView,
@@ -470,11 +471,7 @@ impl Bridge {
             list,
             docker,
             browse,
-            tray: TrayView {
-                marked: self.session.marks.len() + self.session.tool_marks.len(),
-                frees: self.session.joint_frees(),
-                up_to: self.session.tools_up_to(),
-            },
+            tray: self.tray_view(),
             gauge: GaugeView {
                 total: self.disk_total,
                 free_now: self.session.free_now,
@@ -664,6 +661,8 @@ impl Bridge {
         self.session.notice = None;
         if let Command::Confirm { dialog } = command {
             let id = self.dialog_named(dialog)?;
+            // Docker would refuse part of it: do not even ask.
+            self.not_blocked()?;
             if let Some(prompt) = self.native_prompt(id) {
                 return Ok(Outcome::AskNative(prompt));
             }
@@ -694,6 +693,17 @@ impl Bridge {
             Ok(())
         } else {
             Err(self.refused("that needs the commands to be seen first"))
+        }
+    }
+
+    /// Refuses a review that holds something Docker would refuse.
+    fn not_blocked(&self) -> Result<(), CommandError> {
+        match &self.session.dialog {
+            Some(Dialog::Review(r) | Dialog::Irreversible(r)) => match r.problems.first() {
+                Some(why) => Err(CommandError::Refused(snapshot::clean_text(why))),
+                None => Ok(()),
+            },
+            _ => Ok(()),
         }
     }
 
@@ -831,6 +841,7 @@ impl Bridge {
             }
             Command::ToIrreversible { dialog } => {
                 let id = self.dialog_named(dialog)?;
+                self.not_blocked()?;
                 self.session.to_irreversible(id);
                 // Anything but the new question means the session said no
                 // (the review's commands were not seen, or it was no review).

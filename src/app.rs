@@ -327,7 +327,8 @@ impl App {
         glyphs: Glyphs,
         animations: bool,
     ) -> App {
-        let session = Session::new(scanner, Arc::clone(&root), policy, holding, accounting);
+        let mut session = Session::new(scanner, Arc::clone(&root), policy, holding, accounting);
+        session.blocker_hint = " (m marks them)";
         let free_now = session.free_now;
         let total_space = volume::total_space(&root.path).unwrap_or(0);
         let mut app = App {

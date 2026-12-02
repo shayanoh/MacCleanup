@@ -96,6 +96,9 @@ pub struct Session {
     pub(crate) tools_work: Arc<Work>,
     /// What the Docker VM disk file took on the Mac before Docker commands ran.
     pub(crate) docker_vm_before: Option<u64>,
+    /// What a front end adds to a blocker's words: how to mark what is
+    /// missing, in its own terms.
+    pub(crate) blocker_hint: &'static str,
     /// Docker items the running review removes, and (once its commands are
     /// done) the ones the next read must no longer list.
     pub(crate) docker_expect_gone: Vec<String>,
@@ -192,6 +195,7 @@ impl Session {
             snaps: SnapState::new(),
             dock: crate::docker::state::DockerState::new(),
             docker_vm_before: None,
+            blocker_hint: "",
             docker_expect_gone: Vec::new(),
             docker_check_gone: Vec::new(),
             root,

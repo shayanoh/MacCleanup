@@ -118,6 +118,11 @@ impl Session {
             return;
         }
         match self.dialog.take() {
+            // "Delete for good" is no way round what Docker would refuse.
+            Some(Dialog::Review(r)) if !r.problems.is_empty() => {
+                self.notice = Some(r.problems[0].clone());
+                self.dialog = Some(Dialog::Review(r));
+            }
             // The next question does not show the commands, so they must
             // have been seen here.
             Some(Dialog::Review(r)) if !r.commands.is_empty() && !self.commands_shown => {

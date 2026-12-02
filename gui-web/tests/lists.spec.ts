@@ -7,6 +7,7 @@ import {
   sent,
   snap,
   test,
+  tray,
 } from "./app";
 import type { Page } from "@playwright/test";
 import type { DetailView } from "../src/types";
@@ -214,11 +215,11 @@ test("the keyboard moves, marks, folds and shows", async ({ page }) => {
 test("the tray adds what tool commands may free", async ({ page }) => {
   await open(
     page,
-    listSnap({}, { tray: { marked: 2, frees: 1000, up_to: 5000 } }),
+    listSnap({}, { tray: tray({ marked: 2, frees: 1000, up_to: 5000 }) }),
   );
-  const tray = page.getByRole("region", { name: "Selection" });
-  await expect(tray).toContainText("up to 5.0 KB by tool commands");
-  await tray.getByRole("button", { name: "Review" }).click();
+  const region = page.getByRole("region", { name: "Selection" });
+  await expect(region).toContainText("up to 5.0 KB by tool commands");
+  await region.getByRole("button", { name: "Review" }).click();
   expect(await sent(page)).toEqual([{ type: "open_review" }]);
 });
 

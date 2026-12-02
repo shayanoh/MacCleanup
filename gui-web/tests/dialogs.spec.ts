@@ -1,4 +1,4 @@
-import { command, expect, push, review, sent, snap, test } from "./app";
+import { command, expect, push, review, sent, snap, test, tray } from "./app";
 
 test("a new dialog has no focused button: return and space do nothing", async ({
   page,
@@ -104,6 +104,7 @@ test("progress, result, quit warning and manual dialogs", async ({ page }) => {
         first_failure: null,
         commands: [],
         can_retry: false,
+        vm_disk: null,
       },
     }),
   );
@@ -214,6 +215,7 @@ test("a run of commands only is not called a move", async ({ page }) => {
         first_failure: null,
         commands: [outcome(true), outcome(false)],
         can_retry: false,
+        vm_disk: null,
       },
     }),
   );
@@ -223,4 +225,112 @@ test("a run of commands only is not called a move", async ({ page }) => {
   ).toBeVisible();
   await expect(dialog).toContainText("1 of 2 succeeded");
   await expect(dialog).not.toContainText("To Be Deleted");
+});
+
+const docker = (patch = {}) => ({
+  frees: 1_460_000_000,
+  items: 2,
+  trim: 42_700_000_000,
+  only: true,
+  ...patch,
+});
+
+test("a docker review counts what is freed inside docker", async ({ page }) => {
+  await page.goto("/");
+  const dialog = review({
+    items: [],
+    commands: [command(1)],
+    frees: 0,
+    commands_shown: true,
+    docker: docker(),
+  });
+  await push(page, snap({ dialog }));
+  const recap = page.locator(".sheet .recap");
+  await expect(recap).toContainText("1.5 GB");
+  await expect(recap).toContainText("freed inside Docker");
+  await expect(recap).toContainText("Docker items");
+  await expect(recap).not.toContainText("free after cleaning");
+});
+
+test("a review with folders and docker shows both", async ({ page }) => {
+  await page.goto("/");
+  await push(
+    page,
+    snap({ dialog: review({ docker: docker({ only: false, items: 1 }) }) }),
+  );
+  const recap = page.locator(".sheet .recap");
+  await expect(recap).toContainText("free after cleaning");
+  await expect(recap).toContainText("freed inside Docker");
+});
+
+test("a review docker would refuse cannot be confirmed", async ({ page }) => {
+  await page.goto("/");
+  const dialog = review({
+    commands: [command(1)],
+    commands_shown: true,
+    problems: ["pg is held by container(s) old that are not marked"],
+  });
+  await push(page, snap({ dialog }));
+  await expect(page.getByRole("dialog")).toContainText("held by container(s)");
+  await expect(page.getByRole("dialog")).toContainText(
+    "Cancel, then mark the containers it needs",
+  );
+  for (const name of ["Move to “To Be Deleted”", "Delete for good…"])
+    await expect(page.getByRole("button", { name })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Cancel" })).toBeEnabled();
+});
+
+test("the result says what the vm disk file takes now", async ({ page }) => {
+  await page.goto("/");
+  await push(
+    page,
+    snap({
+      dialog: {
+        id: 4,
+        needs_y: false,
+        kind: "finish",
+        moved: 0,
+        emptied: 0,
+        free_before: 1,
+        free_after: 2,
+        failures: 0,
+        first_failure: null,
+        commands: [],
+        can_retry: false,
+        vm_disk: [63_900_000_000, 21_500_000_000],
+      },
+    }),
+  );
+  await expect(page.getByRole("dialog")).toContainText(
+    "Docker.raw on this Mac: 63.9 GB before, 21.5 GB after",
+  );
+});
+
+test("docker marks have their own figure in the tray, at any width", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 700 });
+  await page.goto("/");
+  const region = page.getByRole("region", { name: "Selection" });
+  const only = { frees: 0, docker: 2, docker_frees: 1_460_000_000 };
+  await push(page, snap({ tray: tray({ marked: 3, trim: 5000, ...only }) }));
+  await expect(region.getByText("freed inside Docker")).toBeVisible();
+  await expect(
+    region.getByText("2 Docker items marked · VM disk trim"),
+  ).toBeVisible();
+  await expect(region).not.toContainText("becomes");
+
+  const mixed = { ...only, frees: 3_100_000_000 };
+  await push(page, snap({ tray: tray({ marked: 4, ...mixed }) }));
+  await expect(region).toContainText("+3.1 GB");
+  await expect(
+    region.getByText("2 items marked · 2 Docker items · 1.5 GB inside Docker"),
+  ).toBeVisible();
+  await expect(region.getByRole("button", { name: "Review" })).toBeInViewport({
+    ratio: 1,
+  });
+
+  await push(page, snap({ tray: tray({ marked: 1, frees: 0, trim: 4e10 }) }));
+  await expect(region).toContainText("≤ 40.0 GB");
+  await expect(region.getByText("VM disk trim marked")).toBeVisible();
 });
