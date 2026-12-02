@@ -1,6 +1,6 @@
 # GUI phase 3a: the four list pages
 
-Status: draft, not yet approved.
+Status: approved by the owner on 2026-12-02, including every (proposal).
 
 Builds on `2026-12-01-gui-design.md` (the GUI design); everything there still
 holds. Marking: **(decided)** is the owner's decision; **(proposal)** is the
@@ -32,7 +32,8 @@ Non-goals: Docker, Time Machine, Home; confetti and new motion; page keyboard
 shortcuts and custom context menus (3d); CI and release (phase 4).
 
 Anti-goals: a listing, filter, sort or marking rule written again in
-TypeScript; the terminal app behaving differently; a slower Explorer; breaking
+TypeScript; the terminal app behaving differently (except the section figures,
+section 6); a slower Explorer; breaking
 its folder motion.
 
 ## 3. Constraints
@@ -124,7 +125,7 @@ then confirms the forced commands.
 ### What each page shows
 
 - Section bands: title, size on disk, marked count and what the section's marks
-  free (**open question**, below); on Uninstall and Leftovers the "home folder
+  free (see below); on Uninstall and Leftovers the "home folder
   still scanning" remark.
 - Group headers: fold, title, subtitle, marked `n/m`, totals in the number
   columns, "Apple's own" and "running" tags (such lines dimmed), mark state.
@@ -156,12 +157,12 @@ already exist; check each with command reviews, force, retry and the
 administrator batch. The finish dialog must also read right after a run of
 commands only (today it would say "Moved 0 B ... in To Be Deleted").
 
-**Open question, section figures.** The session works out "what the marks free"
-only for Projects and for everything else together (`Session::section_frees`),
-so in the terminal app every Runtimes, Uninstall or Leftovers band with marks
-shows the same lumped figure, and marks outside the scan (apps in
-`/Applications`) count in neither. (proposal) Fix it in the session, one figure
-per section, which changes the terminal app for the better.
+**Section figures (decided).** The session works out "what the marks free" only
+for Projects and for everything else together (`Session::section_frees`), so in
+the terminal app every Runtimes, Uninstall or Leftovers band with marks shows
+the same lumped figure, and marks outside the scan (apps in `/Applications`)
+count in neither. Fix it in the session, one figure per section; both front ends
+show it.
 
 ### Gaps in the GUI today that these pages need
 
@@ -171,18 +172,15 @@ per section, which changes the terminal app for the better.
 - (proposal) **Full Disk Access warning**: the GUI has none. Show it on the
   Explorer and the list pages.
 
-### Look (**open question**; this is the proposal)
+### Look (decided)
 
 The approved Caches & Projects mockup shows group cards with a line of
 explanation under each item and the command it runs. Keep that. It lacks things
 the terminal page has: the graph, sortable Size / On disk / Frees / Modified
-columns and the inspector. Add them, styled like the Explorer. It has a "Mark
-all safe" button the terminal app does not have. (proposal) Replace it with
-"Mark all", which does what clicking each section band does (commands, kept
-products and locked rows stay out; rows needing your call are included). Marking
-only the safe rows would be a new rule, and would have to reach the terminal app
-too. The plan stops after the Caches & Projects page so the owner
-can look at it before the other three are built.
+columns and the inspector. Add them, styled like the Explorer. The mockup's
+"Mark all safe" button is left out: no such button (decided). The plan stops
+after the Caches & Projects page so the owner can look at it before the other
+three are built.
 
 ## 7. No "Reload" menu (decided)
 
