@@ -107,7 +107,8 @@
 
   // A folder can be double clicked, so a single click on one waits to see that
   // no second click follows: the details would flash otherwise.
-  const DOUBLE_CLICK = 280;
+  // shortcut: the macOS default; a slower system setting is not read.
+  const DOUBLE_CLICK = 500;
   let clicking: ReturnType<typeof setTimeout> | undefined;
   function click(row: RowView, event: MouseEvent) {
     if (event.metaKey) return mark(row);
@@ -118,7 +119,7 @@
   }
   function doubleClick(row: RowView) {
     // The second click of the one that brought us here is not a new one.
-    if (performance.now() - arrived > 400) open(row);
+    if (performance.now() - arrived > DOUBLE_CLICK) open(row);
   }
   /** The name and its chevron open the folder at the first click. */
   function enter(row: RowView, event: MouseEvent) {

@@ -36,7 +36,7 @@ Only a real window shows threading, the macOS alert, the Dock icon and the secur
 
 The page calls the held folder “To Be Deleted”; the terminal app and `~/ToBeDeleted` keep the one-word name.
 
-A single click on a folder row or box waits 280 ms for a second click before it shows the details, so a double click does not flash them. The motion between folders (`gui-web/src/navigate.ts`) animates a lifeless copy of the old list and map, and is off with `--no-animation` or reduced motion.
+A single click on a folder row or box waits 500 ms (the macOS default double-click time) for a second click before it shows the details, so a double click does not flash them. The motion between folders (`gui-web/src/navigate.ts`) animates a lifeless copy of the old list and map, and is off with `--no-animation` or reduced motion.
 
 The window always loads the committed `gui-web/dist`, so rebuild it after
 changing the page (CI fails when it differs from a rebuild).

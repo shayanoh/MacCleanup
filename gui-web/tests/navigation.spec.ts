@@ -35,7 +35,7 @@ test("the name opens the folder at once and shows no details", async ({
   await row(page, "Developer")
     .getByRole("button", { name: "Developer", exact: true })
     .click();
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(600);
   await expect(details(page)).toHaveCount(0);
   expect(await sent(page)).toEqual([{ type: "open_folder", id: "1:0" }]);
 });
@@ -56,9 +56,25 @@ test("a double click opens without the details flashing, in every view", async (
   await tile(page, "Developer").dblclick({ position: { x: 20, y: 20 } });
   await page.getByRole("button", { name: "Bars" }).click();
   await page.locator('.bar-row[data-name="Developer"]').dblclick();
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(600);
   expect(await sent(page)).toEqual([open, open, open]);
   await expect(page.locator("body")).not.toHaveAttribute("data-flashed");
+});
+
+test("a slow double click, at a hand's pace, shows no details either", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await row(page, "Developer").hover({ position: { x: 600, y: 20 } });
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.waitForTimeout(400);
+  await expect(details(page)).toHaveCount(0);
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await page.waitForTimeout(600);
+  await expect(details(page)).toHaveCount(0);
+  expect(await sent(page)).toEqual([{ type: "open_folder", id: "1:0" }]);
 });
 
 test("the row and its i button show and hide the details", async ({ page }) => {
