@@ -78,6 +78,9 @@ pub struct ExplorerView {
 pub struct RowView {
     /// `"<epoch>:<index>"`; the only way the page can name this row.
     pub id: String,
+    /// Names this row for the page's own selection and hover: unlike `id` it
+    /// survives a relist, unlike `name` no two rows of a folder share it.
+    pub key: String,
     pub name: String,
     pub is_dir: bool,
     pub size: u64,
@@ -117,6 +120,13 @@ impl From<&MarkState> for MarkView {
             MarkState::Covered(_) => MarkView::Covered,
         }
     }
+}
+
+/// A row key from the raw path, so names that clean alike stay apart.
+pub fn row_key(path: &std::path::Path) -> String {
+    let mut hasher = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(path, &mut hasher);
+    format!("{:016x}", std::hash::Hasher::finish(&hasher))
 }
 
 /// [`clean_name`] for text that is already a `str`.

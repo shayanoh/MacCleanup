@@ -1,7 +1,7 @@
 //! Tauri commands over the bridge. Everything here is plain functions on a
 //! `Mutex<Bridge>`, so it is tested without a window.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -12,10 +12,13 @@ use tauri::ipc::Channel;
 /// Snapshots go out at most this often.
 const SNAPSHOT_EVERY: Duration = Duration::from_millis(100);
 
+#[derive(Clone)]
 pub struct Shared {
     pub bridge: Arc<Mutex<Bridge>>,
     /// A native question is open: only one at a time.
     pub asking: Arc<AtomicBool>,
+    /// The page now listening; changed only while the bridge is locked.
+    pub page: Arc<AtomicU64>,
 }
 
 impl Shared {
@@ -23,6 +26,7 @@ impl Shared {
         Shared {
             bridge: Arc::new(Mutex::new(bridge)),
             asking: Arc::new(AtomicBool::new(false)),
+            page: Arc::new(AtomicU64::new(0)),
         }
     }
 }
@@ -48,8 +52,11 @@ pub fn dispatch(shared: &Shared, asker: &dyn Asker, command: Command) -> Result<
     if shared.asking.swap(true, Ordering::SeqCst) {
         return Err("a confirmation is already open".to_string());
     }
-    let yes = asker.ask(&prompt);
-    shared.asking.store(false, Ordering::SeqCst);
+    let yes = {
+        // Cleared even if the question panics.
+        let _open = Open(&shared.asking);
+        asker.ask(&prompt)
+    };
     if !yes {
         return Ok(());
     }
@@ -59,6 +66,14 @@ pub fn dispatch(shared: &Shared, asker: &dyn Asker, command: Command) -> Result<
         .map_err(|_| lock_err())?
         .confirm_after_native(prompt.dialog)
         .map_err(|e| e.to_string())
+}
+
+struct Open<'a>(&'a AtomicBool);
+
+impl Drop for Open<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 /// The real question: a native dialog (see `native.rs`).
@@ -75,15 +90,31 @@ pub fn command(
     dispatch(&state, &NativeAsker(app), cmd)
 }
 
+/// A page started listening: it has seen nothing, and any earlier one is gone
+/// (a reload does not make `Channel::send` fail).
+fn subscribe(shared: &Shared) -> u64 {
+    let Ok(mut bridge) = shared.bridge.lock() else {
+        return 0;
+    };
+    bridge.resend();
+    shared.page.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+/// `None` once another page listens; `Some(None)` when nothing changed. The
+/// lock is held for one poll only.
+fn next_snapshot(shared: &Shared, page: u64) -> Option<Option<Snapshot>> {
+    let mut bridge = shared.bridge.lock().ok()?;
+    (shared.page.load(Ordering::SeqCst) == page).then(|| bridge.snapshot_if_changed())
+}
+
 /// Send the page every snapshot that differs from the last, from a thread of
-/// its own. It ends when the page goes away.
+/// its own. It ends when another page starts listening.
 #[tauri::command]
 pub fn start_snapshots(state: State<'_, Shared>, on_snapshot: Channel<Snapshot>) {
-    let bridge = Arc::clone(&state.bridge);
+    let shared = state.inner().clone();
+    let page = subscribe(&shared);
     std::thread::spawn(move || {
-        loop {
-            // The lock is held for one poll only.
-            let next = bridge.lock().ok().and_then(|mut b| b.snapshot_if_changed());
+        while let Some(next) = next_snapshot(&shared, page) {
             if let Some(snap) = next
                 && on_snapshot.send(snap).is_err()
             {
@@ -197,6 +228,34 @@ pub(crate) mod tests {
         )
         .unwrap_err();
         assert!(err.contains("not in the last list"), "{err}");
+    }
+
+    #[test]
+    fn a_question_that_panics_does_not_block_the_next_one() {
+        struct Broken;
+        impl Asker for Broken {
+            fn ask(&self, _: &NativePrompt) -> bool {
+                panic!("the dialog went away");
+            }
+        }
+        let (_dir, _home, shared) = sandbox();
+        let id = irreversible(&shared);
+        let run = std::panic::AssertUnwindSafe(|| {
+            dispatch(&shared, &Broken, Command::Confirm { dialog: id })
+        });
+        assert!(std::panic::catch_unwind(run).is_err());
+        assert!(!shared.asking.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_new_page_gets_a_snapshot_and_the_old_sender_ends() {
+        let (_dir, _home, shared) = sandbox();
+        let old = subscribe(&shared);
+        assert!(matches!(next_snapshot(&shared, old), Some(Some(_))));
+        let new = subscribe(&shared);
+        assert!(next_snapshot(&shared, old).is_none());
+        // Nothing changed, but the new page has not seen anything yet.
+        assert!(matches!(next_snapshot(&shared, new), Some(Some(_))));
     }
 
     #[test]

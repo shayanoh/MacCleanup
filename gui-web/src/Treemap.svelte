@@ -15,7 +15,7 @@
     rows: RowView[];
     selected: string | null;
     hovered: string | null;
-    onhover: (name: string | null) => void;
+    onhover: (key: string | null) => void;
     onselect: (row: RowView) => void;
     onopen: (row: RowView) => void;
   } = $props();
@@ -70,7 +70,7 @@
   bind:clientWidth={width}
   bind:clientHeight={height}
 >
-  {#each tiles as t, i (t.row.name)}
+  {#each tiles as t, i (t.row.key)}
     {@const w = t.w - GAP * 2}
     {@const h = t.h - GAP * 2}
     <!-- The list below is the keyboard way to the same rows. -->
@@ -78,8 +78,8 @@
     <div
       class="tile {t.row.safety}"
       class:marked={t.row.mark !== "unmarked"}
-      class:sel={selected === t.row.name}
-      class:hov={hovered === t.row.name}
+      class:sel={selected === t.row.key}
+      class:hov={hovered === t.row.key}
       class:small={t.w < 130 || t.h < 62}
       class:tiny={t.w < 74 || t.h < 40}
       data-name={t.row.name}
@@ -90,14 +90,14 @@
       style:--i={i}
       onclick={() => onselect(t.row)}
       ondblclick={() => onopen(t.row)}
-      onmouseenter={() => onhover(t.row.name)}
+      onmouseenter={() => onhover(t.row.key)}
       onmousemove={(e) => (tip = { row: t.row, x: e.clientX, y: e.clientY })}
       onmouseleave={leave}
     >
       <div class="n">{t.row.name}</div>
       <div class="s">{humanSize(t.row.disk)}</div>
       <span class="check">✓</span>
-      {#each kids(t.row, w, h) as k (k.name)}
+      {#each kids(t.row, w, h) as k, n (n)}
         <div
           class="kid {k.safety}"
           class:tiny={k.w < 90 || k.h < 34}

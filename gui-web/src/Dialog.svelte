@@ -97,7 +97,7 @@
             <small>{review.items.length + review.more === 1 ? "folder or file" : "folders and files"}</small>
           </div>
         </div>
-        {#each review.problems as problem (problem)}
+        {#each review.problems as problem, i (i)}
           <p class="warnline">{problem}</p>
         {/each}
         {#if review.items.length}<div class="h">To move</div>{/if}
@@ -223,7 +223,7 @@
             Retry with --force…
           </button>
         {/if}
-        <button class="btn primary" onclick={confirm}>Done</button>
+        <button class="btn primary" disabled={waiting} onclick={confirm}>Done</button>
       </footer>
     {:else if dialog.kind === "confirm_forever"}
       <header>
@@ -274,7 +274,7 @@
       </header>
       <footer>
         <span class="hint"></span>
-        <button class="btn primary" onclick={confirm}>OK</button>
+        <button class="btn primary" disabled={waiting} onclick={confirm}>OK</button>
       </footer>
     {/if}
   </div>

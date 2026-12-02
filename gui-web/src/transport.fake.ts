@@ -22,6 +22,7 @@ const row = (
   extra: Partial<RowView> = {},
 ): RowView => ({
   id,
+  key: name,
   name,
   is_dir: true,
   size: disk,

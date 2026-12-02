@@ -79,6 +79,11 @@ Dock Quit.
 
 ## Phase 3: the other pages
 
+From the 2b final review: before the page can mark commands, the native
+question must show the command lines and their force state, or
+`confirm_after_native` must refuse when the review changed since the question
+(`toggle_force` keeps the dialog id).
+
 Home; the shared list page (Caches & Projects, Runtimes, Uninstall,
 Leftovers); Docker and the file browser; Time Machine; confetti and the rest
 of the motion; reduced motion; a parity pass against `docs/features.md` and

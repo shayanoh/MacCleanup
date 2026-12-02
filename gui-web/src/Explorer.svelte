@@ -5,8 +5,8 @@
 
   let { snapshot, send }: { snapshot: Snapshot; send: Send } = $props();
 
-  // Selection and hover are the page's own. By name: ids change when the
-  // listing does.
+  // Selection and hover are the page's own. By key: ids change when the
+  // listing does, and two names can look the same.
   let selected = $state<string | null>(null);
   let hovered = $state<string | null>(null);
   let graph = $state<"treemap" | "bars">("treemap");
@@ -14,7 +14,7 @@
   let view = $derived(snapshot.explorer);
   let tray = $derived(snapshot.tray);
   let rows = $derived(view.rows);
-  let current = $derived(rows.find((r) => r.name === selected) ?? null);
+  let current = $derived(rows.find((r) => r.key === selected) ?? null);
   let total = $derived(rows.reduce((s, r) => s + r.disk, 0));
   let frees = $derived(
     rows.some((r) => r.frees === null)
@@ -44,11 +44,18 @@
     if (row.safety !== "guard" && row.mark !== "covered")
       void send({ type: "toggle_mark", page: "explorer", id: row.id });
   };
+  // A filter still waiting to be sent belongs to the folder being left.
   const open = (row: RowView) => {
-    if (row.is_dir) void send({ type: "open_folder", id: row.id });
+    if (!row.is_dir) return;
+    clearTimeout(timer);
+    void send({ type: "open_folder", id: row.id });
+  };
+  const up = () => {
+    clearTimeout(timer);
+    void send({ type: "up" });
   };
   const select = (row: RowView) =>
-    (selected = selected === row.name ? null : row.name);
+    (selected = selected === row.key ? null : row.key);
 
   function clickRow(event: MouseEvent, row: RowView) {
     if (event.metaKey) mark(row);
@@ -65,8 +72,7 @@
     else if (event.key === "ArrowUp") move(el.previousElementSibling);
     else if (event.key === " ") mark(row);
     else if (event.key === "Enter") open(row);
-    else if (event.key === "Backspace" && view.can_go_up)
-      void send({ type: "up" });
+    else if (event.key === "Backspace" && view.can_go_up) up();
     else return;
     event.preventDefault();
   }
@@ -92,7 +98,7 @@
 <section class="main">
   <div class="top">
     <div class="crumbs">
-      <button disabled={!view.can_go_up} onclick={() => send({ type: "up" })}>
+      <button disabled={!view.can_go_up} onclick={up}>
         Up
       </button>
       <span class="path">{view.path}</span>
@@ -137,15 +143,15 @@
       />
     {:else}
       <div class="map bars">
-        {#each rows.slice(0, 40) as r (r.name)}
+        {#each rows.slice(0, 40) as r (r.key)}
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
           <div
             class="bar-row"
-            class:sel={selected === r.name}
-            class:hov={hovered === r.name}
+            class:sel={selected === r.key}
+            class:hov={hovered === r.key}
             data-name={r.name}
             onclick={() => select(r)}
-            onmouseenter={() => (hovered = r.name)}
+            onmouseenter={() => (hovered = r.key)}
             onmouseleave={() => (hovered = null)}
           >
             <span class="label">{r.name}</span>
@@ -179,18 +185,18 @@
           </button>
         {/each}
       </div>
-      {#each rows as r (r.name)}
+      {#each rows as r (r.key)}
         <div
           class="row"
-          class:sel={selected === r.name}
-          class:hov={hovered === r.name}
+          class:sel={selected === r.key}
+          class:hov={hovered === r.key}
           role="row"
           tabindex="0"
           data-name={r.name}
           onclick={(e) => clickRow(e, r)}
           ondblclick={() => open(r)}
           onkeydown={(e) => key(e, r)}
-          onmouseenter={() => (hovered = r.name)}
+          onmouseenter={() => (hovered = r.key)}
           onmouseleave={() => (hovered = null)}
         >
           <input

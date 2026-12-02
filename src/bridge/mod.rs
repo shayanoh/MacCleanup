@@ -14,7 +14,9 @@ use serde::Deserialize;
 use thiserror::Error;
 
 use crate::scan::{Node, Row};
-use crate::session::{Change, Consent, Dialog, DialogId, Session, SortBy, cmp_rows};
+use crate::session::{
+    Change, Consent, Dialog, DialogId, ForeverTarget, ReviewItem, Session, SortBy, cmp_rows,
+};
 use crate::usage::Usage;
 
 pub use dialogs::{
@@ -277,6 +279,7 @@ impl Bridge {
             .enumerate()
             .map(|(i, r)| RowView {
                 id: format!("{}:{i}", self.epoch),
+                key: snapshot::row_key(&r.path),
                 name: clean_name(&r.name),
                 is_dir: r.is_dir,
                 size: r.size,
@@ -409,8 +412,16 @@ impl Bridge {
         Some(snap)
     }
 
+    /// Forget what was sent, so the next `snapshot_if_changed` returns one.
+    pub fn resend(&mut self) {
+        self.last_json = None;
+    }
+
     /// Run a command from the page. Nothing changes when it is refused.
     pub fn handle(&mut self, command: Command) -> Result<Outcome, CommandError> {
+        if self.session.should_quit && matches!(command, Command::Confirm { .. }) {
+            return Err(quitting());
+        }
         // Like the terminal app: an old notice goes away with the next act.
         self.session.notice = None;
         if let Command::Confirm { dialog } = command {
@@ -430,6 +441,10 @@ impl Bridge {
     /// The native yes arrived: confirm the dialog if it is still the one asked
     /// about. The only place `Consent::Explicit` is given.
     pub fn confirm_after_native(&mut self, dialog: u64) -> Result<(), CommandError> {
+        // A job started now would be cut off by the exit.
+        if self.session.should_quit {
+            return Err(quitting());
+        }
         let id = self.dialog_named(dialog)?;
         if self.session.confirm(id, Consent::Explicit) {
             Ok(())
@@ -444,22 +459,34 @@ impl Bridge {
             Dialog::Review(r) if r.needs_y() => (
                 "Run these commands?".to_string(),
                 format!(
-                    "{} folder(s) go to ToBeDeleted and {} command(s) run. Commands cannot be undone.",
+                    "{} folder(s) go to ToBeDeleted and {} command(s) run. Commands cannot be undone.{}",
                     r.items.len(),
-                    r.commands.len()
+                    r.commands.len(),
+                    listing(&r.items)
                 ),
             ),
             Dialog::Irreversible(r) => (
                 "Delete for good?".to_string(),
                 format!(
-                    "{} item(s), {} on disk, are deleted now. This cannot be undone.",
+                    "{} item(s), {} on disk, are deleted now. This cannot be undone.{}",
                     r.items.len(),
-                    crate::fmt::human_size(r.total.disk)
+                    crate::fmt::human_size(r.total.disk),
+                    listing(&r.items)
                 ),
             ),
-            Dialog::ConfirmForever(_) => (
+            Dialog::ConfirmForever(target) => (
                 "Delete for good?".to_string(),
-                "What is in ToBeDeleted is deleted now. This cannot be undone.".to_string(),
+                match target {
+                    ForeverTarget::Item { name, usage, .. } => format!(
+                        "{} ({}) in ToBeDeleted is deleted now. This cannot be undone.",
+                        snapshot::clean_text(name),
+                        crate::fmt::human_size(usage.disk)
+                    ),
+                    ForeverTarget::All { count, usage } => format!(
+                        "All {count} item(s) in ToBeDeleted ({}) are deleted now. This cannot be undone.",
+                        crate::fmt::human_size(usage.disk)
+                    ),
+                },
             ),
             Dialog::QuitWarning(w) => (
                 "Quit and leave items in ToBeDeleted?".to_string(),
@@ -722,6 +749,25 @@ fn parse_id(id: &str) -> Result<(u64, usize), CommandError> {
     }
 }
 
+/// Paths named in the native question: it is the one list the page cannot fake.
+const PROMPT_PATHS: usize = 8;
+
+fn listing(items: &[ReviewItem]) -> String {
+    let mut text = String::from("\n");
+    for item in items.iter().take(PROMPT_PATHS) {
+        text.push('\n');
+        text.push_str(&clean_name(item.path.as_os_str()));
+    }
+    if items.len() > PROMPT_PATHS {
+        text.push_str(&format!("\nand {} more", items.len() - PROMPT_PATHS));
+    }
+    text
+}
+
+fn quitting() -> CommandError {
+    CommandError::Refused("the app is quitting".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -981,6 +1027,84 @@ mod tests {
         assert!(b.should_quit());
         assert!(!home.join("a.txt").exists());
         assert!(!summary.contains("nothing was deleted"), "{summary}");
+    }
+
+    #[test]
+    fn names_that_look_alike_get_their_own_keys_that_survive_a_resort() {
+        let (_d, _home, mut b) = bridge(&["a\u{1}", "a\u{2}"]);
+        let first = b.snapshot().explorer.rows;
+        assert_eq!(first[0].name, first[1].name);
+        assert_ne!(first[0].key, first[1].key);
+        b.handle(Command::SetSort { by: SortKey::Name }).unwrap();
+        let mut again: Vec<_> = b
+            .snapshot()
+            .explorer
+            .rows
+            .into_iter()
+            .map(|r| r.key)
+            .collect();
+        let mut keys: Vec<_> = first.into_iter().map(|r| r.key).collect();
+        again.sort();
+        keys.sort();
+        assert_eq!(again, keys);
+    }
+
+    #[test]
+    fn the_native_question_names_what_goes() {
+        let files: Vec<String> = (0..12).map(|i| format!("f{i:02}")).collect();
+        let files: Vec<&str> = files.iter().map(String::as_str).collect();
+        let (_d, home, mut b) = bridge(&files);
+        for f in &files {
+            mark(&mut b, f);
+        }
+        b.handle(Command::OpenReview).unwrap();
+        let review = b.snapshot().dialog.unwrap().id;
+        b.handle(Command::ToIrreversible { dialog: review })
+            .unwrap();
+        let dialog = b.snapshot().dialog.unwrap().id;
+        let Ok(Outcome::AskNative(p)) = b.handle(Command::Confirm { dialog }) else {
+            panic!("no question");
+        };
+        let listed = files
+            .iter()
+            .filter(|f| p.body.contains(&home.join(f).display().to_string()))
+            .count();
+        assert_eq!(listed, PROMPT_PATHS, "{}", p.body);
+        assert!(p.body.contains("and 4 more"), "{}", p.body);
+    }
+
+    #[test]
+    fn the_question_for_one_held_item_names_it_and_not_the_rest() {
+        let (_d, _home, mut b) = bridge(&["a.txt", "b.txt"]);
+        move_away(&mut b, &["a.txt", "b.txt"]);
+        let item = b.snapshot().held.items[0].clone();
+        b.handle(Command::AskDeleteForever { id: item.id }).unwrap();
+        let dialog = b.snapshot().dialog.unwrap().id;
+        let Ok(Outcome::AskNative(p)) = b.handle(Command::Confirm { dialog }) else {
+            panic!("no question");
+        };
+        assert!(p.body.starts_with(&item.name), "{}", p.body);
+    }
+
+    #[test]
+    fn a_yes_after_quitting_was_decided_runs_nothing() {
+        let (_d, home, mut b) = bridge(&["a.txt"]);
+        mark(&mut b, "a.txt");
+        b.handle(Command::OpenReview).unwrap();
+        let review = b.snapshot().dialog.unwrap().id;
+        b.handle(Command::ToIrreversible { dialog: review })
+            .unwrap();
+        let id = b.snapshot().dialog.unwrap().id;
+        b.session.should_quit = true;
+        assert!(matches!(
+            b.confirm_after_native(id),
+            Err(CommandError::Refused(_))
+        ));
+        assert!(matches!(
+            b.handle(Command::Confirm { dialog: id }),
+            Err(CommandError::Refused(_))
+        ));
+        assert!(b.session.job.is_none() && home.join("a.txt").exists());
     }
 
     #[test]

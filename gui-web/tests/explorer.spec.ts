@@ -161,3 +161,41 @@ test("a file name with markup is shown as text and runs nothing", async ({
   await expect(page.locator("img")).toHaveCount(0);
   expect(await page.evaluate(() => window.__pwned)).toBeUndefined();
 });
+
+test("two names that look the same are two rows, selected one at a time", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const s = snap();
+  const base = s.explorer.rows[0];
+  s.explorer.rows = ["x", "y"].map((key, i) => ({
+    ...base,
+    id: `9:${i}`,
+    key,
+    name: "a\ufffd",
+    kids: [base.kids[0], base.kids[0]],
+  }));
+  await push(page, s);
+  const rows = page.locator(".row[data-name]");
+  await expect(rows).toHaveCount(2);
+  await rows.nth(1).click();
+  await expect(rows.nth(0)).not.toHaveClass(/sel/);
+  await expect(page.locator(".tile.sel")).toHaveCount(1);
+  await page.getByRole("button", { name: "Mark for cleanup" }).click();
+  expect(await sent(page)).toEqual([
+    { type: "toggle_mark", page: "explorer", id: "9:1" },
+  ]);
+});
+
+test("a filter typed just before leaving a folder is not sent to the next", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByLabel("Filter").fill("dev");
+  await row(page, "Developer").dblclick();
+  await page.waitForTimeout(300);
+  expect(await sent(page)).not.toContainEqual({
+    type: "set_filter",
+    text: "dev",
+  });
+});

@@ -13,6 +13,8 @@ export interface KidView {
 
 export interface RowView {
   id: string;
+  /** Stable across relists and unique in the listing; for selection. */
+  key: string;
   name: string;
   is_dir: boolean;
   size: number;
