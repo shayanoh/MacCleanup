@@ -25,28 +25,28 @@ const size = (mb) =>
 
 // [id, depth, kind, name, size, frees, used, created, safety, tags, extra]
 const IMAGES = [
-  ["web", 1, "image", "web:latest", 1240, 910, "~3 d ago", "2 mo ago", "caution", [], { look: true, refused: true }],
-  ["web1", 2, "container", "web-1", null, null, "3 d ago", "3 d ago", "caution", ["running"], { parent: "web", refused: true }],
-  ["pg", 3, "volume", "pgdata", 640, 640, "~3 d ago", "5 mo ago", "caution", [], { parent: "web1", look: true, refused: true }],
-  ["l0", 2, "layer", "ADD alpine-minirootfs-3.20.tar.gz /", 8, "shared", "-", "5 mo ago", "safe", ["shared"], { parent: "web" }],
-  ["l1", 2, "layer", "RUN apk add --no-cache nodejs-current", 142, 142, "-", "2 mo ago", "safe", [], { parent: "web" }],
-  ["l2", 2, "layer", "RUN pnpm install --frozen-lockfile", 760, 760, "-", "2 mo ago", "safe", ["biggest"], { parent: "web" }],
-  ["api", 1, "image", "api:2024-05", 880, 720, "~4 mo ago", "6 mo ago", "caution", [], { look: true }],
-  ["old", 2, "container", "api-old", null, null, "4 mo ago", "6 mo ago", "caution", ["stopped"], { parent: "api" }],
-  ["tmp", 3, "volume", "api-uploads", 210, 210, "~4 mo ago", "6 mo ago", "caution", [], { parent: "old", look: true, needs: true }],
-  ["d1", 1, "image", "9f2c41ab77d0", 530, 530, "~7 mo ago", "7 mo ago", "safe", ["dangling"], { look: true }],
-  ["node", 1, "image", "node:20-alpine", 190, 135, "~1 mo ago", "8 mo ago", "caution", ["unused"], { look: true }],
+  ["web", 1, "image", "web:latest", 1240, 910, "~3d ago", "2mo ago", "caution", [], { look: true, refused: true }],
+  ["web1", 2, "container", "web-1", null, null, "3d ago", "3d ago", "caution", ["running"], { parent: "web", refused: true }],
+  ["pg", 3, "volume", "pgdata", 640, 640, "~3d ago", "5mo ago", "caution", [], { parent: "web1", look: true, refused: true }],
+  ["l0", 2, "layer", "ADD alpine-minirootfs-3.20.tar.gz /", 8, "shared", "-", "5mo ago", "safe", ["shared"], { parent: "web" }],
+  ["l1", 2, "layer", "RUN apk add --no-cache nodejs-current", 142, 142, "-", "2mo ago", "safe", [], { parent: "web" }],
+  ["l2", 2, "layer", "RUN pnpm install --frozen-lockfile", 760, 760, "-", "2mo ago", "safe", ["biggest"], { parent: "web" }],
+  ["api", 1, "image", "api:2024-05", 880, 720, "~4mo ago", "6mo ago", "caution", [], { look: true }],
+  ["old", 2, "container", "api-old", null, null, "4mo ago", "6mo ago", "caution", ["stopped"], { parent: "api" }],
+  ["tmp", 3, "volume", "api-uploads", 210, 210, "~4mo ago", "6mo ago", "caution", [], { parent: "old", look: true, needs: true }],
+  ["d1", 1, "image", "9f2c41ab77d0", 530, 530, "~7mo ago", "7mo ago", "safe", ["dangling"], { look: true }],
+  ["node", 1, "image", "node:20-alpine", 190, 135, "~1mo ago", "8mo ago", "caution", ["unused"], { look: true }],
 ];
 const VOLUMES = [
-  ["redis", 1, "volume", "redis-data", 320, 320, "~9 mo ago", "1 y ago", "caution", ["unused"], { look: true }],
-  ["es", 1, "volume", "es-indices", 1900, 1900, "~11 mo ago", "1 y ago", "caution", ["unused"], { look: true }],
-  ["ci", 1, "volume", "ci-cache", 85, 85, "~2 mo ago", "3 mo ago", "caution", ["unused"], { look: true }],
+  ["redis", 1, "volume", "redis-data", 320, 320, "~9mo ago", "1y ago", "caution", ["unused"], { look: true }],
+  ["es", 1, "volume", "es-indices", 1900, 1900, "~11mo ago", "1y ago", "caution", ["unused"], { look: true }],
+  ["ci", 1, "volume", "ci-cache", 85, 85, "~2mo ago", "3mo ago", "caution", ["unused"], { look: true }],
 ];
 const CACHE = [
-  ["c1", 1, "cache", "pnpm install --frozen-lockfile", 1450, 1450, "2 d ago", "2 mo ago", "safe", [], {}],
-  ["c2", 1, "cache", "apt-get update && apt-get install -y build-essential", 620, 620, "5 d ago", "3 mo ago", "safe", [], {}],
-  ["c3", 1, "cache", "COPY . /app", 240, 240, "1 h ago", "1 h ago", "safe", ["in use"], { refused: true }],
-  ["c4", 1, "cache", "go build -o /out/server ./cmd/server", 890, 890, "2 mo ago", "4 mo ago", "safe", [], {}],
+  ["c1", 1, "cache", "pnpm install --frozen-lockfile", 1450, 1450, "2d ago", "2mo ago", "safe", [], {}],
+  ["c2", 1, "cache", "apt-get update && apt-get install -y build-essential", 620, 620, "5d ago", "3mo ago", "safe", [], {}],
+  ["c3", 1, "cache", "COPY . /app", 240, 240, "today", "today", "safe", ["in use"], { refused: true }],
+  ["c4", 1, "cache", "go build -o /out/server ./cmd/server", 890, 890, "2mo ago", "4mo ago", "safe", [], {}],
 ];
 const TABS = [
   ["images", "Images", IMAGES, "IMAGES"],
@@ -54,8 +54,8 @@ const TABS = [
   ["cache", "Build cache", CACHE, "BUILD CACHE"],
 ];
 const FILES = {
-  "/": [["base", true, 520, "2 d ago"], ["pg_wal", true, 96, "3 d ago"], ["global", true, 14, "3 d ago"], ["postgresql.conf", false, 1, "5 mo ago"], ["PG_VERSION", false, 1, "5 mo ago"]],
-  "/base": [["16384", true, 410, "2 d ago"], ["16385", true, 80, "1 mo ago"], ["1", true, 30, "5 mo ago"]],
+  "/": [["base", true, 520, "2d ago"], ["pg_wal", true, 96, "3d ago"], ["global", true, 14, "3d ago"], ["postgresql.conf", false, 1, "5mo ago"], ["PG_VERSION", false, 1, "5mo ago"]],
+  "/base": [["16384", true, 410, "2d ago"], ["16385", true, 80, "1mo ago"], ["1", true, 30, "5mo ago"]],
 };
 
 const state = {
@@ -183,9 +183,21 @@ function details() {
 
 function tray() {
   const n = markedItems().length;
-  if (!state.marks.size) return "";
-  return `<div class="tray on"><div class="eq"><span class="gain">${size(freed())}</span><span class="from">freed inside Docker</span></div>
-    <span class="what">${n} Docker item${n === 1 ? "" : "s"} marked${state.marks.has("trim") ? " · then the VM disk trim" : ""}</span>
+  // #mixed: folders marked on other pages sit beside the Docker items.
+  const mixed = location.hash === "#mixed";
+  if (!state.marks.size && !mixed) return "";
+  // The Mac's figure leads when there is one; Docker's then joins the text.
+  const [gain, from] = mixed
+    ? ["+3.1 GB", "77.8 GB free becomes 80.9 GB"]
+    : [size(freed()), "freed inside Docker"];
+  const what = [
+    mixed ? "2 folders" : "",
+    `${n} Docker item${n === 1 ? "" : "s"} marked`,
+    mixed ? `${size(freed())} inside Docker` : "",
+    state.marks.has("trim") ? "VM disk trim" : "",
+  ];
+  return `<div class="tray on"><div class="eq"><span class="gain">${gain}</span><span class="from">${from}</span></div>
+    <span class="what">${what.filter(Boolean).join(" · ")}</span>
     <button class="btn primary" data-review>Review</button></div>`;
 }
 
@@ -206,7 +218,7 @@ function dockerPage() {
         const m = l.filter((r) => state.marks.has(r[0])).length;
         return `<button role="tab" aria-selected="${state.tab === k}" data-tab="${k}"><b>${t}</b><small>${top.length} items · ${size(top.reduce((s, r) => s + r[4], 0))}</small>${m ? `<span class="gain">${m} marked</span>` : ""}</button>`;
       }).join("")}</div>
-      <div class="stats"><span><b>5 images</b></span><span><b>6 volumes</b></span><span><b>4 cache records</b></span><span><b>21.2 GB</b>in use inside Docker</span></div>
+      <div class="stats"><span><b>4 images</b></span><span><b>5 volumes</b></span><span><b>4 cache records</b></span><span><b>21.2 GB</b>in use inside Docker</span></div>
       <div class="graph"><div class="map in groups">${tiles(tops.map((r) => ({ id: r[0], name: r[3], v: r[4], safety: r[8], marked: state.marks.has(r[0]) })), state.selected)}</div></div>
     </div>
     <div class="list docker"><div class="headbar"><div class="row head"><span></span>${heads.map((h) => `<button class="${h === "Name" ? "left" : ""}" ${state.sort === h ? `aria-sort="${h === "Name" ? "ascending" : "descending"}"` : ""} data-sort="${h}">${h}</button>`).join("")}<span></span></div></div>
@@ -225,7 +237,7 @@ function browsePage() {
   return `<div class="app">${nav()}<section class="main">
     <div class="top"><button class="btn primary" data-back>← Back to Docker</button>
       <div class="crumbs"><button class="btn up" data-up ${dir === "/" ? "disabled" : ""}>${icon("up")}Up</button>
-        <button data-dir="/">volume ${name}</button>${crumbs.map((c, i) => `<span>›</span><button data-dir="/${crumbs.slice(0, i + 1).join("/")}">${c}</button>`).join("")}</div>
+        <button data-back>Docker</button><span>›</span><button data-dir="/">volume ${name}</button>${crumbs.map((c, i) => `<span>›</span><button data-dir="/${crumbs.slice(0, i + 1).join("/")}">${c}</button>`).join("")}</div>
       <div class="tools"><button class="btn">Rescan</button><label class="search">⌕<input type="search" placeholder="Filter"></label>
         <div class="seg"><button aria-pressed="true">Treemap</button><button aria-pressed="false">Bars</button></div></div></div>
     <div class="scroll">

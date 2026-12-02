@@ -40,6 +40,18 @@
         font-size: 15px;
         padding-right: 12px;
       }
+      /* A longer line of marks wraps instead of pushing the tray off screen. */
+      .tray {
+        width: max-content;
+        max-width: calc(100% - 32px);
+      }
+      .tray .what {
+        min-width: 0;
+        white-space: normal;
+      }
+      .tray .btn {
+        flex: none;
+      }
       /* Docker's columns: Created gives way first, then Last used. */
       .list.docker .row {
         grid-template-columns: 34px minmax(200px, 1fr) 76px 76px 88px 80px 36px;

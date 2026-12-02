@@ -134,6 +134,8 @@ Commands: `toggle_mark {page:"docker", id}` (band: `mark_docker_bulk` with the k
 
 **Produces:** `TrayView {docker_frees: Option<u64>, docker: usize, trim: bool}` (never added into `frees`); `Confirm` on a review with `problems` returns `Refused(problems[0])` and no `AskNative`; the page disables confirm buttons while `problems` is not empty; `DialogBody::Finish.vm_disk: Option<(u64,u64)>` shown as "Docker.raw on this Mac: X before, Y after".
 
+From the mockup (`docker.html`): the tray's mixed case (`#mixed`) and its wrap rule; Last used and Created read as `fmt::ago` writes them, with `~` when worked out, so the bridge sends them as text; inspector sizes come from Rust (`human_size`, "910.0 MB") and columns from TS `humanSize` ("910 MB"), so make the page show one figure one way.
+
 Also: `DialogBody::Review` gains `docker: Option<{frees, items}>` shown in the recap, and the blocker lines reach the page without "(m marks them)" (the session returns the names, each front end words the line).
 
 - [ ] Tests: `a_docker_only_review_says_what_it_frees_inside_docker`, `a_review_with_a_blocker_asks_nothing`, `docker_marks_show_their_own_figure_in_the_tray`, `finish_carries_the_vm_disk`; Playwright for the disabled button and the finish line. Implement, commit.

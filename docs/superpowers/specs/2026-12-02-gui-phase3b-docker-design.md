@@ -173,6 +173,8 @@ Treemap: one level, no nesting; boxes use the neutral "caution" colour.
 - **Tray:** Docker marks add nothing to `joint_frees` or `tools_up_to`. Show what
   they free inside Docker (`Session::docker_frees`) as its own figure, plus
   "VM disk trim" when marked, never added into the Mac's free space.
+  (proposal, in the mockup) With folders marked too, the Mac's figure leads and
+  Docker's figure joins the text line, which wraps in a narrow window.
 - **Review problems:** shown, but the confirm buttons stay live. Disable them,
   and have the bridge refuse before it opens the native question.
 - (proposal, found building the mockups) **Review figures:** the recap counts only
