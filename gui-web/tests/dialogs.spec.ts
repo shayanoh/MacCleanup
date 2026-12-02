@@ -1,0 +1,186 @@
+import { command, expect, push, review, sent, snap, test } from "./app";
+
+test("a new dialog has no focused button: return and space do nothing", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await push(page, snap({ dialog: review() }));
+  await expect(page.getByRole("dialog")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press(" ");
+  expect(await sent(page)).toEqual([]);
+  await page.keyboard.press("Escape");
+  expect(await sent(page)).toEqual([{ type: "cancel" }]);
+});
+
+test("commands must be seen before confirm; reaching the end reports once", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 600 });
+  await page.goto("/");
+  const commands = Array.from({ length: 12 }, (_, i) => command(i));
+  const dialog = review({ commands });
+  await push(page, snap({ dialog }));
+  const go = page.getByRole("button", { name: "Move to ToBeDeleted" });
+  await expect(go).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Delete for good…" }),
+  ).toBeDisabled();
+  expect(await sent(page)).toEqual([]);
+  await page.locator(".sheet .body").evaluate((el) => (el.scrollTop = 9999));
+  await expect
+    .poll(() => sent(page))
+    .toEqual([{ type: "commands_shown", dialog: 7 }]);
+  await push(page, snap({ dialog: { ...dialog, commands_shown: true } }));
+  await go.click();
+  expect(await sent(page)).toEqual([
+    { type: "commands_shown", dialog: 7 },
+    { type: "confirm", dialog: 7 },
+  ]);
+});
+
+test("delete for good is a second step", async ({ page }) => {
+  await page.goto("/");
+  await push(page, snap({ dialog: review() }));
+  await page.getByRole("button", { name: "Delete for good…" }).click();
+  await push(
+    page,
+    snap({ dialog: { ...review({}, 8), kind: "irreversible", needs_y: true } }),
+  );
+  await page
+    .getByRole("button", { name: "Delete for good", exact: true })
+    .click();
+  expect(await sent(page)).toEqual([
+    { type: "to_irreversible", dialog: 7 },
+    { type: "confirm", dialog: 8 },
+  ]);
+});
+
+test("tab stays in the dialog", async ({ page }) => {
+  await page.goto("/");
+  await push(page, snap({ dialog: review() }));
+  for (let i = 0; i < 8; i++) {
+    await page.keyboard.press("Tab");
+    expect(
+      await page.evaluate(() => !!document.activeElement?.closest(".app")),
+    ).toBe(false);
+  }
+});
+
+test("progress, result, quit warning and manual dialogs", async ({ page }) => {
+  await page.goto("/");
+  await push(
+    page,
+    snap({
+      dialog: {
+        id: 1,
+        needs_y: false,
+        kind: "deleting",
+        phase: "command",
+        done: 1,
+        total: 3,
+        disk: 1,
+        of: 4,
+        current: "/Users/demo/x",
+        last_line: "waiting for the lock",
+        cancelling: false,
+      },
+    }),
+  );
+  await expect(page.getByRole("dialog")).toContainText("waiting for the lock");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await push(
+    page,
+    snap({
+      dialog: {
+        id: 2,
+        needs_y: false,
+        kind: "finish",
+        moved: 5_000_000,
+        emptied: 0,
+        free_before: 1,
+        free_after: 2,
+        failures: 0,
+        first_failure: null,
+        commands: [],
+        can_retry: false,
+      },
+    }),
+  );
+  await expect(
+    page.getByRole("heading", { name: "Moved 5.0 MB" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Done" }).click();
+  await push(
+    page,
+    snap({
+      dialog: {
+        id: 3,
+        needs_y: true,
+        kind: "quit_warning",
+        count: 2,
+        disk: 10,
+      },
+    }),
+  );
+  await page.getByRole("button", { name: "Stay" }).click();
+  await page.getByRole("button", { name: "Quit anyway" }).click();
+  await push(
+    page,
+    snap({
+      dialog: {
+        id: 4,
+        needs_y: false,
+        kind: "manual",
+        reason: "The password prompt was cancelled.",
+        lines: ["sudo mv a b"],
+        copied: false,
+      },
+    }),
+  );
+  await page.getByRole("button", { name: "Copy" }).click();
+  await page.getByRole("button", { name: "I ran the commands" }).click();
+  expect(await sent(page)).toEqual([
+    { type: "cancel" },
+    { type: "confirm", dialog: 2 },
+    { type: "cancel" },
+    { type: "confirm", dialog: 3 },
+    { type: "manual_copy" },
+    { type: "manual_ran" },
+  ]);
+});
+
+test("ToBeDeleted lists items and offers restore, delete and empty", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "ToBeDeleted", exact: true }).click();
+  await push(
+    page,
+    snap({
+      screen: "tobedeleted",
+      held: {
+        disk: 4096,
+        items: [
+          {
+            id: "3:0",
+            name: "old",
+            original: "/Users/demo/old",
+            size: 1,
+            disk: 4096,
+            deleted_at: 1_700_000_000,
+          },
+        ],
+      },
+    }),
+  );
+  await page.getByRole("button", { name: "Restore" }).click();
+  await page.getByRole("button", { name: "Delete for good…" }).click();
+  await page.getByRole("button", { name: "Empty ToBeDeleted…" }).click();
+  expect(await sent(page)).toEqual([
+    { type: "show", page: "tobedeleted" },
+    { type: "restore", id: "3:0" },
+    { type: "ask_delete_forever", id: "3:0" },
+    { type: "ask_empty_all" },
+  ]);
+});

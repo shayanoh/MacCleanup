@@ -1,11 +1,15 @@
-import { expect, test } from "@playwright/test";
-import type { Snapshot } from "../src/types";
+import { expect, push, sent, snap, test } from "./app";
 
 declare global {
   interface Window {
     __pwned?: number;
   }
 }
+
+const row = (page: import("@playwright/test").Page, name: string) =>
+  page.locator(`.row[data-name="${name}"]`);
+const tile = (page: import("@playwright/test").Page, name: string) =>
+  page.locator(`.tile[data-name="${name}"]`);
 
 test("the page is served with the app's content security policy", async ({
   page,
@@ -16,37 +20,130 @@ test("the page is served with the app's content security policy", async ({
   );
 });
 
-test("shows the rows of a snapshot", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByText("notes.txt")).toBeVisible();
-  await expect(page.getByRole("button", { name: "docs" })).toBeVisible();
-  await expect(page.getByText("/Users/demo")).toBeVisible();
-});
-
-test("clicking a folder sends open_folder with its id and nothing else", async ({
+test("shows the rows of a snapshot in the list and the treemap", async ({
   page,
 }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "docs" }).click();
-  expect(await page.evaluate(() => window.__fake?.sent)).toEqual([
+  await expect(row(page, "notes.txt")).toBeVisible();
+  await expect(tile(page, "Developer")).toBeVisible();
+  await expect(tile(page, "Developer").locator(".kid")).toHaveCount(2);
+  await expect(page.getByText("/Users/demo", { exact: true })).toBeVisible();
+});
+
+test("double click opens a folder by its id and nothing else", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await row(page, "Developer").dblclick();
+  expect(await sent(page)).toContainEqual({ type: "open_folder", id: "1:0" });
+});
+
+test("ticking a row asks to toggle its mark; the box waits for the answer", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const box = page.getByLabel("Mark notes.txt");
+  await box.click();
+  expect(await sent(page)).toEqual([
+    { type: "toggle_mark", page: "explorer", id: "1:3" },
+  ]);
+  await expect(box).not.toBeChecked();
+  await expect(page.getByLabel("Mark Library")).toBeDisabled();
+});
+
+test("headers sort and show the direction; the filter is debounced", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(
+    page.getByRole("columnheader", { name: "On disk" }),
+  ).toHaveAttribute("aria-sort", "descending");
+  await page.getByRole("columnheader", { name: "Name" }).click();
+  await page.getByLabel("Filter").pressSequentially("dev", { delay: 20 });
+  await expect
+    .poll(() => sent(page))
+    .toEqual([
+      { type: "set_sort", by: "name" },
+      { type: "set_filter", text: "dev" },
+    ]);
+});
+
+test("hovering a row lights its tile and the other way, without scrolling", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1240, height: 520 });
+  await page.goto("/");
+  await row(page, "Developer").hover();
+  await expect(tile(page, "Developer")).toHaveClass(/hov/);
+  const scroll = page.locator(".scroll");
+  await scroll.evaluate((el) => (el.scrollTop = 0));
+  await tile(page, ".cargo").hover({ position: { x: 5, y: 5 } });
+  await expect(row(page, ".cargo")).toHaveClass(/hov/);
+  expect(await scroll.evaluate((el) => el.scrollTop)).toBe(0);
+  await page.mouse.move(2, 2);
+  await expect(page.locator(".hov")).toHaveCount(0);
+});
+
+test("selecting opens the inspector; it survives new row ids", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await row(page, ".cargo").click();
+  const details = page.getByRole("complementary", { name: "Details" });
+  await expect(details.getByRole("heading", { name: ".cargo" })).toBeVisible();
+  const next = snap();
+  next.explorer.rows = next.explorer.rows.map((r, i) => ({
+    ...r,
+    id: `2:${i}`,
+  }));
+  await push(page, next);
+  await details.getByRole("button", { name: "Mark for cleanup" }).click();
+  expect(await sent(page)).toEqual([
+    { type: "toggle_mark", page: "explorer", id: "2:2" },
+  ]);
+});
+
+test("keyboard: arrows move, space marks, enter opens", async ({ page }) => {
+  await page.goto("/");
+  await row(page, "Developer").focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press(" ");
+  expect(await sent(page)).toEqual([
     { type: "open_folder", id: "1:0" },
+    { type: "toggle_mark", page: "explorer", id: "1:2" },
   ]);
 });
 
-test("ticking a row asks to toggle its mark on the explorer page", async ({
+test("the tray shows what you get back and opens the review", async ({
   page,
 }) => {
   await page.goto("/");
-  await page.getByLabel("mark notes.txt").check();
-  expect(await page.evaluate(() => window.__fake?.sent)).toEqual([
-    { type: "toggle_mark", page: "explorer", id: "1:1" },
-  ]);
+  await push(page, snap({ tray: { marked: 2, frees: 30_000_000_000 } }));
+  const tray = page.getByRole("region", { name: "Selection" });
+  await expect(tray).toContainText("+30.0 GB");
+  await expect(tray).toContainText("becomes 150 GB");
+  await tray.getByRole("button", { name: "Review" }).click();
+  expect(await sent(page)).toEqual([{ type: "open_review" }]);
+});
+
+test("bars keep the selection, and the theme is remembered", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await row(page, ".cargo").click();
+  await page.getByRole("button", { name: "Bars" }).click();
+  await expect(page.locator('.bar-row[data-name=".cargo"]')).toHaveClass(/sel/);
+  await page.getByRole("button", { name: "Day" }).click();
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
 
 test("a refused command shows the reason", async ({ page }) => {
   await page.goto("/");
   await page.evaluate(() => window.__fake?.failNext("that is protected"));
-  await page.getByLabel("mark notes.txt").check();
+  await page.getByLabel("Mark notes.txt").click();
   await expect(page.getByRole("alert")).toHaveText("that is protected");
 });
 
@@ -55,38 +152,12 @@ test("a file name with markup is shown as text and runs nothing", async ({
 }) => {
   await page.goto("/");
   const evil = "<img src=x onerror=window.__pwned=1>";
-  await page.evaluate((name) => {
-    const snap: Snapshot = {
-      seq: 2,
-      screen: "explorer",
-      free_now: 0,
-      notice: name,
-      dialog: null,
-      explorer: {
-        path: name,
-        can_go_up: false,
-        scanning: false,
-        total_rows: 1,
-        rows: [
-          {
-            id: "2:0",
-            name,
-            is_dir: false,
-            size: 1,
-            disk: 1,
-            frees: 1,
-            mtime: 0,
-            mark: "unmarked",
-            queued: false,
-          },
-        ],
-      },
-    };
-    window.__fake?.push(snap);
-  }, evil);
-  await expect(
-    page.getByRole("cell", { name: evil, exact: true }),
-  ).toBeVisible();
+  const s = snap({ notice: evil });
+  s.explorer.path = evil;
+  s.explorer.rows = [{ ...s.explorer.rows[0], name: evil }];
+  await push(page, s);
+  await expect(page.getByRole("status").first()).toHaveText(evil);
+  await expect(page.locator(".row .t")).toHaveText(evil);
   await expect(page.locator("img")).toHaveCount(0);
   expect(await page.evaluate(() => window.__pwned)).toBeUndefined();
 });

@@ -8,5 +8,20 @@ export function humanSize(bytes: number): string {
     value /= 1000;
     unit += 1;
   }
-  return `${unit === 0 ? value : value.toFixed(value < 10 ? 1 : 0)} ${UNITS[unit]}`;
+  return `${unit === 0 ? value : value.toFixed(value < 100 ? 1 : 0)} ${UNITS[unit]}`;
 }
+
+export const maybeSize = (bytes: number | null) =>
+  bytes === null ? "…" : humanSize(bytes);
+
+export function date(seconds: number): string {
+  if (seconds <= 0) return "";
+  return new Date(seconds * 1000).toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+export const count = (n: number, word: string) =>
+  `${n} ${word}${n === 1 ? "" : "s"}`;

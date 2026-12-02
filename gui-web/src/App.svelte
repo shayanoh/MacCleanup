@@ -1,19 +1,126 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import Dialog from "./Dialog.svelte";
   import Explorer from "./Explorer.svelte";
+  import { humanSize, maybeSize } from "./format";
+  import Held from "./Held.svelte";
+  import { applyTheme, getTheme, setTheme, type Theme } from "./theme";
   import type { Transport } from "./transport";
-  import type { Snapshot } from "./types";
+  import type { Command, PageName, Snapshot } from "./types";
 
   let { transport }: { transport: Transport } = $props();
   let snapshot = $state<Snapshot | null>(null);
+  let error = $state<string | null>(null);
+  let theme = $state<Theme>(getTheme());
+  applyTheme(getTheme());
 
   onMount(() => transport.subscribe((s) => (snapshot = s)));
+
+  async function send(command: Command) {
+    error = null;
+    try {
+      await transport.send(command);
+    } catch (reason) {
+      error = reason instanceof Error ? reason.message : String(reason);
+    }
+  }
+
+  function pick(next: Theme) {
+    theme = next;
+    setTheme(next);
+  }
+
+  $effect(() => {
+    document.documentElement.dataset.animate =
+      snapshot?.animate === false ? "off" : "on";
+  });
+
+  // `null` pages are not built yet: dimmed.
+  const nav: [string, [string, PageName | null][]][] = [
+    ["Browse", [["Home", null], ["Explorer", "explorer"]]],
+    [
+      "Clean up",
+      [
+        ["Leftovers", null],
+        ["Uninstall", null],
+        ["Caches & Projects", null],
+        ["Runtimes", null],
+        ["Docker", null],
+        ["Time Machine", null],
+      ],
+    ],
+    ["Kept for now", [["ToBeDeleted", "tobedeleted"]]],
+  ];
+
+  let gauge = $derived(snapshot?.gauge);
+  let tray = $derived(snapshot?.tray);
+  const percent = (part: number) =>
+    gauge?.total ? Math.max(0, Math.min(100, (part / gauge.total) * 100)) : 0;
 </script>
 
-<main>
-  {#if snapshot}
-    <Explorer {snapshot} {transport} />
-  {:else}
-    <p>Starting…</p>
+{#if snapshot && gauge && tray}
+  <div class="app" inert={!!snapshot.dialog}>
+    <aside class="side">
+      <div class="drag"></div>
+      <div class="brand"><i></i>MacCleanup</div>
+      <nav class="nav" aria-label="Pages">
+        {#each nav as [group, items] (group)}
+          <div class="group">{group}</div>
+          {#each items as [title, page] (title)}
+            <button
+              class={page ? "" : "soon"}
+              disabled={!page}
+              title={page ? undefined : "Not built yet. Use the terminal app."}
+              aria-current={page === snapshot.screen ? "page" : undefined}
+              onclick={() => page && send({ type: "show", page })}
+            >
+              {title}
+              {#if page === "tobedeleted" && snapshot.held.items.length}
+                <span class="count">{snapshot.held.items.length}</span>
+              {/if}
+            </button>
+          {/each}
+        {/each}
+      </nav>
+      <div class="gauge" aria-label="Free space">
+        <div class="big">
+          <span>{humanSize(gauge.free_now)}</span><small>free</small>
+        </div>
+        <div class="sub">
+          of {humanSize(gauge.total)}, {humanSize(gauge.pending)} waiting in ToBeDeleted
+        </div>
+        <div class="bar" role="img" aria-label="Disk use">
+          <div class="used" style:width="{percent(gauge.total - gauge.free_now - gauge.pending)}%"></div>
+          <div class="held" style:width="{percent(gauge.pending)}%"></div>
+          <div class="would" style:width="{percent(tray.marked ? (tray.frees ?? 0) : 0)}%"></div>
+        </div>
+        <div class="legend">
+          <span>{tray.marked ? "If cleaned" : "Nothing marked"}</span>
+          <b>{tray.marked ? `+${maybeSize(tray.frees)}` : ""}</b>
+        </div>
+      </div>
+      <div class="theme" role="group" aria-label="Appearance">
+        <button aria-pressed={theme === "night"} onclick={() => pick("night")}>Night</button>
+        <button aria-pressed={theme === "day"} onclick={() => pick("day")}>Day</button>
+      </div>
+    </aside>
+
+    {#if snapshot.screen === "explorer"}
+      <Explorer {snapshot} {send} />
+    {:else}
+      <Held {snapshot} {send} />
+    {/if}
+
+  </div>
+
+  {#if snapshot.dialog}
+    <Dialog dialog={snapshot.dialog} {send} />
   {/if}
-</main>
+  {#if error}
+    <div class="toast on" role="alert">{error}</div>
+  {:else if snapshot.notice}
+    <div class="toast on" role="status">{snapshot.notice}</div>
+  {/if}
+{:else}
+  <p class="empty">Starting…</p>
+{/if}

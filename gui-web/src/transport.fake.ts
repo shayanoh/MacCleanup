@@ -1,5 +1,5 @@
 import type { Transport } from "./transport";
-import type { Command, Snapshot } from "./types";
+import type { Command, RowView, Snapshot } from "./types";
 
 /** What a browser test (or the dev loop) drives the page with. */
 export interface FakeControl {
@@ -15,42 +15,61 @@ declare global {
   }
 }
 
+const row = (
+  id: string,
+  name: string,
+  disk: number,
+  extra: Partial<RowView> = {},
+): RowView => ({
+  id,
+  name,
+  is_dir: true,
+  size: disk,
+  disk,
+  frees: disk,
+  mtime: 1_700_000_000,
+  mark: "unmarked",
+  queued: false,
+  safety: "caution",
+  kids: [],
+  ...extra,
+});
+
 export const sample: Snapshot = {
   seq: 1,
   screen: "explorer",
+  animate: true,
   free_now: 120_000_000_000,
   notice: null,
   dialog: null,
   explorer: {
+    sort: "disk",
+    reversed: false,
+    filter: "",
     path: "/Users/demo",
     can_go_up: false,
     scanning: false,
-    total_rows: 2,
+    total_rows: 4,
     rows: [
-      {
-        id: "1:0",
-        name: "docs",
-        is_dir: true,
-        size: 5_000_000,
-        disk: 6_000_000,
-        frees: 6_000_000,
-        mtime: 1_700_000_000,
-        mark: "unmarked",
-        queued: false,
-      },
-      {
-        id: "1:1",
-        name: "notes.txt",
-        is_dir: false,
-        size: 1200,
-        disk: 4096,
-        frees: 4096,
-        mtime: 1_700_000_100,
-        mark: "unmarked",
-        queued: false,
-      },
+      row("1:0", "Developer", 60_000_000_000, {
+        kids: [
+          { name: "aurora", disk: 30_000_000_000, safety: "caution" },
+          { name: "target", disk: 20_000_000_000, safety: "safe" },
+        ],
+      }),
+      row("1:1", "Library", 25_000_000_000, { safety: "guard" }),
+      row("1:2", ".cargo", 12_000_000_000, { safety: "safe" }),
+      row("1:3", "notes.txt", 4096, { is_dir: false, size: 1200 }),
     ],
   },
+  tray: { marked: 0, frees: 0 },
+  gauge: {
+    total: 494_000_000_000,
+    free_now: 120_000_000_000,
+    free_start: 120_000_000_000,
+    pending: 8_000_000_000,
+  },
+  held: { items: [], disk: 0 },
 };
 
 export function fakeTransport(): Transport {
