@@ -551,3 +551,33 @@ test("the details panel is wide, can be resized and remembers it", async ({
   for (let i = 0; i < 20; i++) await page.keyboard.press("ArrowRight");
   await expect.poll(width).toBe(300);
 });
+
+test("the window itself never scrolls and its buttons stay on one line", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1240, height: 800 });
+  await open(page, listSnap({ detail: detail() }));
+  await expect(panel(page)).toBeVisible();
+  const over = () =>
+    page.evaluate(
+      () =>
+        document.documentElement.scrollHeight -
+        document.documentElement.clientHeight,
+    );
+  await expect.poll(over).toBe(0);
+  // Nor can anything inside be scrolled out of its place, as focusing or
+  // revealing a row would.
+  await row(page, "node_modules").evaluate((el) => {
+    el.scrollIntoView({ block: "start" });
+    document.querySelector(".main")!.scrollTop = 100;
+  });
+  const rescan = page.getByRole("button", { name: "Rescan", exact: true });
+  expect((await rescan.boundingBox())!.y).toBeGreaterThanOrEqual(0);
+  expect(await page.locator(".main").evaluate((el) => el.scrollTop)).toBe(0);
+  const title = page.locator(".crumbs .path");
+  expect(await title.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  const button = page.getByRole("button", { name: "Unfold all" });
+  await expect
+    .poll(async () => (await button.boundingBox())!.height)
+    .toBeLessThan(34);
+});

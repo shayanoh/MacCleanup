@@ -299,6 +299,9 @@ button {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  /* The empty tray waits below the edge. `clip`, not `hidden`: nothing may
+     scroll this, or the top bar leaves the window. */
+  overflow: clip;
   background: var(--bg);
   position: relative;
 }
@@ -1631,4 +1634,26 @@ html[data-resizing] * {
 }
 .inspector code {
   overflow-wrap: anywhere;
+}
+.tools .btn,
+.tools .seg button {
+  white-space: nowrap;
+}
+.tools {
+  min-width: 0;
+}
+.tools .search {
+  flex: 0 1 200px;
+  min-width: 90px;
+}
+.top .crumbs .path {
+  min-width: 0;
+}
+.main > .top {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 52px;
+  row-gap: 6px;
+  padding-top: 8px;
+  padding-bottom: 8px;
 }
