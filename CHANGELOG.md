@@ -14,6 +14,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Fixed
 
+- Building from source no longer shows Cargo's warning about a redundant `homepage` field.
 - Pressing `f` in a review now makes `y` wait until the changed command lines have been drawn to the end again.
 - A read-only ToBeDeleted folder (or a lock file left by a `sudo` run) no longer stops the app from starting or makes the list look empty; deleting still needs write access.
 - Two copies of MacCleanup running at the same time can no longer lose entries from the ToBeDeleted list.
