@@ -1809,3 +1809,13 @@ html[data-resizing] * {
   color: var(--marked);
   font-weight: 600;
 }
+
+/* ---------- Docker's file browser ---------- */
+.browse .row {
+  grid-template-columns: 34px minmax(160px, 1fr) 100px 120px 14px;
+}
+.readonly {
+  color: var(--muted);
+  font-size: 12.5px;
+  margin: 10px 2px;
+}

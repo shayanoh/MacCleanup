@@ -13,6 +13,7 @@
     onhover,
     onclick,
     onopen,
+    plain = false,
   }: {
     rows: RowView[];
     /** Sizes are still coming in: boxes glide to them. */
@@ -24,6 +25,8 @@
     onhover: (key: string | null) => void;
     onclick: (row: RowView, event: MouseEvent) => void;
     onopen: (row: RowView) => void;
+    /** Only names and sizes: nothing here is on the Mac's disk to be freed. */
+    plain?: boolean;
   } = $props();
 
   let width = $state(0);
@@ -131,14 +134,18 @@
     style:top="{tip.y + 16}px"
   >
     <b>{tip.row.name}</b>
-    <span>
-      {humanSize(tip.row.size)} of files, {humanSize(tip.row.disk)} on disk
-    </span>
-    <br />
-    <span>
-      {tip.row.safety === "guard"
-        ? "Cannot be removed"
-        : `Deleting it frees ${maybeSize(tip.row.frees)}`}
-    </span>
+    {#if plain}
+      <span>{humanSize(tip.row.size)}</span>
+    {:else}
+      <span>
+        {humanSize(tip.row.size)} of files, {humanSize(tip.row.disk)} on disk
+      </span>
+      <br />
+      <span>
+        {tip.row.safety === "guard"
+          ? "Cannot be removed"
+          : `Deleting it frees ${maybeSize(tip.row.frees)}`}
+      </span>
+    {/if}
   </div>
 {/if}

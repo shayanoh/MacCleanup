@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import Browse from "./Browse.svelte";
   import Dialog from "./Dialog.svelte";
   import Docker from "./Docker.svelte";
   import Explorer from "./Explorer.svelte";
@@ -137,6 +138,8 @@
       <Explorer {snapshot} {send} />
     {:else if snapshot.list}
       <List {snapshot} {send} />
+    {:else if snapshot.browse}
+      <Browse {snapshot} {send} />
     {:else if snapshot.docker}
       <Docker {snapshot} {send} />
     {:else}

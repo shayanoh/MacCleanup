@@ -1,6 +1,8 @@
 // The motion between two folders. The old picture is a copy of the DOM as it
 // was, laid over the live one until the motion is under way.
 
+import { tick } from "svelte";
+
 export interface Move {
   into: boolean;
   /** The child folder entered or left: the box that opens or closes. */
@@ -268,4 +270,46 @@ export function morph(
   stage.append(scene);
   old.remove();
   return finish(stage, scene, motions);
+}
+
+const frame = () => new Promise((done) => requestAnimationFrame(done));
+
+/** Plays changes of folder over a page's graph and list stages. Call the
+ * result before the page redraws; `moving` says whether one is playing. */
+export function player(moving: (on: boolean) => void) {
+  let moves = 0;
+  return async (
+    mapStage: HTMLElement | undefined,
+    listStage: HTMLElement | undefined,
+    step: Move,
+  ) => {
+    const turn = ++moves;
+    moving(true);
+    const parts = [mapStage, listStage].map((stage) => {
+      const live = stage?.firstElementChild as HTMLElement | null;
+      if (!stage || !live) return null;
+      return { stage, live, old: ghost(live), tiles: readMap(live) };
+    });
+    // A sidebar that closes on the way must not still be sliding while the
+    // new boxes are measured.
+    const app = mapStage?.closest(".app");
+    app?.classList.add("still");
+    await tick();
+    for (const part of parts) if (part) cover(part.stage, part.old);
+    const [map, list] = parts;
+    const bars = map?.live.classList.contains("bars");
+    // Sliding starts at once: a longer new list would show below the old one.
+    const done: Promise<void>[] = [];
+    if (list) done.push(slide(list.stage, list.old, list.live, step.into));
+    if (map && bars) done.push(slide(map.stage, map.old, map.live, step.into));
+    // The map hears of a new width a frame late.
+    await frame();
+    await frame();
+    if (turn !== moves) return;
+    app?.classList.remove("still");
+    if (map && !bars && map.live.isConnected)
+      done.push(morph(map.stage, map.old, map.tiles, map.live, step));
+    await Promise.all(done);
+    if (turn === moves) moving(false);
+  };
 }

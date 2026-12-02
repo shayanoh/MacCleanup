@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import type {
+  BrowseView,
   DockerDetailView,
   DockerLineView,
   DockerPageView,
@@ -360,4 +361,144 @@ test("the tray sits under the page", async ({ page }) => {
   await expect(page.getByRole("region", { name: "Selection" })).toContainText(
     "freed inside Docker",
   );
+});
+
+const entry = (
+  id: string,
+  name: string,
+  patch: Partial<BrowseView["entries"][number]> = {},
+) => ({
+  id,
+  name,
+  hits: [],
+  is_dir: true,
+  size: 3_000_000,
+  mtime: 1_700_000_000,
+  share: 0.6,
+  ...patch,
+});
+
+const browse = (patch: Partial<BrowseView> = {}): BrowseView => ({
+  label: "volume pgdata",
+  crumbs: [{ id: "top", name: "volume pgdata" }],
+  loading: false,
+  error: null,
+  entries: [
+    entry("e1", "base"),
+    entry("e2", "PG_VERSION", { is_dir: false, size: 3, share: 0.1 }),
+  ],
+  more: 0,
+  total: 3_000_003,
+  items: 2,
+  sort: "size",
+  reversed: false,
+  filter: "",
+  empty: null,
+  ...patch,
+});
+
+const inside = (patch: Partial<BrowseView> = {}) =>
+  snap({ screen: "docker", docker: null, browse: browse(patch) });
+const deeper = () =>
+  inside({
+    crumbs: [
+      { id: "top", name: "volume pgdata" },
+      { id: "b", name: "base" },
+    ],
+    entries: [entry("e3", "16384")],
+  });
+const entryRow = (page: Page, name: string) =>
+  page.locator(`.browse .row[data-name="${name}"]`);
+
+test("the browser lists a folder, read-only", async ({ page }) => {
+  await open(page, inside());
+  await expect(page.locator(".main")).toContainText(
+    "Read-only: nothing here can be changed.",
+  );
+  await expect(page.locator(".stats")).toContainText("2 items");
+  await expect(page.locator(".stats")).toContainText(
+    "folders counted with everything inside",
+  );
+  await expect(entryRow(page, "PG_VERSION")).toContainText("3 B");
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Selection" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Up" })).toBeDisabled();
+  const nav = page.getByRole("navigation", { name: "Pages" });
+  await expect(nav.getByRole("button", { name: "Docker" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await page.locator('.tile[data-name="base"]').hover();
+  await expect(page.locator(".tip")).toContainText("3.0 MB");
+  await expect(page.locator(".tip")).not.toContainText("frees");
+});
+
+test("folders open by name, double click and Enter; ways out", async ({
+  page,
+}) => {
+  await open(page, inside());
+  await page.getByRole("button", { name: "base", exact: true }).click();
+  await entryRow(page, "base").locator(".num").first().dblclick();
+  await entryRow(page, "base").focus();
+  await page.keyboard.press("Enter");
+  await entryRow(page, "PG_VERSION").dblclick();
+  await push(page, deeper());
+  await page.getByRole("button", { name: "Up", exact: true }).click();
+  await page.getByRole("button", { name: "volume pgdata" }).click();
+  await page.getByRole("button", { name: "← Back to Docker" }).click();
+  await page.getByRole("columnheader", { name: "Modified" }).click();
+  await page.getByRole("button", { name: "Rescan" }).click();
+  await page.getByLabel("Filter").fill("16");
+  const to = (id: string) => ({ type: "browse_to", id });
+  await expect
+    .poll(() => sent(page))
+    .toEqual([
+      to("e1"),
+      to("e1"),
+      to("e1"),
+      to("top"),
+      to("top"),
+      { type: "browse_back" },
+      { type: "set_sort", by: "modified" },
+      { type: "rescan", all: false },
+      { type: "set_filter", text: "16" },
+    ]);
+});
+
+test("another folder moves in and empties the filter", async ({ page }) => {
+  await open(page, inside());
+  await page.getByLabel("Filter").fill("ba");
+  await push(page, deeper());
+  await expect(page.locator(".ghost").first()).toBeAttached();
+  await expect(page.getByLabel("Filter")).toHaveValue("");
+  await expect(entryRow(page, "16384")).toBeVisible();
+  await expect(page.locator(".ghost")).toHaveCount(0);
+});
+
+test("reading, errors and empty folders are said", async ({ page }) => {
+  await open(
+    page,
+    inside({ loading: true, entries: [], empty: "(reading the folder…)" }),
+  );
+  await expect(page.getByRole("status", { name: "Progress" })).toContainText(
+    "reading the folder",
+  );
+  await push(
+    page,
+    inside({ error: "this image has no shell", entries: [], empty: null }),
+  );
+  await expect(page.locator(".warnbar")).toContainText("no shell");
+  await push(page, inside({ entries: [], empty: "(empty)", more: 2 }));
+  await expect(page.locator(".main")).toContainText("(empty)");
+  await expect(page.locator(".main")).toContainText("2 more not shown");
+});
+
+test("coming back keeps the tab's selection", async ({ page }) => {
+  await open(page);
+  await row(page, "postgres:16").locator(".num").first().click();
+  await expect(row(page, "postgres:16")).toHaveClass(/sel/);
+  await push(page, inside());
+  await push(page, dockerSnap({ filter: "post" }));
+  await expect(row(page, "postgres:16")).toHaveClass(/sel/);
+  await expect(page.getByLabel("Filter")).toHaveValue("post");
 });

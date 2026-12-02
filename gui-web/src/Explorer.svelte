@@ -3,16 +3,7 @@
   import { date, humanSize, maybeSize, pageTitles } from "./format";
   import Grip from "./Grip.svelte";
   import Icon from "./Icon.svelte";
-  import {
-    cover,
-    DURATION,
-    ghost,
-    morph,
-    move,
-    readMap,
-    slide,
-    type Move,
-  } from "./navigate";
+  import { move, player } from "./navigate";
   import Tray from "./Tray.svelte";
   import Treemap from "./Treemap.svelte";
   import Warnings from "./Warnings.svelte";
@@ -45,11 +36,9 @@
   // Led here from a list: the second click of a double click made there may
   // still be on its way.
   let arrived = untrack(() => view.back) ? performance.now() : -Infinity;
-  let moves = 0;
   let moving = $state(false);
   // While a change of folder plays, nothing under the pointer lights up.
   let hovered = $derived(moving ? null : pointed);
-  const frame = () => new Promise((done) => requestAnimationFrame(done));
   // Before the page redraws for another folder, copy what is there now.
   $effect.pre(() => {
     const next = path;
@@ -62,40 +51,11 @@
         snapshot.animate &&
         !matchMedia("(prefers-reduced-motion: reduce)").matches
       )
-        void animate(step);
+        void animate(mapStage, listStage, step);
     });
   });
 
-  async function animate(step: Move) {
-    const turn = ++moves;
-    moving = true;
-    const parts = [mapStage, listStage].map((stage) => {
-      const live = stage?.firstElementChild as HTMLElement | null;
-      if (!stage || !live) return null;
-      return { stage, live, old: ghost(live), tiles: readMap(live) };
-    });
-    // A sidebar that closes on the way must not still be sliding while the
-    // new boxes are measured.
-    const app = mapStage?.closest(".app");
-    app?.classList.add("still");
-    await tick();
-    for (const part of parts) if (part) cover(part.stage, part.old);
-    const [map, list] = parts;
-    const bars = map?.live.classList.contains("bars");
-    // Sliding starts at once: a longer new list would show below the old one.
-    const done: Promise<void>[] = [];
-    if (list) done.push(slide(list.stage, list.old, list.live, step.into));
-    if (map && bars) done.push(slide(map.stage, map.old, map.live, step.into));
-    // The map hears of a new width a frame late.
-    await frame();
-    await frame();
-    if (turn !== moves) return;
-    app?.classList.remove("still");
-    if (map && !bars && map.live.isConnected)
-      done.push(morph(map.stage, map.old, map.tiles, map.live, step));
-    await Promise.all(done);
-    if (turn === moves) moving = false;
-  }
+  const animate = player((on) => (moving = on));
 
   let filter = $state("");
   let timer: ReturnType<typeof setTimeout> | undefined;
