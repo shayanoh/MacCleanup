@@ -4,6 +4,8 @@
 
 mod docker;
 mod flow;
+mod home;
+pub use home::*;
 mod lists;
 pub use lists::ListEmpty;
 mod marks;
@@ -127,6 +129,9 @@ pub struct Session {
     pub runner: Arc<dyn CommandRunner>,
     pub accounting: Accounting,
     pub free_now: u64,
+    /// The size of the scan root's volume; 0 if it could not be read.
+    pub(crate) total_space: u64,
+    pub(crate) home: HomeState,
     pub should_quit: bool,
     pub dialog: Option<Dialog>,
     /// Marked paths with their size and on-disk size (kept live while scanning).
@@ -152,6 +157,7 @@ impl Session {
         // Items left in ToBeDeleted by earlier sessions are pending too.
         accounting.set_pending(holding.total().unwrap_or_default());
         let free_now = volume::free_space(&root.path).unwrap_or(0);
+        let total_space = volume::total_space(&root.path).unwrap_or(0);
         let apps_roots = crate::catalog::appsdata::default_roots(policy.home());
         let mut session = Session {
             finishing: false,
@@ -205,6 +211,8 @@ impl Session {
             runner: Arc::new(SystemRunner),
             accounting,
             free_now,
+            total_space,
+            home: HomeState::default(),
             tick: 0,
             notice: None,
             should_quit: false,

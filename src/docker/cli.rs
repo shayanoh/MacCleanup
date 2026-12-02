@@ -16,7 +16,7 @@ use crate::docker::model::*;
 pub const CONTEXT: &str = "desktop-linux";
 const CURL: &str = "/usr/bin/curl";
 /// Where Docker Desktop keeps the VM disk, under the home folder.
-const VM_DISK: &str = "Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw";
+pub(crate) const VM_DISK: &str = "Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DockerError {

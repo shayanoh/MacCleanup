@@ -310,8 +310,7 @@ pub enum Detail {
     Blank,
 }
 
-/// How a front end writes a size, so one figure reads one way on its page.
-pub type SizeWords = fn(u64) -> String;
+pub use crate::fmt::SizeWords;
 
 /// Everything the details pane says about `line`. `dot` separates facts on
 /// one line, `ellipsis` stands for a figure not worked out.

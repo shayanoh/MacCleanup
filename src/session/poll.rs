@@ -15,6 +15,7 @@ impl Session {
         self.poll_discovery();
         self.poll_apps();
         self.process_refresh();
+        self.poll_home();
         if self.poll_targets() {
             self.changes.push(Change::List);
         }

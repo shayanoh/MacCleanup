@@ -3,6 +3,9 @@ use crate::usage::Usage;
 
 const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
 
+/// How a front end writes a size, so one figure reads one way on its page.
+pub type SizeWords = fn(u64) -> String;
+
 /// Decimal sizes (1 GB = 1,000,000,000 bytes), matching Finder and Docker.
 pub fn human_size(bytes: u64) -> String {
     if bytes < 1000 {
