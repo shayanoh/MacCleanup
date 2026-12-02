@@ -14,6 +14,7 @@ use crate::app::{App, DeleteProgress, Dialog, FinishInfo, ForeverTarget, QuitWar
 use crate::fmt::{both_usage, eighths_bar, human_size};
 use crate::glyphs::Glyphs;
 use crate::jobs::Phase;
+use crate::snapshots::describe::command_figure;
 
 /// Ticks a window takes to grow to full size (about a third of a second).
 pub const GROW_TICKS: u64 = 7;
@@ -45,15 +46,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     match &app.dialog {
         None => {}
         Some(Dialog::QuitWarning(w)) => quit_warning(frame, area, g, w, scale),
-        Some(Dialog::Review(r)) => review(
-            frame,
-            area,
-            g,
-            r,
-            app.review_scroll,
-            app.review_seen_end,
-            scale,
-        ),
+        Some(Dialog::Review(r)) => review(frame, area, app, r, scale),
         Some(Dialog::Irreversible(r)) => irreversible(frame, area, g, r, scale),
         Some(Dialog::ConfirmForever(t)) => confirm_forever(frame, area, g, t, scale),
         Some(Dialog::Deleting(p)) => deleting(frame, area, app, p, scale),
@@ -206,15 +199,9 @@ pub fn review_layout(area: Rect, r: &Review) -> ReviewLayout {
     }
 }
 
-fn review(
-    frame: &mut Frame,
-    area: Rect,
-    g: &Glyphs,
-    r: &Review,
-    scroll: usize,
-    seen_end: bool,
-    scale: f64,
-) {
+fn review(frame: &mut Frame, area: Rect, app: &App, r: &Review, scale: f64) {
+    let g = &app.glyphs;
+    let (scroll, seen_end) = (app.review_scroll, app.review_seen_end);
     let lay = review_layout(area, r);
     let (width, height) = (lay.width, lay.height);
     let Some(inner) = popup(
@@ -296,11 +283,13 @@ fn review(
                     },
                 ),
             ]));
+            // A snapshot's figure is not "up to": it may not be measured.
+            let figure = command_figure(&app.snaps, &c.id, human_size)
+                .unwrap_or_else(|| format!("up to {}", human_size(c.up_to)));
             body.push(Line::from(Span::styled(
                 format!(
-                    "    {}  up to {}  via {}",
+                    "    {}  {figure}  via {}",
                     c.tool,
-                    human_size(c.up_to),
                     fit_start(
                         &c.spec.program,
                         (inner.width as usize).saturating_sub(40),

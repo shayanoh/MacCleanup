@@ -5,6 +5,7 @@
 pub mod confetti;
 pub mod dialogs;
 pub mod docker;
+use docker::wrap_text;
 pub mod docker_files;
 pub mod explorer;
 pub mod graph;

@@ -3293,7 +3293,7 @@ fn time_machine_page_shows_snapshots_totals_free_space_and_marks() {
     let t = render(&mut e.app, 120, 30);
     for want in [
         "Time Machine snapshots",
-        "held by snapshots",
+        "what deleting them frees is not measured yet",
         "2026-11-07 03:28:42",
         "press m",
         "system, kept",
@@ -3306,6 +3306,29 @@ fn time_machine_page_shows_snapshots_totals_free_space_and_marks() {
     e.app.update(Action::ToggleMark);
     let marked = render(&mut e.app, 120, 30);
     assert_ne!(t, marked, "a mark changes the row");
+}
+
+#[test]
+fn time_machine_never_words_the_scan_figure_as_what_a_delete_frees() {
+    let mut e = snapshots_screen(GlyphMode::Nerd);
+    // Something both here and in a snapshot, as the scan would report it.
+    for width in [80, 120] {
+        let t = render(&mut e.app, width, 30);
+        assert!(!t.contains("held by snapshots"), "{t}");
+    }
+}
+
+#[test]
+fn reviewing_an_unmeasured_snapshot_says_so() {
+    let mut e = snapshots_screen(GlyphMode::Nerd);
+    e.app.update(Action::ToggleMark);
+    e.app.update(Action::OpenReview);
+    for _ in 0..12 {
+        e.app.update(Action::Tick);
+    }
+    let t = render(&mut e.app, 120, 30);
+    assert!(t.contains("size not measured"), "{t}");
+    assert!(!t.contains("up to 0"), "{t}");
 }
 
 #[test]

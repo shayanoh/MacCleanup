@@ -729,7 +729,7 @@ fn render_detail(frame: &mut Frame, area: Rect, app: &mut App, g: &Glyphs) {
 
 /// Break `text` into lines of at most `width` columns: at spaces where it
 /// can, in the middle of a word only when one word is wider than a line.
-fn wrap_text(text: &str, width: usize) -> Vec<String> {
+pub(super) fn wrap_text(text: &str, width: usize) -> Vec<String> {
     use unicode_width::UnicodeWidthChar;
     let width = width.max(1);
     let mut out: Vec<String> = Vec::new();

@@ -2,7 +2,9 @@
 //! bar that is also the select-all row, then one row per local snapshot with
 //! a mark box, an icon, a safety dot, its date, what deleting it would free
 //! (a range, once measured) and its kind. The total held by all snapshots is
-//! the scan's exact figure.
+//! the headline says
+//! what deleting them frees as far as it is measured; the scan's own figure
+//! is worded as what it is, files also in snapshots.
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -12,54 +14,34 @@ use ratatui::widgets::{Paragraph, Wrap};
 
 use super::{
     ACCENT, CAUTION, DANGER, DIM, SAFE, SELECTED_BG, fit, fit_pad, pad, panel, right, safety_color,
-    safety_dot,
+    safety_dot, wrap_text,
 };
 use crate::anim;
 use crate::app::App;
 use crate::fmt::human_size;
+use crate::glyphs::GlyphMode;
 use crate::safety::Safety;
-use crate::snapshots::{Held, Snapshot};
+use crate::snapshots::Snapshot;
+use crate::snapshots::describe::{
+    Cell, also_line, cell, count, empty, headline, held_range, kind, measuring, when,
+};
 
-/// `730 MB - 1.2 GB`, or one size when both ends read the same.
-fn range(h: &Held) -> String {
-    let (lo, hi) = (human_size(h.low), human_size(h.high));
-    if lo == hi { lo } else { format!("{lo} - {hi}") }
-}
-
-/// `950`, `12k`, `3.1M`: a file count in a few characters.
-fn count(n: u64) -> String {
-    match n {
-        0..=999 => n.to_string(),
-        1_000..=999_999 => format!("{}k", n / 1_000),
-        _ => format!("{:.1}M", n as f64 / 1_000_000.0),
-    }
-}
-
-/// What a snapshot's size cell says while it is being measured: the walk's
-/// count of files and bytes so far for the one running, "waiting" for the rest.
-fn measuring_text(app: &App, date: &str) -> String {
-    let (index, _) = app.snaps.progress.position();
-    if app.snaps.measuring.get(index as usize).map(String::as_str) != Some(date) {
-        return "waiting...".to_string();
-    }
-    let files = app.snaps.progress.files();
-    if files == 0 {
-        return "mounting...".to_string();
-    }
-    format!(
-        "{} files, {}",
-        count(files),
-        human_size(app.snaps.progress.held().low)
-    )
-}
-
-/// `2026-11-07-032842` shown as `2026-11-07 03:28:42`.
-fn pretty(date: &str) -> String {
-    match date.split('-').collect::<Vec<_>>().as_slice() {
-        [y, m, d, t] if t.len() == 6 => {
-            format!("{y}-{m}-{d} {}:{}:{}", &t[0..2], &t[2..4], &t[4..6])
-        }
-        _ => date.to_string(),
+/// What a snapshot's size cell says in this front end.
+fn cell_words(cell: Cell) -> (String, Style) {
+    let plain = Style::default();
+    let busy = plain.fg(CAUTION);
+    let dim = plain.fg(DIM);
+    match cell {
+        Cell::Blank => ("-".to_string(), dim),
+        Cell::NotMeasured => ("press m".to_string(), dim),
+        Cell::Queued => ("queued".to_string(), busy),
+        Cell::Waiting => ("waiting...".to_string(), busy),
+        Cell::Mounting => ("mounting...".to_string(), busy),
+        Cell::Measuring { files, bytes } => (
+            format!("{} files, {}", count(files), human_size(bytes)),
+            busy,
+        ),
+        Cell::Measured(h) => (held_range(&h, human_size), plain),
     }
 }
 
@@ -68,65 +50,65 @@ pub fn render(frame: &mut Frame, area: Rect, app: &mut App) {
     let block = panel(&g, format!(" {} Time Machine snapshots ", g.nav(6)));
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    if inner.height < 6 || inner.width < 30 {
+    if inner.height < 8 || inner.width < 30 {
         return;
     }
     let width = inner.width as usize;
-    app.layout.list_top = inner.y + 4;
-    app.layout.list_rows = inner.height - 5;
-    app.ensure_visible();
-
-    let held = app.stack.first().map_or(0, |n| n.snapshot_held());
-    let (measured, measured_count) = app.snaps.measured_total();
-    let mut totals = format!(
-        "held by snapshots {} {} (the scan's total)",
-        g.dot(),
-        human_size(held)
-    );
-    if measured_count > 0 {
-        totals.push_str(&format!(
-            " {} measured {} in {} snapshot(s)",
-            g.dot(),
-            range(&measured),
-            measured_count
-        ));
+    let accent = Style::default().fg(ACCENT);
+    let dim = Style::default().fg(DIM);
+    // The headline and the explanation take up to two rows each.
+    let wrapped = |text: String| -> Vec<String> {
+        let text = if g.mode == GlyphMode::Ascii {
+            text.replace('\u{b7}', g.dot())
+        } else {
+            text
+        };
+        let mut rows = wrap_text(&text, width);
+        rows.truncate(2);
+        rows
+    };
+    let head = wrapped(headline(&app.snaps, human_size));
+    let also = also_line(app.session.also_in_snapshots(), human_size).map(&wrapped);
+    let mut y = inner.y;
+    let mut row = |frame: &mut Frame, line: Line<'static>| {
+        frame.render_widget(Paragraph::new(line), Rect::new(inner.x, y, inner.width, 1));
+        y += 1;
+    };
+    for text in head {
+        row(frame, Line::from(Span::styled(text, accent)));
     }
-    frame.render_widget(
-        Paragraph::new(Span::styled(
-            fit(&totals, width, &g),
-            Style::default().fg(ACCENT),
-        )),
-        Rect::new(inner.x, inner.y, inner.width, 1),
-    );
     let settling = if app.snaps.settle.active(app.tick) {
         " (space is being released, updating)"
     } else {
         ""
     };
-    let free = Line::from(vec![
-        Span::styled("free now ", Style::default().fg(DIM)),
-        Span::styled(
-            human_size(app.free_now),
-            Style::default().fg(SAFE).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            format!(
-                " {} at start {}{settling}",
-                g.dot(),
-                human_size(app.accounting.free_at_start())
+    row(
+        frame,
+        Line::from(vec![
+            Span::styled("free now ", dim),
+            Span::styled(
+                human_size(app.free_now),
+                Style::default().fg(SAFE).add_modifier(Modifier::BOLD),
             ),
-            Style::default().fg(DIM),
-        ),
-    ]);
-    frame.render_widget(
-        Paragraph::new(free),
-        Rect::new(inner.x, inner.y + 1, inner.width, 1),
+            Span::styled(
+                format!(
+                    " {} at start {}{settling}",
+                    g.dot(),
+                    human_size(app.accounting.free_at_start())
+                ),
+                dim,
+            ),
+        ]),
     );
-
-    frame.render_widget(
-        Paragraph::new(status_line(app)),
-        Rect::new(inner.x, inner.y + 2, inner.width, 1),
-    );
+    for text in also.into_iter().flatten() {
+        row(frame, Line::from(Span::styled(text, dim)));
+    }
+    row(frame, status_line(app));
+    // The column header, then the list down to the hints.
+    let head_y = y + 1;
+    app.layout.list_top = head_y;
+    app.layout.list_rows = (inner.y + inner.height).saturating_sub(head_y + 1);
+    app.ensure_visible();
 
     // Columns: cursor, mark box, icon, safety dot, name, size, kind.
     let size_w = 20;
@@ -145,19 +127,12 @@ pub fn render(frame: &mut Frame, area: Rect, app: &mut App) {
             fit(&header, width, &g),
             Style::default().fg(DIM).add_modifier(Modifier::BOLD),
         )),
-        Rect::new(inner.x, inner.y + 3, inner.width, 1),
+        Rect::new(inner.x, head_y - 1, inner.width, 1),
     );
 
-    let list = Rect::new(inner.x, inner.y + 4, inner.width, app.layout.list_rows);
-    if app.snaps.items.is_empty() {
-        let (text, color) = match (&app.snaps.error, app.snaps.loaded) {
-            (Some(e), _) => (e.clone(), DANGER),
-            (None, true) => (
-                "No local snapshots. macOS makes them hourly while Time Machine is on.".to_string(),
-                DIM,
-            ),
-            (None, false) => ("Reading the snapshots...".to_string(), DIM),
-        };
+    let list = Rect::new(inner.x, head_y, inner.width, app.layout.list_rows);
+    if let Some((text, failed)) = empty(&app.snaps) {
+        let color = if failed { DANGER } else { DIM };
         frame.render_widget(
             Paragraph::new(text)
                 .wrap(Wrap { trim: true })
@@ -218,32 +193,28 @@ fn status_line(app: &App) -> Line<'static> {
             ),
         ])
     };
-    if app.snaps.measure.pending {
-        let p = &app.snaps.progress;
-        let (index, of) = p.position();
-        let files = p.files();
-        let secs = app.tick.saturating_sub(app.snaps.started_tick) / 20;
-        let found = if files == 0 {
+    if let Some(m) = measuring(&app.snaps, app.tick) {
+        let found = if m.files == 0 {
             "mounting".to_string()
         } else {
             format!(
                 "{} files {} {} found",
-                count(files),
+                count(m.files),
                 g.dot(),
-                human_size(p.held().low)
+                human_size(m.bytes)
             )
         };
-        let queued = match app.snaps.queue.len() {
+        let queued = match m.queued {
             0 => String::new(),
             n => format!(" {} {n} queued", g.dot()),
         };
         return busy(format!(
             "measuring snapshot {} of {}{} {found} {} {}{queued}",
-            index + 1,
-            of.max(1),
+            m.index + 1,
+            m.of,
             g.ellipsis(),
             g.dot(),
-            crate::fmt::duration(std::time::Duration::from_secs(secs)),
+            crate::fmt::duration(std::time::Duration::from_secs(m.secs)),
         ));
     }
     if app.snaps.job.pending {
@@ -302,27 +273,8 @@ fn snapshot_line(
     let snap = &app.snaps.items[i];
     let ours = snap.date.is_some();
     let marked = snap.id().is_some_and(|id| app.tool_marks.contains(&id));
-    let measuring = snap
-        .date
-        .as_ref()
-        .is_some_and(|d| app.snaps.measuring.contains(d));
-    let queued = snap
-        .date
-        .as_ref()
-        .is_some_and(|d| app.snaps.queue.contains(d));
-    let (size, size_style) = match (&snap.date, measuring) {
-        (Some(_), false) if queued => ("queued".to_string(), Style::default().fg(CAUTION)),
-        (Some(d), true) => (measuring_text(app, d), Style::default().fg(CAUTION)),
-        (Some(d), false) => match app.snaps.sizes.get(d) {
-            Some(h) => (range(h), Style::default()),
-            None => ("press m".to_string(), Style::default().fg(DIM)),
-        },
-        (None, _) => ("-".to_string(), Style::default().fg(DIM)),
-    };
-    let label = snap
-        .date
-        .as_deref()
-        .map_or_else(|| snap.name.clone(), pretty);
+    let (size, size_style) = cell_words(cell(&app.snaps, snap));
+    let label = snap.date.as_deref().map_or_else(|| snap.name.clone(), when);
     let safety = if ours {
         Safety::Safe
     } else {
@@ -347,7 +299,7 @@ fn snapshot_line(
     };
     let cursor = if selected { g.cursor() } else { " " };
     let icon = if ours { g.snapshot() } else { g.locked() };
-    let kind = if ours { "Time Machine" } else { "system, kept" };
+    let kind = kind(snap);
     Line::from(vec![
         Span::styled(format!("{cursor} "), Style::default().fg(ACCENT)),
         Span::styled(format!("{mark_glyph} "), mark_style),

@@ -181,16 +181,27 @@ impl Session {
 
     /// `a`: mark every Time Machine snapshot, or unmark them all when they are.
     pub fn mark_all_snapshots(&mut self) {
+        let all = self
+            .snaps
+            .items
+            .iter()
+            .filter_map(Snapshot::id)
+            .all(|id| self.tool_marks.contains(&id));
+        self.set_all_snapshots(!all);
+    }
+
+    /// Mark (or unmark) every Time Machine snapshot.
+    pub fn set_all_snapshots(&mut self, marked: bool) {
         let ids: Vec<String> = self.snaps.items.iter().filter_map(Snapshot::id).collect();
         if ids.is_empty() {
             return;
         }
-        if ids.iter().all(|id| self.tool_marks.contains(id)) {
+        if marked {
+            self.tool_marks.extend(ids);
+        } else {
             for id in &ids {
                 self.tool_marks.remove(id);
             }
-        } else {
-            self.tool_marks.extend(ids);
         }
         self.marks_changed();
     }
@@ -282,6 +293,21 @@ mod tests {
     use std::time::Duration;
 
     use crate::testutil::session;
+
+    #[test]
+    fn setting_all_snapshots_states_the_wanted_outcome() {
+        let (_dir, _home, mut s) = session(&["a.txt"]);
+        s.snaps.items = vec![crate::snapshots::Snapshot {
+            name: "com.apple.TimeMachine.2026-01-01-000000.local".to_string(),
+            date: Some("2026-01-01-000000".to_string()),
+        }];
+        s.tool_marks.insert("store".to_string());
+        s.set_all_snapshots(true);
+        s.set_all_snapshots(true);
+        assert_eq!(s.tool_marks.len(), 2);
+        s.set_all_snapshots(false);
+        assert_eq!(s.tool_marks.iter().collect::<Vec<_>>(), ["store"]);
+    }
 
     #[test]
     fn a_snapshot_that_is_gone_loses_its_mark() {

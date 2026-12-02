@@ -18,6 +18,8 @@ use std::time::Duration;
 use crate::catalog::{CommandRunner, CommandSpec, RunControl};
 use crate::scan::clone_facts;
 
+pub mod describe;
+
 const TMUTIL: &str = "/usr/bin/tmutil";
 const DISKUTIL: &str = "/usr/sbin/diskutil";
 const MOUNT_APFS: &str = "/sbin/mount_apfs";

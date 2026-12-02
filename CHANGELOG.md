@@ -23,6 +23,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Fixed
 
+- Time Machine: the page's total read as what deleting the snapshots would free. It now says what deleting them frees as far as it is measured, and separately how much of your current files snapshots also hold. A review no longer says an unmeasured snapshot frees "up to 0 B".
 - "Move, then empty now" (`x`) in a review no longer goes ahead when Docker would refuse part of it (an image or volume still held by an unmarked container).
 - An empty Caches & Projects or Runtimes list says it is still looking for installed tools, not that nothing was found.
 - GUI: clicks no longer wait while a scan runs (long lists made the page redraw for longer than the time between updates), and a click on a row that has since moved in the Explorer reaches that row instead of saying it is not in the last list.
