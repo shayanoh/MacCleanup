@@ -35,7 +35,7 @@ MacCleanup is macOS only. There are two programs:
 - `maccleanup`, the terminal app;
 - `maccleanup-gui`, the desktop app (experimental): a window with the same pages. [Its keys](docs/keys.md#desktop-app). In a list, click a folder's name or its arrow (or double click the row) to open it, and the `i` button or the rest of the row to show its details.
 
-The desktop app is in releases **after 0.10.0**. Until then, build it from source.
+The desktop app is in releases from **0.11.0** on.
 
 Docker, Time Machine and the other tools are only needed for their own pages.
 
