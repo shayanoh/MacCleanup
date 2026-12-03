@@ -7,6 +7,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 ### Added
 
 - Home shows how the disk is split (your folder, what snapshots also hold, everything else, free), and its biggest folders and new reminders (Time Machine, Docker, ToBeDeleted) open with `Enter` or a click.
+- Desktop app: the Home page (the app opens there) and the Time Machine page: mark and delete snapshots, measure what they hold, with their figures kept apart from the Mac's in the tray and the review.
 - Desktop app: the Docker page (a tab each for images, volumes and build cache, and the VM disk above them) with marking, details, review and result, and a read-only file browser to look inside images and volumes.
 - Desktop app: Caches & Projects is split into Projects and Tools & caches tabs; after Show in Explorer a button leads back, and a list page is as you left it (filter, details, scroll).
 - Desktop app lists: double click an item, or click its name, to show it in the Explorer; a single click shows its details.
@@ -23,6 +24,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Fixed
 
+- Desktop app: the result of a delete follows free space while macOS is still releasing it.
 - Time Machine: the page's total read as what deleting the snapshots would free. It now says what deleting them frees as far as it is measured, and separately how much of your current files snapshots also hold. A review no longer says an unmeasured snapshot frees "up to 0 B".
 - "Move, then empty now" (`x`) in a review no longer goes ahead when Docker would refuse part of it (an image or volume still held by an unmarked container).
 - An empty Caches & Projects or Runtimes list says it is still looking for installed tools, not that nothing was found.

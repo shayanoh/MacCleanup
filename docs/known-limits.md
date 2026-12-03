@@ -19,7 +19,8 @@
 
 ## Desktop app (experimental)
 
-- Home and Time Machine are not built yet and are dimmed. There is no release download: build it from source.
+- There is no release download: build it from source.
+- Time Machine has been tested with recorded `tmutil` answers and in a browser, not yet by hand in the real window with real snapshots; nor has the app's opening on Home.
 - A cleanup list, a Docker tab or a folder in the file browser shows up to 5000 lines, then says how many more there are; filter to reach them.
 - The Docker page and its file browser have been tested with recorded Docker answers and in a browser, not yet by hand in the real window with a running Docker Desktop.
 - A review that only moves folders, with no password step, has no macOS alert: the page's own button confirms it, as Enter does in the terminal app.

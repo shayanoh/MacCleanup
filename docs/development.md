@@ -47,6 +47,8 @@ changing the page (CI fails when it differs from a rebuild).
 
 A snapshot arrives up to ten times a second, so drawing it must stay cheap: the page keeps it in `$state.raw`, `gui-web/src/share.ts` reuses every unchanged part (list items by `id`), and nothing per row may build a formatter or similar. An id names a thing, never its position. A list page is destroyed when another page is shown: what must survive (selection and scroll per page and tab) lives in `List.svelte`'s (or `Docker.svelte`'s) module script, filter and inspected line in the bridge (`Bridge::places`). What comes and goes while reading must not move the page: on the Docker page and its file browser `Reading.svelte` appears after 200 ms on the totals line, which has a height of its own (beside the totals in the browser, in their place on the Docker page). `Grip.svelte` is the resize handle of the details column (width in `--details`, 300 to 560 px).
 
+Home and Time Machine are small components of their own (`Home.svelte`, `TimeMachine.svelte`) on the shared styles, `Tray` and `Reading`; their clickable mockups are `gui-web/mockups/home.html`. A figure about snapshots is never added to the Mac's: the tray, the sidebar gauge and the review keep it apart.
+
 Rules the front end must keep:
 
 - The page is not trusted. It names things only by ids from the last snapshot.

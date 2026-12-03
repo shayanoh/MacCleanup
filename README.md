@@ -50,7 +50,7 @@ Either way the `maccleanup` command lands in `~/.cargo/bin`, which `rustup` norm
 
 ### The desktop app (experimental)
 
-A window with the Explorer, Caches & Projects, Runtimes, Uninstall, Leftovers, Docker, a treemap, the review dialogs and the To Be Deleted page; Home and Time Machine are only in the terminal app so far. It is not in the releases yet: build it from a clone (no Node needed).
+A window with Home, the Explorer, Caches & Projects, Runtimes, Uninstall, Leftovers, Docker, Time Machine, a treemap, the review dialogs and the To Be Deleted page. It is not in the releases yet: build it from a clone (no Node needed).
 
 ```bash
 cargo install --path . --features gui   # installs maccleanup and maccleanup-gui
