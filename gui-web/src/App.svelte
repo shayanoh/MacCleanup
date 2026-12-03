@@ -10,6 +10,7 @@
   import Icon from "./Icon.svelte";
   import List from "./List.svelte";
   import type { IconName } from "./icons";
+  import { shortcut } from "./keys";
   import { share } from "./share";
   import { applyTheme, getTheme, setTheme, type Theme } from "./theme";
   import TimeMachine from "./TimeMachine.svelte";
@@ -45,8 +46,8 @@
       snapshot?.animate === false ? "off" : "on";
   });
 
-  // `null` pages are not built yet: dimmed.
-  const nav: [string, [string, IconName, PageName | null][]][] = [
+  // In the order of the terminal's menu (`app::SIDEBAR`).
+  const nav: [string, [string, IconName, PageName][]][] = [
     [
       "Browse",
       [
@@ -60,15 +61,26 @@
         ["Leftovers", "leftovers", "leftovers"],
         ["Uninstall", "uninstall", "uninstall"],
         ["Caches & Projects", "caches", "caches"],
-        ["Runtimes", "runtimes", "runtimes"],
         ["Docker", "docker", "docker"],
         ["Time Machine", "time", "time_machine"],
+        ["Runtimes", "runtimes", "runtimes"],
       ],
     ],
     ["Kept for now", [["To Be Deleted", "held", "tobedeleted"]]],
   ];
 
+  const pages = nav.flatMap(([, items]) => items.map(([, , page]) => page));
+  function key(event: KeyboardEvent) {
+    const wanted = snapshot && shortcut(event, snapshot, pages);
+    if (!wanted) return;
+    event.preventDefault();
+    if (wanted === "filter")
+      document.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+    else void send(wanted);
+  }
+
   let gauge = $derived(snapshot?.gauge);
+  let waiting = $derived(snapshot?.held.items.length ?? 0);
   let tray = $derived(snapshot?.tray);
   /** What snapshots free is never the Mac's figure: "+0 B" would read as
    * nothing to gain. */
@@ -76,6 +88,8 @@
   const percent = (part: number) =>
     gauge?.total ? Math.max(0, Math.min(100, (part / gauge.total) * 100)) : 0;
 </script>
+
+<svelte:window onkeydown={key} />
 
 {#if snapshot && gauge && tray}
   <div class="app" inert={!!snapshot.dialog}>
@@ -87,16 +101,13 @@
           <div class="group">{group}</div>
           {#each items as [title, icon, page] (title)}
             <button
-              class={page ? "" : "soon"}
-              disabled={!page}
-              title={page ? undefined : "Not built yet. Use the terminal app."}
               aria-current={page === snapshot.screen ? "page" : undefined}
-              onclick={() => page && send({ type: "show", page })}
+              onclick={() => send({ type: "show", page })}
             >
               <Icon name={icon} />{title}
               {#if page === "tobedeleted" && gauge.pending > 0}
                 <span class="badge" title="Waiting to be deleted">
-                  {humanSize(gauge.pending)}
+                  {waiting ? `${waiting} · ` : ""}{humanSize(gauge.pending)}
                 </span>
               {/if}
             </button>

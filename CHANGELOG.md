@@ -6,6 +6,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Added
 
+- Desktop app: keyboard shortcuts (Cmd+1 to Cmd+9 for the pages, Cmd+D to review, Cmd+F for the filter, Cmd+R and Shift+Cmd+R to rescan).
 - Home shows how the disk is split (your folder, what snapshots also hold, everything else, free), and its biggest folders and new reminders (Time Machine, Docker, ToBeDeleted) open with `Enter` or a click.
 - Desktop app: the Home page (the app opens there) and the Time Machine page: mark and delete snapshots, measure what they hold, with their figures kept apart from the Mac's in the tray and the review.
 - Desktop app: the Docker page (a tab each for images, volumes and build cache, and the VM disk above them) with marking, details, review and result, and a read-only file browser to look inside images and volumes.
@@ -19,6 +20,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Changed
 
+- Desktop app: the sidebar lists the pages in the terminal app's order, and the To Be Deleted badge counts what waits.
 - Desktop app: in the Explorer and Docker's file browser the graph and column headers now stay while the list scrolls, and the graph can be hidden; narrow windows drop the Modified column before names get cut.
 - Desktop app: the sidebar says how much was free at start, under what is free now.
 - Caches & Projects (terminal app): the graph shows the section under the cursor, not every group on the page.
