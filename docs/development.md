@@ -9,6 +9,7 @@ cargo fmt                                   # format
 cargo clippy --all-targets -- -D warnings   # lint
 cargo test                                  # unit and integration tests
 cargo build && python3 -I scripts/smoke_pty.py target/debug/maccleanup   # end-to-end run in a pseudo-terminal
+RUSTUP_TOOLCHAIN=1.95 scripts/check-crate.sh --allow-dirty                # the packed crate installs, with and without the GUI (minutes)
 ```
 
 The smoke script drives the real binary in a throwaway `HOME` (explorer, filter, mark, review, soft delete, restore, rescan, the Caches & Projects screen, the irreversible path, quit); set `DUMP=1` to print the screens it sees. A few slow checks only run on request, for example `cargo test --release stress_ -- --ignored --nocapture` (timing on a clone-heavy tree) and `cargo test real_uv -- --ignored --nocapture` (cancelling the real `uv` while it waits on a held cache lock, in a throwaway cache).
@@ -69,8 +70,8 @@ Rules the front end must keep:
 
 A release is an annotated version tag. Pushing `vX.Y.Z` runs `.github/workflows/release.yml`:
 
-1. **verify**: the tag must equal the `Cargo.toml` version, point at a commit on `main` and have a `CHANGELOG.md` entry; then fmt, clippy, tests and the smoke script run again.
-2. **build**: release binaries for `aarch64-apple-darwin` and `x86_64-apple-darwin` (the Apple Silicon one is cross-compiled on the Intel runner, so it is built but never run in CI), each as a `.tar.gz` with a `.sha256` file.
+1. **guard** and **verify**: the tag must equal the `Cargo.toml` version, point at a commit on `main` and have a `CHANGELOG.md` entry; then the whole CI workflow (`ci.yml`) runs on it: format, clippy and tests with and without `--features gui`, the smoke script, the web page's build, checks and tests, and the crate check.
+2. **build**: `scripts/package.sh` for `aarch64-apple-darwin` and `x86_64-apple-darwin` (the Apple Silicon one is cross-compiled on the Intel runner, so it is built but never run in CI): the terminal app as a `.tar.gz` and the desktop app as a `.zip`, each with a `.sha256` file. No Node: the web page is committed.
 3. **publish**: `cargo publish` to crates.io. This job uses the `release` environment, so it can wait for your approval. A crates.io version can be yanked but never reused, which is why it comes after everything that can fail.
 4. **release**: a GitHub release whose notes are the version's `CHANGELOG.md` section, with the binaries attached.
 

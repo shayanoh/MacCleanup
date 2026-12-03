@@ -104,6 +104,10 @@ TUI changes made on `main` meanwhile are brought over.
 
 ## Phase 4: CI, release and docs
 
+Built 2026-12-03 (design `../specs/2026-12-03-gui-phase4-release-design.md`).
+The unused-`signal-hook` warning did not appear in any build, so nothing was
+changed for it.
+
 1. CI `verify`: pnpm build, front-end checks and Playwright; clippy and tests
    with and without `--features gui`; rebuilt `gui-web/dist` and `gen/schemas`
    must equal the committed ones; unpack the crate and, on Rust 1.95 with

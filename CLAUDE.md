@@ -14,6 +14,8 @@ cargo fmt                                   # always format Rust code
 cargo clippy --all-targets -- -D warnings   # must be clean
 cargo test                                  # unit + integration tests (use `cargo test <name>` for one)
 cargo build && python3 -I scripts/smoke_pty.py target/debug/maccleanup   # end-to-end run in a pty (DUMP=1 prints screens)
+scripts/check-crate.sh --allow-dirty        # what `cargo install` gets, both ways (CI: Rust 1.95; locally RUSTUP_TOOLCHAIN=1.95)
+scripts/package.sh x86_64-apple-darwin v0.0.0-local /tmp/some-new-folder   # one target's release files
 ```
 
 In `gui-web`, format with `pnpm format` (CI runs `pnpm format:check`). CI and release jobs run on Intel (`macos-15-intel`) for now.
@@ -21,6 +23,8 @@ In `gui-web`, format with `pnpm format` (CI runs `pnpm format:check`). CI and re
 Add dependencies only with `cargo add`. Rust 2024 edition; ratatui 0.30 (use its re-exported `ratatui::crossterm`, not a separate crossterm dependency).
 
 ## Code map (`src/`)
+
+- (outside `src/`) `scripts/check-crate.sh` and `scripts/package.sh` are what CI and the release run; `.github/workflows/release.yml` calls `ci.yml` as its checks, so a new check goes into `ci.yml` only.
 
 - `session/` everything that is true whichever front end looks, and every rule about what may be marked, confirmed, deleted or quit: `mod.rs` (`Session`; fields are `pub(crate)` except the few `tests/` read (marked); the GUI bin reaches the session only through `bridge`), `types.rs` (shared plain types, `Change`), `marks.rs` (the selection and its rules), `flow.rs` (review, confirmation, delete and command jobs, ToBeDeleted, quitting, `finish_now` for a quit that cannot be cancelled), `poll.rs` (`Session::poll`, one step every 50 ms), `lists.rs` (discovery and list builds, `show(screen)`, folds), `docker.rs`, `snapshots.rs`. It may not use `ratatui`, `ui`, `input`, `glyphs`, `anim` or `app` (`tests/session_is_ui_free.rs`). A front end names things by identity (path, id, `LineKey`, `DialogId`), calls `show`, `poll` and `take_changes`, and catches its own view up from the `Change`s. `App` holds a `Session` and `Deref`s to it; use `self.session.x` where the borrow checker needs the two apart. Never decide in a front end what may be marked, confirmed or deleted.
 - `session/home.rs` what Home shows in both front ends (`Session::home_summary`: the disk split, five biggest folders, reminders; `reminder_text`); the clone-aware figures are computed on a thread while Home or Time Machine is shown. `app/homepage.rs` is the terminal's cursor over Home (`HomeRow`, by identity).
@@ -111,6 +115,7 @@ Add dependencies only with `cargo add`. Rust 2024 edition; ratatui 0.30 (use its
 
 ### UI conventions
 
+- The two front ends must match: a change to what a page shows or does lands in the terminal app and the desktop app (`gui-web/`, rebuild and commit `dist`) in the same change; what one cannot do goes into `docs/known-limits.md`.
 - Dialogs grow in over `GROW_TICKS` (`App::dialog_since`, restarted per dialog kind; content appears only once fully grown) and the congratulations window shows confetti (`ui/confetti.rs`, pure function of the tick). Both are off with `--no-animation`.
 - The filter belongs to one folder's list: `App::all_rows` is the full listing and `App::rows` what is shown (all code works on `rows`). It is cleared when the folder shown changes (Into/Out/rescan-all from a subfolder), kept on a refresh of the same folder, and `Esc` clears an active filter before it goes out or quits. While `filter.editing`, every printable key is text (`input::filter_key`).
 - Graph clicks: `graph::render_data` returns the clickable area of every box or bar (`GraphHit`), `ui::draw` clears `App::graph_hits` each frame and the screens store what they drew; `App::click` maps a hit to the list selection. A new graph must return its hits the same way.
@@ -127,7 +132,7 @@ Add dependencies only with `cargo add`. Rust 2024 edition; ratatui 0.30 (use its
 
 ## Design
 
-GUI (`maccleanup-gui`, `--features gui`; experimental: every page is built (Home, Explorer, Caches & Projects, Runtimes, Uninstall, Leftovers, Docker with its file browser, Time Machine, dialogs, ToBeDeleted); phases up to 3d are built; left is phase 4 (CI, release, docs); every change to a page lands in both front ends): `docs/superpowers/specs/2026-12-01-gui-design.md`, roadmap `docs/superpowers/plans/2026-12-01-gui-roadmap.md`, commands in `docs/development.md`. A UI-free session core shared by the TUI and a Tauri front end; the two must always match.
+GUI (`maccleanup-gui`, `--features gui`; experimental: every page is built (Home, Explorer, Caches & Projects, Runtimes, Uninstall, Leftovers, Docker with its file browser, Time Machine, dialogs, ToBeDeleted); phases up to 4 (CI, release, docs) are built; every change to a page lands in both front ends): `docs/superpowers/specs/2026-12-01-gui-design.md`, roadmap `docs/superpowers/plans/2026-12-01-gui-roadmap.md`, commands in `docs/development.md`. A UI-free session core shared by the TUI and a Tauri front end; the two must always match.
 
 Uninstaller and Leftovers pages: `docs/superpowers/specs/2026-11-07-uninstaller-leftovers-design.md` (built in 0.9.0; what is left is in `docs/known-limits.md`).
 
@@ -157,7 +162,7 @@ Every user-visible change gets a line under **Unreleased** in `CHANGELOG.md` (Ad
    ```
 
    `--cleanup=whitespace` is required: without it git drops the `### Added` heading lines. The tag must equal the `Cargo.toml` version with a `v`.
-6. Wait for the **Release** run (verify, build x2, publish, release; background `gh run watch` again). Then check that `gh release view vX.Y.Z` has the two `.tar.gz` and two `.sha256` assets and that crates.io lists the version (`curl -s -A maccleanup-release https://crates.io/api/v1/crates/maccleanup`).
+6. Wait for the **Release** run (guard, verify, build x2, publish, release; background `gh run watch` again). Then check that `gh release view vX.Y.Z` has the two `.tar.gz`, two `.zip` and four `.sha256` assets and that crates.io lists the version (`curl -s -A maccleanup-release https://crates.io/api/v1/crates/maccleanup`).
 7. Report: version, links to the release and the crate, anything that failed or was skipped.
 
 Never run `cargo publish` by hand for a version the workflow will publish, never move or delete a pushed tag after `publish` succeeded (bump to the next patch instead), and never tag from a commit CI has not passed. A pre-release (`cargo release rc`, tag `vX.Y.Z-rc.N`) is published as a GitHub pre-release and still goes to crates.io; only do one when asked, with its own changelog section.

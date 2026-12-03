@@ -30,42 +30,65 @@ Details: [docs/safety.md](docs/safety.md).
 
 ## Install
 
-**Requirements:** macOS (installing on Linux or Windows stops with an error) and a recent [Rust toolchain](https://rustup.rs) (1.95 or newer). Docker, Time Machine and the other tools are only needed for their own pages.
+MacCleanup is macOS only. There are two programs:
 
-### From crates.io
+- `maccleanup`, the terminal app;
+- `maccleanup-gui`, the desktop app (experimental): a window with the same pages. [Its keys](docs/keys.md#desktop-app). In a list, click a folder's name or its arrow (or double click the row) to open it, and the `i` button or the rest of the row to show its details.
+
+The desktop app is in releases **after 0.10.0**. Until then, build it from source.
+
+Docker, Time Machine and the other tools are only needed for their own pages.
+
+### From a GitHub release
+
+Each [release](https://github.com/shayanoh/MacCleanup/releases) has these files for Apple Silicon (`aarch64-apple-darwin`) and for Intel (`x86_64-apple-darwin`), each with a `.sha256` file:
+
+| File | Holds |
+|---|---|
+| `maccleanup-vX.Y.Z-<target>.tar.gz` | the terminal app, `maccleanup` |
+| `maccleanup-gui-vX.Y.Z-<target>.zip` | the desktop app, `maccleanup-gui` |
+
+Check a download against its `.sha256` file, unpack it, and remove the quarantine flag (the programs are not signed or notarized, so macOS blocks one downloaded in a browser). With Apple Silicon and version `X.Y.Z`:
 
 ```bash
-cargo install maccleanup
+# the terminal app
+shasum -a 256 -c maccleanup-vX.Y.Z-aarch64-apple-darwin.tar.gz.sha256
+tar -xzf maccleanup-vX.Y.Z-aarch64-apple-darwin.tar.gz
+xattr -dr com.apple.quarantine maccleanup-vX.Y.Z-aarch64-apple-darwin
+./maccleanup-vX.Y.Z-aarch64-apple-darwin/maccleanup
+
+# the desktop app: start it from a terminal too (it is a program, not a .app)
+shasum -a 256 -c maccleanup-gui-vX.Y.Z-aarch64-apple-darwin.zip.sha256
+unzip maccleanup-gui-vX.Y.Z-aarch64-apple-darwin.zip
+xattr -dr com.apple.quarantine maccleanup-gui-vX.Y.Z-aarch64-apple-darwin
+./maccleanup-gui-vX.Y.Z-aarch64-apple-darwin/maccleanup-gui
 ```
+
+### With cargo
+
+Needs a [Rust toolchain](https://rustup.rs), 1.95 or newer.
+
+```bash
+cargo install maccleanup                  # the terminal app only
+cargo install maccleanup --features gui   # both programs (releases after 0.10.0)
+```
+
+The programs land in `~/.cargo/bin`, which `rustup` normally puts on your `PATH`.
 
 ### From source
 
 ```bash
 git clone https://github.com/shayanoh/MacCleanup.git
 cd MacCleanup
-cargo install --path .
+cargo run --release                                       # run the terminal app
+cargo run --release --features gui --bin maccleanup-gui   # run the desktop app
+cargo install --path . --features gui                     # install both
 ```
 
-Either way the `maccleanup` command lands in `~/.cargo/bin`, which `rustup` normally puts on your `PATH`.
-
-### The desktop app (experimental)
-
-A window with Home, the Explorer, Caches & Projects, Runtimes, Uninstall, Leftovers, Docker, Time Machine, a treemap, the review dialogs and the To Be Deleted page. [Its keys](docs/keys.md#desktop-app). It is not in the releases yet: build it from a clone (no Node needed).
+No Node is needed: the desktop app's web page is committed, built. Only after changing it (`gui-web/`):
 
 ```bash
-cargo install --path . --features gui   # installs maccleanup and maccleanup-gui
-maccleanup-gui
-```
-
-In the list, click a folder's name or its arrow (or double click the row) to open it, and the `i` button or the rest of the row to show its details. **Up** is above the list and in its header.
-
-### Download a binary
-
-Each [release](https://github.com/shayanoh/MacCleanup/releases) has a `.tar.gz` for Apple Silicon (`aarch64-apple-darwin`) and for Intel (`x86_64-apple-darwin`), with a `.sha256` file to check it. The binaries are not signed or notarized, so if you downloaded one in a browser, macOS will block it until you remove the quarantine flag:
-
-```bash
-tar -xzf maccleanup-vX.Y.Z-aarch64-apple-darwin.tar.gz
-xattr -d com.apple.quarantine maccleanup-vX.Y.Z-aarch64-apple-darwin/maccleanup
+cd gui-web && pnpm install && pnpm build
 ```
 
 ## Use it

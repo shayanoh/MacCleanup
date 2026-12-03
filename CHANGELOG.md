@@ -6,6 +6,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Added
 
+- Releases ship the desktop app as `maccleanup-gui-vX.Y.Z-<target>.zip` (with a `.sha256`) for Apple Silicon and Intel; the terminal app's downloads are unchanged. The README says how to get both programs from a release, with cargo and from source.
 - Desktop app: the result window says what the session has freed, counting up, with confetti; pages fade in. All of it is off with --no-animation or the system's reduce motion setting.
 - Desktop app: the Working window says which command is running and for how long, explains a uv lock wait, and the quit warning can open To Be Deleted.
 - Desktop app: the Explorer's details say where the space would go (frees now, held by snapshots, shared, saved by cloning), its totals line counts and sizes the folder and shows the files scanned so far, and bars have tooltips.
@@ -19,7 +20,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 - Desktop app: the Runtimes, Uninstall (with when each app was last opened) and Leftovers pages.
 - Desktop app: the Caches & Projects page, with marking, folds, sort, filter, progress, a graph of the groups, details of a row and the folders sharing its data, and Show in Explorer.
 - Desktop app: Rescan buttons, and a warning when Full Disk Access is missing.
-- An experimental desktop app, `maccleanup-gui`, built from source with `--features gui`: the Explorer with a nested treemap (or bars), marking, sort and filter, an inspector, the review and delete dialogs, and a To Be Deleted page, in a night and a day theme, with animated moves between folders (the boxes inside a folder open out into its page, and close again on the way up). Steps that cannot be undone are confirmed in a macOS alert. The other pages are only in the terminal app so far; releases still ship the terminal app only.
+- An experimental desktop app, `maccleanup-gui` (`cargo install maccleanup --features gui`, or from source): the Explorer with a nested treemap (or bars), marking, sort and filter, an inspector, the review and delete dialogs, and a To Be Deleted page, in a night and a day theme, with animated moves between folders (the boxes inside a folder open out into its page, and close again on the way up). Steps that cannot be undone are confirmed in a macOS alert.
 
 ### Changed
 
