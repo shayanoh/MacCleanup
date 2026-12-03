@@ -4,6 +4,7 @@ use serde::Serialize;
 
 use super::snapshot::{clean_name, clean_text, page_size};
 use super::timemachine::{marked_among, marked_note};
+use crate::catalog::lock_hint;
 use crate::docker::analysis::TRIM_ITEM;
 use crate::jobs::Phase;
 use crate::safety::Safety;
@@ -45,6 +46,10 @@ pub enum DialogBody {
         current: String,
         /// The running command's last line, while a command runs.
         last_line: Option<String>,
+        /// How long it has run, while a command runs.
+        running: Option<String>,
+        /// Why it may be waiting.
+        hint: Option<&'static str>,
         cancelling: bool,
     },
     Finish {
@@ -174,6 +179,8 @@ pub struct OutcomeView {
     pub ok: bool,
     pub cancelled: bool,
     pub note: String,
+    /// Said under a command that failed on a lock.
+    pub hint: Option<&'static str>,
 }
 
 pub fn safety_name(s: Safety) -> &'static str {
@@ -246,7 +253,9 @@ pub(super) fn dialog_view(dialog: &Dialog, session: &Session) -> DialogView {
             disk: usage.disk,
         },
         Dialog::Deleting(p) => {
-            let status = session.command_status();
+            let status = session
+                .command_status()
+                .filter(|_| p.phase == Phase::Command);
             DialogBody::Deleting {
                 phase: match p.phase {
                     Phase::Moving => "moving",
@@ -259,6 +268,10 @@ pub(super) fn dialog_view(dialog: &Dialog, session: &Session) -> DialogView {
                 of: p.of.disk,
                 current: clean_name(p.current.as_os_str()),
                 cancelling: status.as_ref().is_some_and(|s| s.cancelling),
+                running: status
+                    .as_ref()
+                    .map(|s| crate::fmt::duration(s.elapsed.unwrap_or_default())),
+                hint: status.as_ref().and_then(|s| lock_hint(&s.last_line)),
                 last_line: status.map(|s| clean_text(&s.last_line)),
             }
         }
@@ -279,6 +292,7 @@ pub(super) fn dialog_view(dialog: &Dialog, session: &Session) -> DialogView {
                     ok: c.ok,
                     cancelled: c.cancelled,
                     note: clean_text(&c.note),
+                    hint: lock_hint(&c.note).filter(|_| c.lock_wait),
                 })
                 .collect(),
             can_retry: !f.retry.is_empty(),

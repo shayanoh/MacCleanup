@@ -7,7 +7,7 @@ pub mod tools;
 
 pub use artifacts::{ArtifactKind, Candidate, detect_artifacts};
 pub use command::{
-    CommandResult, CommandRunner, CommandSpec, RunControl, SystemRunner, is_lock_wait,
+    CommandResult, CommandRunner, CommandSpec, RunControl, SystemRunner, is_lock_wait, lock_hint,
 };
 pub mod resolve;
 pub mod runtimes;

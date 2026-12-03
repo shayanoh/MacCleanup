@@ -83,6 +83,8 @@ test("progress, result, quit warning and manual dialogs", async ({ page }) => {
         of: 4,
         current: "/Users/demo/x",
         last_line: "waiting for the lock",
+        running: "3s",
+        hint: null,
         cancelling: false,
       },
     }),
@@ -200,6 +202,7 @@ test("a run of commands only is not called a move", async ({ page }) => {
     ok,
     cancelled: false,
     note: "",
+    hint: null,
   });
   await push(
     page,
@@ -429,7 +432,9 @@ test("a result says while space is still being released", async ({ page }) => {
         settling,
         failures: 0,
         first_failure: null,
-        commands: [{ line: "tmutil", ok: true, cancelled: false, note: "" }],
+        commands: [
+          { line: "tmutil", ok: true, cancelled: false, note: "", hint: null },
+        ],
         can_retry: false,
         vm_disk: null,
       },
@@ -447,4 +452,91 @@ test("a result says while space is still being released", async ({ page }) => {
   await push(page, finish(false));
   await expect(line).toHaveText("");
   expect((await box()).y).toBe(before.y);
+});
+
+const hint = "Another uv process is using the cache.";
+
+test("a running command says which it is, how long, and why it waits", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await push(
+    page,
+    snap({
+      dialog: {
+        id: 1,
+        needs_y: false,
+        kind: "deleting",
+        phase: "command",
+        done: 0,
+        total: 2,
+        disk: 0,
+        of: 0,
+        current: "uv cache clean",
+        last_line: "waiting",
+        running: "12s",
+        hint,
+        cancelling: false,
+      },
+    }),
+  );
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("command 1 of 2, running for 12s");
+  await expect(dialog).toContainText(hint);
+  await expect(dialog).toContainText("retry with --force");
+});
+
+test("a command that failed on a lock says so in the result", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await push(
+    page,
+    snap({
+      dialog: {
+        id: 2,
+        needs_y: false,
+        kind: "finish",
+        moved: 0,
+        emptied: 0,
+        free_before: 1,
+        free_after: 1,
+        settling: false,
+        failures: 0,
+        first_failure: null,
+        commands: [
+          {
+            line: "uv cache clean",
+            ok: false,
+            cancelled: false,
+            note: "Timeout when waiting for lock",
+            hint,
+          },
+        ],
+        can_retry: false,
+        vm_disk: null,
+      },
+    }),
+  );
+  await expect(page.getByRole("dialog")).toContainText(hint);
+});
+
+test("the quit warning can show what is waiting", async ({ page }) => {
+  await page.goto("/");
+  await push(
+    page,
+    snap({
+      dialog: {
+        id: 3,
+        needs_y: true,
+        kind: "quit_warning",
+        count: 2,
+        disk: 10,
+      },
+    }),
+  );
+  await page.getByRole("button", { name: "Show “To Be Deleted”" }).click();
+  await expect
+    .poll(() => sent(page))
+    .toEqual([{ type: "cancel" }, { type: "show", page: "tobedeleted" }]);
 });

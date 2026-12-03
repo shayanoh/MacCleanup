@@ -188,6 +188,10 @@ export type DialogBody =
       of: number;
       current: string;
       last_line: string | null;
+      /** How long the running command has run. */
+      running: string | null;
+      /** Why it may be waiting. */
+      hint: string | null;
       cancelling: boolean;
     }
   | {
@@ -205,6 +209,8 @@ export type DialogBody =
         ok: boolean;
         cancelled: boolean;
         note: string;
+        /** Said under a command that failed on a lock. */
+        hint: string | null;
       }[];
       can_retry: boolean;
       /** `Docker.raw` on the Mac before and after Docker commands. */

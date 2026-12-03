@@ -59,6 +59,10 @@
     }
   }
   const act = (command: Command) => () => void send(command);
+  async function showHeld() {
+    await send({ type: "cancel" });
+    await send({ type: "show", page: "tobedeleted" });
+  }
 
   function key(event: KeyboardEvent) {
     if (event.key !== "Escape" || waiting) return;
@@ -230,7 +234,11 @@
               ? "Deleting for good"
               : "Running commands"}
         </h2>
-        <p class="sub">{dialog.done} of {dialog.total}</p>
+        <p class="sub">
+          {dialog.running === null
+            ? `${dialog.done} of ${dialog.total}`
+            : `command ${Math.min(dialog.done + 1, Math.max(1, dialog.total))} of ${Math.max(1, dialog.total)}, running for ${dialog.running}`}
+        </p>
       </header>
       <div class="body">
         <div
@@ -251,6 +259,12 @@
         {#if dialog.last_line}<div class="cmdbox">
             <code>{dialog.last_line}</code>
           </div>{/if}
+        {#if dialog.hint}
+          <p class="warnline">{dialog.hint}</p>
+          <p class="warnline">
+            Close it, or cancel here and retry with --force afterwards.
+          </p>
+        {/if}
       </div>
       <footer>
         <span class="hint">
@@ -318,6 +332,7 @@
             <p>
               {c.ok ? "Done" : c.cancelled ? "Cancelled" : "Failed"}. {c.note}
             </p>
+            {#if c.hint}<p class="warnline">{c.hint}</p>{/if}
           </div>
         {/each}
       </div>
@@ -373,6 +388,9 @@
           onclick={act({ type: "cancel" })}
         >
           Stay
+        </button>
+        <button class="btn primary" disabled={waiting} onclick={showHeld}>
+          Show “To Be Deleted”
         </button>
         <button class="btn" disabled={waiting} onclick={confirm}>
           Quit anyway

@@ -179,6 +179,15 @@ pub fn is_lock_wait(text: &str) -> bool {
         || (t.contains("timeout") && t.contains("lock"))
 }
 
+/// What to tell the user about a command waiting (or failed) on a lock, in
+/// both front ends.
+pub fn lock_hint(text: &str) -> Option<&'static str> {
+    is_lock_wait(text).then_some(
+        "Another uv process is using the cache (for example a `uv run` server). \
+         uv waits up to 5 minutes for it, then gives up.",
+    )
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandResult {
     pub ok: bool,

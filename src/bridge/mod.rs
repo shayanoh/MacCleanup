@@ -1249,10 +1249,13 @@ fn quitting() -> CommandError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::RunControl;
     use crate::catalog::command::FakeRunner;
+    use crate::jobs::Phase;
     use crate::scan::Space;
     use crate::session::MarkState;
     use crate::session::ReviewCommand;
+    use crate::session::{DeleteProgress, Dialog};
     use crate::testutil::session;
 
     fn bridge(files: &[&str]) -> (tempfile::TempDir, PathBuf, Bridge) {
@@ -1349,6 +1352,34 @@ mod tests {
         let (_d, _home, mut b) = bridge(&["a.txt"]);
         b.snapshot();
         assert_eq!(look(&mut b, "r0123"), Err(CommandError::UnknownRow));
+    }
+
+    fn working(b: &mut Bridge, phase: Phase) -> serde_json::Value {
+        b.session.dialog = Some(Dialog::Deleting(DeleteProgress {
+            done: 0,
+            total: 2,
+            usage: Default::default(),
+            of: Default::default(),
+            phase,
+            current: PathBuf::from("uv cache clean"),
+        }));
+        serde_json::to_value(b.snapshot()).unwrap()["dialog"].clone()
+    }
+
+    #[test]
+    fn a_running_command_says_how_long_and_why_it_waits() {
+        let (_d, _home, mut b) = bridge(&["a.txt"]);
+        let ctl = RunControl::new();
+        ctl.begin();
+        ctl.set_line("Cache is currently in-use, waiting for other uv processes");
+        b.session.cmd_ctl = Some(ctl);
+        let d = working(&mut b, Phase::Command);
+        assert_eq!(d["phase"], "command");
+        assert_eq!(d["running"], "0s");
+        assert!(d["hint"].as_str().unwrap().contains("uv"), "{d}");
+        b.session.cmd_ctl = None;
+        let d = working(&mut b, Phase::Moving);
+        assert!(d["running"].is_null() && d["hint"].is_null(), "{d}");
     }
 
     #[test]

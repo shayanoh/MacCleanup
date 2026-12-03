@@ -107,15 +107,6 @@ fn popup(
     (!growing).then_some(inner)
 }
 
-/// What to tell the user when a command is stuck on (or failed on) a lock
-/// held by another process. Empty for any other output.
-fn lock_hint(text: &str) -> Option<&'static str> {
-    crate::catalog::is_lock_wait(text).then_some(
-        "Another uv process is using the cache (for example a `uv run` server). \
-         uv waits up to 5 minutes for it, then gives up.",
-    )
-}
-
 /// How many rows these lines take once wrapped to `width` columns.
 fn wrapped_rows(lines: &[Line], width: usize) -> usize {
     let width = width.max(1);
@@ -642,7 +633,7 @@ fn deleting(frame: &mut Frame, area: Rect, app: &App, p: &DeleteProgress, scale:
             Style::default().fg(DIM),
         )));
         lines.push(Line::raw(""));
-        if let Some(hint) = lock_hint(last) {
+        if let Some(hint) = crate::catalog::lock_hint(last) {
             lines.push(Line::from(Span::styled(hint, Style::default().fg(CAUTION))));
             lines.push(Line::from(Span::styled(
                 "Close it, or cancel here and retry with --force afterwards.",
@@ -780,7 +771,7 @@ fn finish(frame: &mut Frame, area: Rect, app: &App, f: &FinishInfo, scale: f64) 
             Style::default().fg(color),
         )));
         if c.lock_wait
-            && let Some(hint) = lock_hint(&c.note)
+            && let Some(hint) = crate::catalog::lock_hint(&c.note)
         {
             lines.push(Line::from(Span::styled(
                 format!("    {hint}"),
