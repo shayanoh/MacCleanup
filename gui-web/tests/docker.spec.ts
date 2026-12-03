@@ -619,18 +619,12 @@ test("narrow with details open: the progress takes the totals' place", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 900, height: 700 });
+  // The details panel slides in, and a slow machine measured it half way: no
+  // motion here, so the first layout is the final one.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await open(page, dockerSnap({ detail: detail() }));
   const words = page.locator(".stats").getByText("in use inside Docker");
   await expect(words).toBeInViewport({ ratio: 1 });
-  // The details panel slides in; measure once the page has its final width.
-  await page.evaluate(() =>
-    Promise.all(
-      document
-        .getAnimations()
-        .filter((a) => a instanceof CSSTransition)
-        .map((a) => a.finished),
-    ),
-  );
   const before = await top(page, ".headbar");
   const reading = { phase: "reading image layers", done: 12, total: 400 };
   await push(

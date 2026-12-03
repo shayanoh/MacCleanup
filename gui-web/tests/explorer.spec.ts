@@ -420,11 +420,10 @@ for (const [width, opened] of [
     page,
   }) => {
     await page.setViewportSize({ width, height: 700 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto("/");
     if (opened)
       await page.getByRole("button", { name: "Details of .cargo" }).click();
-    // The details pane slides in: measure once everything is still.
-    await page.waitForFunction(() => document.getAnimations().length === 0);
     const places = async () => [
       (await page.locator(".main > .top").boundingBox())!.height,
       (await page.locator(".pinned").boundingBox())!.y,
