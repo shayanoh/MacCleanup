@@ -75,11 +75,18 @@ impl SnapState {
     /// Sum of the sizes measured so far, and how many Time Machine snapshots
     /// they cover.
     pub fn measured_total(&self) -> (Held, usize) {
-        let sum = self.sizes.values().fold(Held::default(), |a, h| Held {
-            low: a.low + h.low,
-            high: a.high + h.high,
-        });
-        (sum, self.sizes.len())
+        // A measurement can land after its snapshot has gone.
+        let listed = self.dates();
+        listed
+            .iter()
+            .filter_map(|d| self.sizes.get(d))
+            .fold((Held::default(), 0), |(a, n), h| {
+                let sum = Held {
+                    low: a.low + h.low,
+                    high: a.high + h.high,
+                };
+                (sum, n + 1)
+            })
     }
 
     pub fn dates(&self) -> Vec<String> {
@@ -126,6 +133,9 @@ impl Session {
                 Some(Err(e)) => {
                     self.snaps.items.clear();
                     self.snaps.error = Some(e);
+                    // Nothing listed can be reviewed, so nothing stays marked.
+                    self.tool_marks.retain(|id| !is_snapshot_id(id));
+                    self.marks_changed();
                 }
                 None => {}
             }
@@ -324,5 +334,74 @@ mod tests {
         }
         assert!(s.snaps.loaded);
         assert_eq!(s.tool_marks.iter().collect::<Vec<_>>(), ["store"]);
+    }
+
+    const A: &str = "2026-01-01-000000";
+
+    fn one(s: &mut crate::session::Session) {
+        s.snaps.items = vec![crate::snapshots::Snapshot {
+            name: format!("com.apple.TimeMachine.{A}.local"),
+            date: Some(A.to_string()),
+        }];
+    }
+
+    fn landed(s: &mut crate::session::Session) {
+        for _ in 0..2000 {
+            if s.poll_snapshots() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the list did not land");
+    }
+
+    #[test]
+    fn a_measurement_of_a_snapshot_that_is_gone_is_not_counted() {
+        let (_dir, _home, mut s) = session(&["a.txt"]);
+        one(&mut s);
+        let held = crate::snapshots::Held { low: 10, high: 20 };
+        s.snaps.sizes.insert(A.to_string(), held);
+        s.snaps.sizes.insert("2025-12-31-000000".to_string(), held);
+        assert_eq!(s.snaps.measured_total(), (held, 1));
+    }
+
+    #[test]
+    fn marks_go_when_the_list_cannot_be_read() {
+        let (_dir, _home, mut s) = session(&["a.txt"]);
+        one(&mut s);
+        s.tool_marks.insert(format!("snapshot:{A}"));
+        s.tool_marks.insert("store".to_string());
+        s.snaps.job.spawn(|| Err("no tmutil".to_string()));
+        landed(&mut s);
+        assert_eq!(s.tool_marks.iter().collect::<Vec<_>>(), ["store"]);
+    }
+
+    #[test]
+    fn what_a_snapshot_holds_is_not_added_to_the_exit_summary() {
+        let (_dir, _home, mut s) = session(&["a.txt"]);
+        s.runner = std::sync::Arc::new(crate::catalog::command::FakeRunner::new(&[]));
+        one(&mut s);
+        s.snaps.sizes.insert(
+            A.to_string(),
+            crate::snapshots::Held {
+                low: 1_000_000,
+                high: 2_000_000,
+            },
+        );
+        s.set_all_snapshots(true);
+        s.open_review();
+        let id = s.dialog_id;
+        s.report_commands_shown(id);
+        s.confirm(id, crate::session::Consent::Explicit);
+        for _ in 0..2000 {
+            s.poll();
+            if matches!(s.dialog, Some(crate::session::Dialog::Finish(_))) {
+                let summary = s.accounting.summary(s.free_now).unwrap_or_default();
+                assert!(!summary.contains("tool commands"), "{summary}");
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("no finish");
     }
 }

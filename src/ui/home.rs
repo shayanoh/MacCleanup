@@ -187,15 +187,20 @@ pub fn render(frame: &mut Frame, area: Rect, app: &mut App) {
     frame.render_widget(Paragraph::new(lines), content);
 
     if banner && banner_h > 0 {
-        let detail = if home.denied > 0 {
-            format!("{} locations could not be read. ", home.denied)
-        } else {
-            String::new()
+        let unread = match home.denied {
+            0 => String::new(),
+            1 => "1 folder could not be read. ".to_string(),
+            n => format!("{n} folders could not be read. "),
         };
-        let text = format!(
-            "{} Full Disk Access is off. {detail}Grant it to your terminal app in System Settings > Privacy & Security > Full Disk Access, then restart MacCleanup.",
-            g.warn()
-        );
+        // Unread folders alone do not show that access is off.
+        let text = if app.fda_missing {
+            format!(
+                "{} Full Disk Access is off. {unread}Grant it to your terminal app in System Settings > Privacy & Security > Full Disk Access, then restart MacCleanup.",
+                g.warn()
+            )
+        } else {
+            format!("{} {unread}", g.warn())
+        };
         frame.render_widget(
             Paragraph::new(text)
                 .wrap(Wrap { trim: true })

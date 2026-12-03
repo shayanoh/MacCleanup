@@ -56,7 +56,10 @@ pub fn render(frame: &mut Frame, area: Rect, app: &mut App) {
     let width = inner.width as usize;
     let accent = Style::default().fg(ACCENT);
     let dim = Style::default().fg(DIM);
-    // The headline and the explanation take up to two rows each.
+    // The headline and the explanation keep their rows by the width alone, so
+    // that neither a measurement nor the scan's figure moves the list. Both
+    // are under 120 characters at their longest.
+    let kept = if width < 120 { 2 } else { 1 };
     let wrapped = |text: String| -> Vec<String> {
         let text = if g.mode == GlyphMode::Ascii {
             text.replace('\u{b7}', g.dot())
@@ -64,11 +67,11 @@ pub fn render(frame: &mut Frame, area: Rect, app: &mut App) {
             text
         };
         let mut rows = wrap_text(&text, width);
-        rows.truncate(2);
+        rows.resize(kept, String::new());
         rows
     };
     let head = wrapped(headline(&app.snaps, human_size));
-    let also = also_line(app.session.also_in_snapshots(), human_size).map(&wrapped);
+    let also = wrapped(also_line(app.session.also_in_snapshots(), human_size).unwrap_or_default());
     let mut y = inner.y;
     let mut row = |frame: &mut Frame, line: Line<'static>| {
         frame.render_widget(Paragraph::new(line), Rect::new(inner.x, y, inner.width, 1));
@@ -100,7 +103,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &mut App) {
             ),
         ]),
     );
-    for text in also.into_iter().flatten() {
+    for text in also {
         row(frame, Line::from(Span::styled(text, dim)));
     }
     row(frame, status_line(app));
@@ -312,4 +315,44 @@ fn snapshot_line(
         Span::styled(format!(" {}", right(&size, size_w)), size_style),
         Span::styled(format!(" {}", pad(kind.to_string(), kind_w)), dim),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    use crate::app::{Action, Screen};
+    use crate::snapshots::{Held, Snapshot};
+    use crate::testutil::env;
+
+    #[test]
+    fn the_first_measurement_does_not_move_the_list() {
+        let mut e = env(&[("a", 10)]);
+        e.app.update(Action::GoTo(Screen::Snapshots));
+        let date = "2026-01-01-000000".to_string();
+        for width in [80, 100, 120, 160] {
+            e.app.snaps.sizes.clear();
+            e.app.snaps.items = vec![
+                Snapshot {
+                    name: format!("com.apple.TimeMachine.{date}.local"),
+                    date: Some(date.clone()),
+                },
+                Snapshot {
+                    name: "com.apple.TimeMachine.2026-01-02-000000.local".into(),
+                    date: Some("2026-01-02-000000".into()),
+                },
+            ];
+            let mut t = Terminal::new(TestBackend::new(width, 30)).unwrap();
+            t.draw(|f| crate::ui::draw(f, &mut e.app)).unwrap();
+            let before = e.app.layout.list_top;
+            let held = Held {
+                low: 100_000_000_000,
+                high: 120_000_000_000,
+            };
+            e.app.snaps.sizes.insert(date.clone(), held);
+            t.draw(|f| crate::ui::draw(f, &mut e.app)).unwrap();
+            assert_eq!(e.app.layout.list_top, before, "{width} wide");
+        }
+    }
 }

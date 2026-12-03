@@ -24,6 +24,8 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Fixed
 
+- The summary printed on exit no longer counts what deleted snapshots held as freed "up to"; a snapshot that disappears while it is measured is no longer counted, and a failed listing drops snapshot marks.
+- Terminal Home no longer says Full Disk Access is off when it is only some folders that could not be read.
 - Desktop app: the result of a delete follows free space while macOS is still releasing it.
 - Time Machine: the page's total read as what deleting the snapshots would free. It now says what deleting them frees as far as it is measured, and separately how much of your current files snapshots also hold. A review no longer says an unmeasured snapshot frees "up to 0 B".
 - "Move, then empty now" (`x`) in a review no longer goes ahead when Docker would refuse part of it (an image or volume still held by an unmarked container).

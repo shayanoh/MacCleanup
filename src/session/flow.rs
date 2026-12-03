@@ -829,7 +829,8 @@ impl Session {
         let succeeded: u64 = metas
             .iter()
             .zip(&outcomes)
-            .filter(|(_, out)| out.ok)
+            // What a snapshot holds is no upper bound of what was freed.
+            .filter(|(meta, out)| out.ok && !is_snapshot_id(&meta.id))
             .map(|(meta, _)| meta.up_to)
             .sum();
         if succeeded > 0 {

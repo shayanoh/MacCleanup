@@ -15,9 +15,9 @@ impl App {
     /// The row the cursor is on among those drawn; the first when it names
     /// none of them.
     pub(crate) fn home_cursor(&self) -> Option<&HomeRow> {
-        self.home_sel
-            .as_ref()
-            .or_else(|| self.home_hits.first().map(|(_, r)| r))
+        let drawn = |sel: &&HomeRow| self.home_hits.iter().any(|(_, r)| r == *sel);
+        // Before the first frame nothing is drawn, so nothing can be opened.
+        (self.home_sel.as_ref().filter(drawn)).or_else(|| self.home_hits.first().map(|(_, r)| r))
     }
 
     pub(super) fn home_move(&mut self, delta: i64) {
@@ -142,6 +142,50 @@ mod tests {
         draw(&mut e.app);
         e.app.update(Action::Into);
         assert!(e.app.current().path.ends_with("mid"));
+    }
+
+    #[test]
+    fn the_cursor_never_stays_on_a_row_that_is_not_drawn() {
+        let mut e = home();
+        e.app.focus = Focus::Main;
+        e.app.update(Action::Down); // mid
+        std::fs::remove_dir_all(e.home.join("mid")).unwrap();
+        e.app.update(Action::RescanAll);
+        wait_scan(&mut e.app);
+        draw(&mut e.app);
+        e.app.update(Action::Into);
+        assert_eq!(e.app.screen, Screen::Explorer);
+        assert!(e.app.current().path.ends_with("big"));
+    }
+
+    fn text(app: &mut App) -> String {
+        let mut t = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        t.draw(|f| crate::ui::draw(f, app)).unwrap();
+        t.backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect()
+    }
+
+    #[test]
+    fn unread_folders_alone_do_not_say_full_disk_access_is_off() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut e = home();
+        let shut = e.home.join("shut");
+        std::fs::create_dir(&shut).unwrap();
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
+        e.app.update(Action::RescanAll);
+        wait_scan(&mut e.app);
+        e.app.fda_missing = false;
+        let without = text(&mut e.app);
+        e.app.fda_missing = true;
+        let with = text(&mut e.app);
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(without.contains("1 folder could not be read"), "{without}");
+        assert!(!without.contains("Full Disk Access is off"), "{without}");
+        assert!(with.contains("Full Disk Access is off. 1 folder could not be read"));
     }
 
     #[test]
