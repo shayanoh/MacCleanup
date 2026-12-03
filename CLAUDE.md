@@ -100,6 +100,10 @@ Add dependencies only with `cargo add`. Rust 2024 edition; ratatui 0.30 (use its
 - Nothing slow may run on the UI thread. Moves and permanent deletes are `DeleteJob`s (`jobs.rs`): `start` for review deletes, `empty_held` for ToBeDeleted. A permanent delete is `Holding::delete_forever_with`, which uses the parallel `remove_tree` and publishes `DeleteCounters`; the job thread turns those into `Progress` events (fraction = bytes done / `of`). The manifest lock is never held while files are removed.
 - Background work: any request that can repeat (list rebuilds, set-wise space) must go through `bg::Latest`, and a caller that can fire every tick must not start a new job while one is `pending` (remember the request and rerun once: see `Session::rebuild_targets`). Starting a job per tick makes every result stale before it lands and hammers the clone-table locks the UI thread also needs. Show what a job is doing with `bg::Work` and a bar (`fmt::eighths_bar` for known steps, `fmt::marquee` for unknown).
 
+### Pages read once
+
+- Showing a page never reads again what was read (owner's rule, both front ends): `Session::show` builds the list only when `targets_synced` is false, and reads Docker or the snapshots only if never read or the last read failed. Anything that changes the data must say so itself (`process_refresh`, `reload_docker` after commands, `snapshots_deleted`), and a rescan goes through `Session::rescan_everything` / `rescan_folder`, never the scanner directly. `r` is how the user asks again.
+
 ### Caches & Projects list
 
 - Products vs intermediates: `catalog/split.rs` splits a build folder (Rust `target`, SwiftPM `.build`, Xcode `build`/DerivedData, Flutter, Gradle, Maven) into rows; products get `TRow::kept`, which every bulk mark skips (like command rows). A new build system that makes binaries or dist output must come with a splitter and a test that its products are kept. Project roots follow workspace markers (`artifacts::workspace_root`), and toolchain installs are recognised by layout (`TOOLCHAIN_SIGNATURES`), never by path.

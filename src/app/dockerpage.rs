@@ -329,12 +329,16 @@ mod tests {
         e.app.update(Action::GoTo(Screen::Docker));
         e.app.update(Action::GoTo(Screen::Explorer));
         e.app.update(Action::GoTo(Screen::Docker));
-        assert_eq!(e.app.dock.job.spawned, 1);
         wait_docker(&mut e.app);
+        e.app.update(Action::GoTo(Screen::Explorer));
+        e.app.update(Action::GoTo(Screen::Docker));
         assert_eq!(
-            e.app.dock.job.spawned, 2,
-            "the second request was remembered and ran once the first landed"
+            e.app.dock.job.spawned, 1,
+            "coming back reads nothing; r reads again"
         );
+        e.app.update(Action::Rescan);
+        assert_eq!(e.app.dock.job.spawned, 2);
+        wait_docker(&mut e.app);
     }
 
     #[test]

@@ -40,7 +40,21 @@ impl Session {
         let path = self.root.path.clone();
         let root = self.scanner.rescan_all(&path)?;
         self.root = Arc::clone(&root);
+        self.list_is_out_of_date();
         Some(root)
+    }
+
+    /// Scan one folder again; `None` if the scanner refused.
+    pub fn rescan_folder(&mut self, node: &Arc<Node>) -> Option<Arc<Node>> {
+        let fresh = self.scanner.rescan_dir(node)?;
+        self.list_is_out_of_date();
+        Some(fresh)
+    }
+
+    /// The scan the list was built from is being replaced.
+    fn list_is_out_of_date(&mut self) {
+        self.scan_epoch += 1;
+        self.targets_synced = false;
     }
 
     /// Leave the quit warning without quitting. `true` if it was open.

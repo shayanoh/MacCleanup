@@ -47,21 +47,39 @@ impl Session {
         }
     }
 
-    /// A front end now shows `screen`: start whatever it needs read.
+    /// A front end now shows `screen`: start whatever it needs and has not
+    /// been read yet. What was read stays until something changes it or a
+    /// rescan is asked for.
     pub fn show(&mut self, screen: Screen) {
         self.screen_shown = screen;
         match screen {
             Screen::Targets | Screen::Runtimes => {
                 self.start_discovery();
-                self.rebuild_targets();
+                self.build_if_out_of_date();
             }
             Screen::Uninstall | Screen::Leftovers => {
                 self.start_apps_discovery();
-                self.rebuild_targets();
+                self.build_if_out_of_date();
             }
-            Screen::Docker => self.reload_docker(),
-            Screen::Snapshots => self.reload_snapshots(),
+            // A read that failed is tried again: Docker may be running now.
+            Screen::Docker => {
+                if !self.dock.job.pending && (!self.dock.read_once || self.dock.error.is_some()) {
+                    self.reload_docker();
+                }
+            }
+            Screen::Snapshots => {
+                if !self.snaps.job.pending && (!self.snaps.loaded || self.snaps.error.is_some()) {
+                    self.reload_snapshots();
+                }
+            }
             Screen::Home | Screen::Explorer | Screen::DockerFiles | Screen::Holding => {}
+        }
+    }
+
+    fn build_if_out_of_date(&mut self) {
+        // A running build that is out of date already says so when it lands.
+        if !self.targets_synced && !self.targets_job.pending {
+            self.rebuild_targets();
         }
     }
 
@@ -289,6 +307,79 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         panic!("discovery did not finish");
+    }
+
+    fn settle(s: &mut Session) {
+        for _ in 0..4000 {
+            s.poll();
+            if s.scanner.is_idle()
+                && s.targets_synced
+                && !s.tools_looking()
+                && !s.targets_building()
+            {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the list did not settle");
+    }
+
+    #[test]
+    fn coming_back_to_a_built_list_builds_nothing() {
+        let (_dir, _home, mut s) = session(&["a.txt"]);
+        s.runner = Arc::new(FakeRunner::new(&[]));
+        s.show(Screen::Targets);
+        settle(&mut s);
+        let built = s.targets_job_spawned();
+        for screen in [
+            Screen::Explorer,
+            Screen::Runtimes,
+            Screen::Home,
+            Screen::Targets,
+        ] {
+            s.show(screen);
+        }
+        assert_eq!(s.targets_job_spawned(), built);
+    }
+
+    #[test]
+    fn a_rescan_made_elsewhere_reaches_the_list_on_the_next_visit() {
+        let (_dir, home, mut s) = session(&["d/a.txt"]);
+        s.runner = Arc::new(FakeRunner::new(&[]));
+        s.show(Screen::Targets);
+        settle(&mut s);
+        for whole in [true, false] {
+            s.show(Screen::Explorer);
+            let built = s.targets_job_spawned();
+            if whole {
+                assert!(s.rescan_everything().is_some());
+            } else {
+                let folder = s.root.subdir(&home.join("d")).unwrap();
+                assert!(s.rescan_folder(&folder).is_some());
+            }
+            while !s.scanner.is_idle() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            s.show(Screen::Targets);
+            assert!(s.targets_job_spawned() > built, "whole: {whole}");
+            settle(&mut s);
+        }
+    }
+
+    #[test]
+    fn docker_and_snapshots_are_read_once_unless_that_failed() {
+        let (_dir, _home, mut s) = session(&["a.txt"]);
+        s.runner = Arc::new(FakeRunner::new(&[]));
+        s.dock.read_once = true;
+        s.snaps.loaded = true;
+        s.show(Screen::Docker);
+        s.show(Screen::Snapshots);
+        assert!(!s.dock.job.pending && !s.snaps.job.pending);
+        s.dock.error = Some(crate::docker::cli::DockerError::NotRunning);
+        s.snaps.error = Some("no tmutil".into());
+        s.show(Screen::Docker);
+        s.show(Screen::Snapshots);
+        assert!(s.dock.job.pending && s.snaps.job.pending);
     }
 
     #[test]

@@ -1066,7 +1066,7 @@ impl App {
             self.notice = Some("Rescanning everything...".to_string());
         } else {
             let node = Arc::clone(self.current());
-            let Some(fresh) = self.scanner.rescan_dir(&node) else {
+            let Some(fresh) = self.session.rescan_folder(&node) else {
                 return;
             };
             let name = fresh.name.to_string_lossy().into_owned();

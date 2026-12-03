@@ -605,7 +605,8 @@ impl Bridge {
             self.stack = vec![root];
             self.session.notice = Some("Rescanning everything...".into());
         } else {
-            let Some(fresh) = self.session.scanner.rescan_dir(self.current()) else {
+            let current = Arc::clone(self.current());
+            let Some(fresh) = self.session.rescan_folder(&current) else {
                 return;
             };
             let name = clean_name(&fresh.name);
