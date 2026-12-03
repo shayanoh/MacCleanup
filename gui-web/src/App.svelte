@@ -175,7 +175,7 @@
   </div>
 
   {#if snapshot.dialog}
-    <Dialog dialog={snapshot.dialog} {send} />
+    <Dialog dialog={snapshot.dialog} {send} animate={snapshot.animate} />
   {/if}
   {#if error}
     <div class="toast on" role="alert">{error}</div>

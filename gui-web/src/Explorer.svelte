@@ -4,6 +4,7 @@
   import Grip from "./Grip.svelte";
   import Icon from "./Icon.svelte";
   import SpaceFigures from "./SpaceFigures.svelte";
+  import { motionOff } from "./motion";
   import { move, player } from "./navigate";
   import Tray from "./Tray.svelte";
   import Treemap from "./Treemap.svelte";
@@ -74,11 +75,7 @@
       const step = shown && next !== shown ? move(shown, next) : null;
       if (shown && next !== shown) arrived = performance.now();
       shown = next;
-      if (
-        step &&
-        snapshot.animate &&
-        !matchMedia("(prefers-reduced-motion: reduce)").matches
-      )
+      if (step && !motionOff(snapshot.animate))
         void animate(mapStage, listStage, step);
     });
   });

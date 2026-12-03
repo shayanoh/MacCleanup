@@ -198,6 +198,8 @@ export type DialogBody =
       kind: "finish";
       moved: number;
       emptied: number;
+      /** Truly freed this session. */
+      freed: number;
       free_before: number;
       free_after: number;
       /** Free space is still watched after a delete; `free_after` follows. */

@@ -1,9 +1,14 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { count, humanSize, maybeSize } from "./format";
+  import Freed from "./Freed.svelte";
   import type { Command, DialogView, Send } from "./types";
 
-  let { dialog, send }: { dialog: DialogView; send: Send } = $props();
+  let {
+    dialog,
+    send,
+    animate,
+  }: { dialog: DialogView; send: Send; animate: boolean } = $props();
 
   let sheet = $state<HTMLElement>();
   let body = $state<HTMLElement>();
@@ -298,6 +303,7 @@
         </p>
       </header>
       <div class="body">
+        <Freed freed={dialog.freed} {animate} />
         <div class="recap">
           <div>
             <b>{humanSize(dialog.free_before)}</b><small>free before</small>

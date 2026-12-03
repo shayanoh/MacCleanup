@@ -55,6 +55,8 @@ pub enum DialogBody {
     Finish {
         moved: u64,
         emptied: u64,
+        /// Truly freed this session: free space now minus at the start.
+        freed: u64,
         free_before: u64,
         free_after: u64,
         failures: usize,
@@ -278,6 +280,7 @@ pub(super) fn dialog_view(dialog: &Dialog, session: &Session) -> DialogView {
         Dialog::Finish(f) => DialogBody::Finish {
             moved: f.moved.disk,
             emptied: f.emptied.disk,
+            freed: session.accounting.freed(session.free_now),
             free_before: f.free_before,
             // Free space can lag a delete: the figure follows the disk.
             free_after: session.free_now,

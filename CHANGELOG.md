@@ -6,6 +6,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Added
 
+- Desktop app: the result window says what the session has freed, counting up, with confetti; pages fade in. All of it is off with --no-animation or the system's reduce motion setting.
 - Desktop app: the Working window says which command is running and for how long, explains a uv lock wait, and the quit warning can open To Be Deleted.
 - Desktop app: the Explorer's details say where the space would go (frees now, held by snapshots, shared, saved by cloning), its totals line counts and sizes the folder and shows the files scanned so far, and bars have tooltips.
 - Desktop app: keyboard shortcuts (Cmd+1 to Cmd+9 for the pages, Cmd+D to review, Cmd+F for the filter, Cmd+R and Shift+Cmd+R to rescan).

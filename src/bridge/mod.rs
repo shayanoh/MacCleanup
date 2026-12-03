@@ -1255,7 +1255,7 @@ mod tests {
     use crate::scan::Space;
     use crate::session::MarkState;
     use crate::session::ReviewCommand;
-    use crate::session::{DeleteProgress, Dialog};
+    use crate::session::{DeleteProgress, Dialog, FinishInfo};
     use crate::testutil::session;
 
     fn bridge(files: &[&str]) -> (tempfile::TempDir, PathBuf, Bridge) {
@@ -1380,6 +1380,29 @@ mod tests {
         b.session.cmd_ctl = None;
         let d = working(&mut b, Phase::Moving);
         assert!(d["running"].is_null() && d["hint"].is_null(), "{d}");
+    }
+
+    #[test]
+    fn the_result_says_what_the_session_has_freed() {
+        let (_d, _home, mut b) = bridge(&["a.txt"]);
+        b.snapshot();
+        b.session.dialog = Some(Dialog::Finish(FinishInfo {
+            moved: Default::default(),
+            emptied: Default::default(),
+            free_before: 0,
+            free_after: 0,
+            failures: 0,
+            first_failure: None,
+            commands: Vec::new(),
+            retry: Vec::new(),
+            started_tick: 0,
+            vm_disk: None,
+        }));
+        b.session.free_now = b.session.accounting.free_at_start() + 5;
+        let d = serde_json::to_value(b.snapshot()).unwrap()["dialog"].clone();
+        let freed = b.session.accounting.freed(b.session.free_now);
+        assert_eq!(d["kind"], "finish");
+        assert_eq!(d["freed"].as_u64(), Some(freed));
     }
 
     #[test]

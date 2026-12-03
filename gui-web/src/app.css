@@ -1042,6 +1042,22 @@ button {
   color: var(--muted);
 }
 
+/* A page arrives, as the terminal's wipes in. */
+.main {
+  animation: arrive 0.18s ease-out;
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+  }
+}
+.sheet .freed {
+  margin: 0 0 12px;
+}
+.sheet .freed b {
+  color: var(--safe);
+}
+
 [hidden] {
   display: none !important;
 }

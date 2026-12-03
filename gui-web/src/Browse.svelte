@@ -4,6 +4,7 @@
   import Icon from "./Icon.svelte";
   import Marked from "./Marked.svelte";
   import Reading from "./Reading.svelte";
+  import { motionOff } from "./motion";
   import { move, player } from "./navigate";
   import Treemap from "./Treemap.svelte";
   import type { BrowseView, RowView, Send, Snapshot, SortKey } from "./types";
@@ -85,11 +86,7 @@
       pointed = null;
       clearTimeout(timer);
       filter = "";
-      if (
-        step &&
-        snapshot.animate &&
-        !matchMedia("(prefers-reduced-motion: reduce)").matches
-      )
+      if (step && !motionOff(snapshot.animate))
         void animate(mapStage, listStage, step);
     });
   });
