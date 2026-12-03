@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { move } from "../src/navigate";
-import { expect, push, sent, snap, test } from "./app";
+import { acted, expect, push, sent, snap, test } from "./app";
 
 const row = (page: Page, name: string) =>
   page.locator(`.row[data-name="${name}"]`);
@@ -88,7 +88,7 @@ test("the row and its i button show and hide the details", async ({ page }) => {
   await row(page, "Developer").click({ position: { x: 600, y: 20 } });
   await expect(details(page)).toHaveText("Developer");
   await expect(row(page, "Developer")).toHaveCSS("cursor", "pointer");
-  expect(await sent(page)).toEqual([]);
+  expect(await acted(page)).toEqual([]);
 });
 
 test("up is offered above and in the list header", async ({ page }) => {

@@ -9,7 +9,7 @@ use crate::catalog::CommandRunner;
 use crate::filter;
 use crate::glyphs::Glyphs;
 use crate::safety::Policy;
-use crate::scan::{Node, Row, Scanner, Space, chain_to, file_space};
+use crate::scan::{Node, Row, Scanner, Space, chain_to, row_space};
 use crate::softdelete::Holding;
 use crate::targets::{Line, TRow};
 use crate::usage::Usage;
@@ -1222,33 +1222,12 @@ impl App {
     }
 
     fn detail_for(&self, row: &Row) -> Option<Detail> {
-        if row.is_dir {
-            let node = row.node.as_ref()?;
-            let (space, complete) = match row.space {
-                Some(space) => (space, true),
-                // Still scanning: only the additive numbers are known yet.
-                None => (
-                    Space {
-                        footprint: node.disk(),
-                        frees_now: node.private(),
-                        snapshots: node.snapshot_held(),
-                        ..Space::default()
-                    },
-                    false,
-                ),
-            };
-            Some(Detail {
-                path: row.path.clone(),
-                space,
-                complete,
-            })
-        } else {
-            Some(Detail {
-                path: row.path.clone(),
-                space: file_space(&row.path).ok()?,
-                complete: true,
-            })
-        }
+        let (space, complete) = row_space(row)?;
+        Some(Detail {
+            path: row.path.clone(),
+            space,
+            complete,
+        })
     }
 
     fn click(&mut self, x: u16, y: u16) {

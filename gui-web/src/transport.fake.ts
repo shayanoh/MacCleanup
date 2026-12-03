@@ -73,6 +73,7 @@ export const sample: Snapshot = {
     ],
     focus: null,
     back: null,
+    detail: null,
   },
   list: null,
   docker: null,

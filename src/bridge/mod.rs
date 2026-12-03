@@ -20,7 +20,7 @@ use serde::Deserialize;
 use thiserror::Error;
 
 use crate::catalog::CommandSpec;
-use crate::scan::{Node, Row};
+use crate::scan::{Node, Row, row_space};
 use crate::session::{
     Change, Consent, Dialog, DialogId, ForeverTarget, Review, ReviewItem, Screen, Session, SortBy,
     cmp_rows,
@@ -43,8 +43,8 @@ pub use lists::{
     DetailView, GraphGroupView, HolderView, LINE_CAP, LineView, ListView, SpaceViewOut,
 };
 pub use snapshot::{
-    ExplorerView, Focus, GaugeView, HeldItemView, HeldView, KidView, MarkView, RowView, Snapshot,
-    StatusView, TrayView, WorkView, clean_name,
+    ExplorerDetail, ExplorerView, Focus, GaugeView, HeldItemView, HeldView, KidView, MarkView,
+    RowView, Snapshot, StatusView, TrayView, WorkView, clean_name,
 };
 pub use timemachine::{SnapRowView, TimeMachineView};
 
@@ -125,7 +125,7 @@ pub enum Command {
     SetTab {
         tab: String,
     },
-    /// Show the details of a list line, or of none.
+    /// Show the details of a list line or an Explorer row, or of none.
     Inspect {
         id: Option<String>,
     },
@@ -327,6 +327,8 @@ pub struct Bridge {
     held_epoch: u64,
     /// The list line whose details are wanted.
     inspected: Option<LineKey>,
+    /// The Explorer row whose details are wanted.
+    looked: Option<PathBuf>,
     /// The part of Caches & Projects shown.
     tab: SectionKind,
     /// The filter and inspected line of each list page left, by page name.
@@ -379,6 +381,7 @@ impl Bridge {
             held_table: Vec::new(),
             held_epoch: 0,
             inspected: None,
+            looked: None,
             tab: SectionKind::Projects,
             places: HashMap::new(),
             back: None,
@@ -439,6 +442,21 @@ impl Bridge {
         &self.stack[self.stack.len() - 1]
     }
 
+    fn explorer_detail(&self, shown: bool) -> Option<ExplorerDetail> {
+        let path = self.looked.as_ref().filter(|_| shown)?;
+        let row = self.rows.iter().find(|r| r.path == *path)?;
+        let (space, complete) = row_space(row)?;
+        Some(ExplorerDetail {
+            key: snapshot::row_key(path),
+            frees_now: space.frees_now,
+            snapshots: space.snapshots,
+            shared_outside: space.shared_outside,
+            shared_inside: space.shared_inside,
+            saved: space.saved,
+            complete,
+        })
+    }
+
     /// Take in finished background work and say what the page should show.
     pub fn snapshot(&mut self) -> Snapshot {
         self.tick();
@@ -483,7 +501,9 @@ impl Bridge {
             })
             .collect();
         let total_rows = rows.len();
+        let rows_shown = !no_folder;
         let held = self.held_view();
+        let detail = self.explorer_detail(rows_shown);
         Snapshot {
             seq: self.seq,
             screen: self.page.name(),
@@ -507,6 +527,7 @@ impl Bridge {
                 rows: views,
                 focus,
                 back: self.back.map(PageName::name),
+                detail,
             },
             list,
             docker,
@@ -992,6 +1013,10 @@ impl Bridge {
             Command::Inspect { id } if self.page == PageName::Docker => {
                 self.inspect_docker(id.as_deref())
             }
+            Command::Inspect { id } if self.page == PageName::Explorer => {
+                self.looked = id.map(|id| self.resolve(&id)).transpose()?;
+                Ok(())
+            }
             Command::Inspect { id } => self.inspect(id.as_deref()),
             Command::MarkNeeded { id, marked } => self.mark_needed(&id, marked),
             Command::LookInside { id } => self.look_inside(&id),
@@ -1278,6 +1303,52 @@ mod tests {
         assert!(v["dialog"].is_null());
         assert_eq!(v["explorer"]["rows"][0]["mark"], "unmarked");
         assert_eq!(v["explorer"]["can_go_up"], false);
+    }
+
+    fn look(b: &mut Bridge, id: &str) -> Result<(), CommandError> {
+        b.handle(Command::Inspect {
+            id: Some(id.to_string()),
+        })
+        .map(|_| ())
+    }
+
+    #[test]
+    fn inspecting_an_explorer_row_says_where_its_space_goes() {
+        let (_d, _home, mut b) = bridge(&["a.txt", "dir/b.txt"]);
+        assert_eq!(b.snapshot().explorer.detail, None);
+        for name in ["dir", "a.txt"] {
+            let snap = b.snapshot();
+            look(&mut b, &id_of(&snap, name)).unwrap();
+            let snap = b.snapshot();
+            let row = snap.explorer.rows.iter().find(|r| r.name == name).unwrap();
+            let d = snap.explorer.detail.expect("details");
+            assert_eq!(d.key, row.key, "{name}");
+            assert!(d.complete, "{name}");
+            assert_eq!(
+                d.frees_now + d.snapshots + d.shared_inside + d.shared_outside,
+                row.disk,
+                "{name}"
+            );
+        }
+        b.handle(Command::Inspect { id: None }).unwrap();
+        assert_eq!(b.snapshot().explorer.detail, None);
+    }
+
+    #[test]
+    fn an_inspected_row_that_left_the_list_has_no_details() {
+        let (_d, _home, mut b) = bridge(&["a.txt", "dir/b.txt"]);
+        let snap = b.snapshot();
+        look(&mut b, &id_of(&snap, "dir")).unwrap();
+        assert!(b.snapshot().explorer.detail.is_some());
+        b.handle(Command::SetFilter { text: "txt".into() }).unwrap();
+        assert_eq!(b.snapshot().explorer.detail, None);
+    }
+
+    #[test]
+    fn inspecting_an_unknown_explorer_id_is_refused() {
+        let (_d, _home, mut b) = bridge(&["a.txt"]);
+        b.snapshot();
+        assert_eq!(look(&mut b, "r0123"), Err(CommandError::UnknownRow));
     }
 
     #[test]

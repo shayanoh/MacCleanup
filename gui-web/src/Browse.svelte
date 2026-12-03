@@ -287,6 +287,7 @@
               role="row"
               tabindex="0"
               data-name={r.name}
+              title={`${r.name}\n${humanSize(r.size)}`}
               onclick={() => (selected = r.key)}
               ondblclick={() => doubleClick(r)}
               onkeydown={(e) => key(e, r)}

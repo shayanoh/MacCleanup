@@ -1,8 +1,9 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { date, humanSize, maybeSize, pageTitles } from "./format";
+  import { count, date, humanSize, maybeSize, pageTitles } from "./format";
   import Grip from "./Grip.svelte";
   import Icon from "./Icon.svelte";
+  import SpaceFigures from "./SpaceFigures.svelte";
   import { move, player } from "./navigate";
   import Tray from "./Tray.svelte";
   import Treemap from "./Treemap.svelte";
@@ -39,7 +40,21 @@
       ? null
       : rows.reduce((s, r) => s + (r.frees ?? 0), 0),
   );
+  let size = $derived(rows.reduce((s, r) => s + r.size, 0));
   let max = $derived(Math.max(1, ...rows.map((r) => r.disk)));
+  let detail = $derived(
+    view.detail && view.detail.key === current?.key ? view.detail : null,
+  );
+  // The app works out a row's space only when told which one is looked at.
+  let asked: string | null = null;
+  $effect(() => {
+    const id = current?.id ?? null;
+    if (id === asked) return;
+    asked = id;
+    void send({ type: "inspect", id });
+  });
+  const barTitle = (r: RowView) =>
+    `${r.name}\n${humanSize(r.size)}, ${humanSize(r.disk)} on disk, ${total ? Math.round((r.disk / total) * 100) : 0}% of this folder`;
 
   let path = $derived(view.path);
 
@@ -229,9 +244,13 @@
   <div class="pinned">
     <Warnings status={snapshot.status} />
     <div class="stats">
+      <span><b>{count(view.total_rows, "item")}</b></span>
+      <span><b>{humanSize(size)}</b>of files</span>
       <span><b>{humanSize(total)}</b>on disk in this folder</span>
       <span><b>{maybeSize(frees)}</b>would be freed if all of it went</span>
-      {#if view.scanning}<span>Scanning…</span>{/if}
+      {#if view.scanning}
+        <span>Scanning… {snapshot.status.files} files</span>
+      {/if}
     </div>
 
     {#if graph !== "off"}
@@ -256,6 +275,7 @@
                 class:sel={selected === r.key}
                 class:hov={hovered === r.key}
                 data-name={r.name}
+                title={barTitle(r)}
                 onclick={(e) => click(r, e)}
                 ondblclick={() => doubleClick(r)}
                 onmouseenter={() => (pointed = r.key)}
@@ -419,6 +439,15 @@
           <small>Frees</small>
         </div>
       </div>
+      {#if detail && current.safety !== "guard"}
+        <section>
+          <h3>Space</h3>
+          <SpaceFigures space={detail} />
+          {#if !detail.complete}
+            <p>Still scanning: these figures are still growing.</p>
+          {/if}
+        </section>
+      {/if}
       {#if current.mark === "covered"}
         <p class="note">
           A folder above it is marked, so it goes with that one.

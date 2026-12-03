@@ -1,6 +1,7 @@
 <script lang="ts">
   import { humanSize, maybeSize } from "./format";
   import Grip from "./Grip.svelte";
+  import SpaceFigures from "./SpaceFigures.svelte";
   import type { LineView, ListView, PageName, Send } from "./types";
 
   let {
@@ -69,13 +70,7 @@
       <section>
         <h3>Space</h3>
         {#if space.kind === "measured"}
-          <dl class="figures">
-            {@render figure("Frees now", space.frees_now, "lead")}
-            {@render figure("Held by snapshots", space.snapshots)}
-            {@render figure("Shared elsewhere, stays", space.shared_outside)}
-            {@render figure("Shared inside", space.shared_inside)}
-            {@render figure("Saved by cloning", space.saved)}
-          </dl>
+          <SpaceFigures {space} />
         {:else if space.kind === "outside"}
           <dl class="figures">
             {@render figure("Frees about", space.disk, "lead")}

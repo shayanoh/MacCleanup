@@ -144,6 +144,21 @@ pub struct ExplorerView {
     pub focus: Option<Focus>,
     /// The list page this was opened from, to offer the way back.
     pub back: Option<&'static str>,
+    /// Where the space of the inspected row would go, while it is listed.
+    pub detail: Option<ExplorerDetail>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct ExplorerDetail {
+    /// The row's [`RowView::key`].
+    pub key: String,
+    pub frees_now: u64,
+    pub snapshots: u64,
+    pub shared_outside: u64,
+    pub shared_inside: u64,
+    pub saved: u64,
+    /// False while the folder is still being scanned.
+    pub complete: bool,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]

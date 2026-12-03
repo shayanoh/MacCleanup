@@ -37,6 +37,10 @@ export const push = (page: Page, s: Snapshot) =>
 
 export const sent = (page: Page) => page.evaluate(() => window.__fake?.sent);
 
+/** What was sent, without the Explorer's note of the row being looked at. */
+export const acted = async (page: Page) =>
+  (await sent(page))?.filter((c) => c.type !== "inspect");
+
 type ReviewDialog = {
   id: number;
   needs_y: boolean;

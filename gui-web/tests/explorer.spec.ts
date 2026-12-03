@@ -1,4 +1,4 @@
-import { expect, push, sent, snap, test, tray } from "./app";
+import { acted, expect, push, sent, snap, test, tray } from "./app";
 
 declare global {
   interface Window {
@@ -104,7 +104,7 @@ test("selecting opens the inspector; it survives new row ids", async ({
   }));
   await push(page, next);
   await details.getByRole("button", { name: "Mark for cleanup" }).click();
-  expect(await sent(page)).toEqual([
+  expect(await acted(page)).toEqual([
     { type: "toggle_mark", page: "explorer", id: "2:2" },
   ]);
 });
@@ -188,7 +188,7 @@ test("two names that look the same are two rows, selected one at a time", async 
   await expect(rows.nth(0)).not.toHaveClass(/sel/);
   await expect(page.locator(".tile.sel")).toHaveCount(1);
   await page.getByRole("button", { name: "Mark for cleanup" }).click();
-  expect(await sent(page)).toEqual([
+  expect(await acted(page)).toEqual([
     { type: "toggle_mark", page: "explorer", id: "9:1" },
   ]);
 });
@@ -303,4 +303,83 @@ test("the explorer's graph can be hidden and stays so", async ({ page }) => {
   await expect(page.locator(".pinned .map")).toHaveCount(0);
   await page.getByRole("button", { name: "Treemap" }).click();
   await expect(page.locator(".pinned .map")).toBeVisible();
+});
+
+const spaceOf = (key: string, complete = true) => ({
+  key,
+  frees_now: 7e9,
+  snapshots: 3e9,
+  shared_outside: 2e9,
+  shared_inside: 1e9,
+  saved: 4e9,
+  complete,
+});
+
+test("a selected row is looked into, and let go again", async ({ page }) => {
+  await page.goto("/");
+  const info = page.getByRole("button", { name: "Details of .cargo" });
+  await info.click();
+  await info.click();
+  expect(await sent(page)).toEqual([
+    { type: "inspect", id: "1:2" },
+    { type: "inspect", id: null },
+  ]);
+});
+
+test("the details say where the space would go", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Details of .cargo" }).click();
+  const s = snap();
+  const details = page.getByRole("complementary", { name: "Details" });
+  await push(page, {
+    ...s,
+    explorer: { ...s.explorer, detail: spaceOf("Library") },
+  });
+  // Another row's figures are never shown.
+  await expect(details.getByText("Frees now")).toHaveCount(0);
+  await push(page, {
+    ...s,
+    explorer: { ...s.explorer, detail: spaceOf(".cargo") },
+  });
+  for (const [name, figure] of [
+    ["Frees now", "7.0 GB"],
+    ["Held by snapshots", "3.0 GB"],
+    ["Shared elsewhere, stays", "2.0 GB"],
+    ["Shared inside", "1.0 GB"],
+    ["Saved by cloning", "4.0 GB"],
+  ])
+    await expect(
+      details.locator(".figures div", { hasText: name }),
+    ).toContainText(figure);
+  await expect(details.getByText("Still scanning")).toHaveCount(0);
+  await push(page, {
+    ...s,
+    explorer: { ...s.explorer, detail: spaceOf(".cargo", false) },
+  });
+  await expect(details.getByText("Still scanning")).toBeVisible();
+});
+
+test("the folder's totals count and size it, and the scan counts files", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const stats = page.locator(".pinned .stats");
+  await expect(stats).toContainText("4 items");
+  await expect(stats).toContainText("97.0 GBof files");
+  const s = snap();
+  await push(page, {
+    ...s,
+    status: { ...s.status, scanning: true, files: 1200 },
+    explorer: { ...s.explorer, scanning: true },
+  });
+  await expect(stats).toContainText("Scanning… 1200 files");
+});
+
+test("a bar says in full what it stands for", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Bars" }).click();
+  await expect(page.locator('.bar-row[data-name=".cargo"]')).toHaveAttribute(
+    "title",
+    ".cargo\n12.0 GB, 12.0 GB on disk, 12% of this folder",
+  );
 });

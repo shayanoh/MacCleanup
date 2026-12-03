@@ -564,6 +564,28 @@ pub fn file_space(path: &Path) -> io::Result<Space> {
     Ok(space)
 }
 
+/// Where a listed row's space would go, and whether the figures are final
+/// (a folder still being scanned has only the additive ones). Both front ends
+/// show this.
+pub fn row_space(row: &Row) -> Option<(Space, bool)> {
+    if !row.is_dir {
+        return Some((file_space(&row.path).ok()?, true));
+    }
+    let node = row.node.as_ref()?;
+    Some(match row.space {
+        Some(space) => (space, true),
+        None => (
+            Space {
+                footprint: node.disk(),
+                frees_now: node.private(),
+                snapshots: node.snapshot_held(),
+                ..Space::default()
+            },
+            false,
+        ),
+    })
+}
+
 /// Accumulates one folder's [`Space`] while the clone and link tables are
 /// read once for many folders.
 #[derive(Default)]

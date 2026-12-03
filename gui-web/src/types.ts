@@ -56,6 +56,20 @@ export interface ExplorerView {
   /** A row another page asked to select; apply once per `seq`. */
   focus: { key: string; seq: number } | null;
   back: PageName | null;
+  /** Where the space of the inspected row would go, while it is listed. */
+  detail: ExplorerDetail | null;
+}
+
+export interface ExplorerDetail {
+  /** The row's `key`. */
+  key: string;
+  frees_now: number;
+  snapshots: number;
+  shared_outside: number;
+  shared_inside: number;
+  saved: number;
+  /** False while the folder is still being scanned. */
+  complete: boolean;
 }
 
 export interface HomeView {
