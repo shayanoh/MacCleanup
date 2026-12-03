@@ -4927,7 +4927,7 @@ mod runtime_page_tests {
         crate::testutil::show_review(&mut e.app);
         e.app.update(Action::Confirm);
         crate::testutil::settle(&mut e.app);
-        e.app.settle_targets();
+        crate::testutil::settle_list(&mut e.app);
         // The fake command removed nothing, so the folder is still there.
         assert!(
             e.home

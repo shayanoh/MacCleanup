@@ -118,6 +118,24 @@ pub fn settle(app: &mut App) {
     panic!("delete job did not finish");
 }
 
+/// After a cleanup: tick until the rescans it asked for are done and the list
+/// was built from their result. A build landing earlier may still show what
+/// was there while the folder is half scanned.
+pub fn settle_list(app: &mut App) {
+    for _ in 0..2000 {
+        app.update(Action::Tick);
+        if app.scanner.is_idle()
+            && app.session.refresh_queue.is_empty()
+            && app.session.targets_synced
+            && !app.session.targets_building()
+        {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("the list did not settle");
+}
+
 /// Tick until the scanner has finished and the rows have been refreshed.
 pub fn wait_scan(app: &mut App) {
     for _ in 0..2000 {
