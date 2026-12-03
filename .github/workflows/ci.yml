@@ -1,10 +1,12 @@
 name: CI
 
+# The release workflow calls this one, so a tag is checked exactly as a push is.
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_call:
 
 env:
   CARGO_TERM_COLOR: always
@@ -21,11 +23,11 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
-      - run: cargo build && python3 -I scripts/smoke_pty.py target/debug/maccleanup
-      - run: cargo clippy --all-targets --features gui -- -D warnings
-      - run: cargo test --features gui
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked && python3 -I scripts/smoke_pty.py target/debug/maccleanup
+      - run: cargo clippy --all-targets --features gui --locked -- -D warnings
+      - run: cargo test --features gui --locked
       - uses: pnpm/action-setup@v4
         with:
           package_json_file: gui-web/package.json
@@ -38,5 +40,20 @@ jobs:
       - run: pnpm -C gui-web format:check
       - run: pnpm -C gui-web exec playwright install chromium
       - run: pnpm -C gui-web test
-      # the committed web files and schemas must match a fresh build
-      - run: git diff --exit-code gui-web/dist gen/schemas
+      - name: The committed web files and schemas must match a fresh build
+        run: |
+          changed=$(git status --porcelain gui-web/dist gen/schemas)
+          if [ -n "$changed" ]; then
+            echo "$changed"
+            echo "::error::rebuild gui-web/dist (and gen/schemas) and commit them"
+            exit 1
+          fi
+
+  # What `cargo install` gets, on the oldest Rust that Cargo.toml allows
+  # (keep the version in step with `rust-version`).
+  crate:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.95
+      - run: scripts/check-crate.sh

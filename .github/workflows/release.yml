@@ -15,10 +15,8 @@ permissions:
   contents: read
 
 jobs:
-  verify:
-    # Intel for now: Apple Silicon runners were too crowded to get one.
-    # GitHub ends Intel macOS runners in late 2027.
-    runs-on: macos-15-intel
+  guard:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
@@ -35,17 +33,16 @@ jobs:
             exit 1
           fi
           scripts/release-notes.sh "$version" > /dev/null
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --locked
-      - run: cargo build --locked && python3 -I scripts/smoke_pty.py target/debug/maccleanup
+
+  # Everything a push is checked with, the crate install included.
+  verify:
+    needs: guard
+    uses: ./.github/workflows/ci.yml
 
   build:
     needs: verify
+    # Intel for now: Apple Silicon runners were too crowded to get one.
+    # GitHub ends Intel macOS runners in late 2027.
     runs-on: macos-15-intel # builds both targets
     strategy:
       matrix:
@@ -58,19 +55,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
-      - run: cargo build --release --locked --target ${{ matrix.target }}
-      - name: Package
-        run: |
-          name="maccleanup-$GITHUB_REF_NAME-${{ matrix.target }}"
-          mkdir -p "dist/$name"
-          cp "target/${{ matrix.target }}/release/maccleanup" LICENSE README.md "dist/$name/"
-          tar -C dist -czf "dist/$name.tar.gz" "$name"
-          (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
+      # the terminal app's tar.gz and the desktop app's zip; no Node needed
+      - run: scripts/package.sh ${{ matrix.target }} "$GITHUB_REF_NAME"
       - uses: actions/upload-artifact@v7
         with:
           name: maccleanup-${{ matrix.target }}
           path: |
             dist/*.tar.gz
+            dist/*.zip
             dist/*.sha256
           if-no-files-found: error
 
