@@ -4,6 +4,8 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-03
+
 ### Added
 
 - Releases ship the desktop app as `maccleanup-gui-vX.Y.Z-<target>.zip` (with a `.sha256`) for Apple Silicon and Intel; the terminal app's downloads are unchanged. The README says how to get both programs from a release, with cargo and from source.
