@@ -661,3 +661,21 @@ test("the browser's totals and its progress sit side by side", async ({
     .boundingBox();
   expect(words!.x + words!.width).toBeLessThanOrEqual(box!.x);
 });
+
+test("the browser's graph and column headers stay while its list scrolls", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1240, height: 700 });
+  const entries = Array.from({ length: 40 }, (_, i) =>
+    entry(`e${i}`, `item-${i}`),
+  );
+  await open(page, inside({ entries, items: 40 }));
+  const places = async () => [
+    await top(page, ".pinned .map"),
+    await top(page, ".headbar"),
+  ];
+  const before = await places();
+  await entryRow(page, "item-39").scrollIntoViewIfNeeded();
+  await expect(entryRow(page, "item-39")).toBeInViewport();
+  expect(await places()).toEqual(before);
+});

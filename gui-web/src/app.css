@@ -229,6 +229,11 @@ button {
   color: var(--muted);
   margin-left: 3px;
 }
+.gauge .start {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 2px;
+}
 .gauge .sub {
   color: var(--muted);
   font-size: 12px;
@@ -1811,8 +1816,13 @@ html[data-resizing] * {
 }
 
 /* ---------- Docker's file browser ---------- */
-.browse .row {
+.browse .row,
+.list.browse .row {
   grid-template-columns: 34px minmax(160px, 1fr) 100px 120px 14px;
+}
+/* Its three columns all fit the narrowest window. */
+.list.browse .row > :nth-child(3) {
+  visibility: visible;
 }
 .readonly {
   color: var(--muted);

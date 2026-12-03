@@ -19,6 +19,8 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Changed
 
+- Desktop app: in the Explorer and Docker's file browser the graph and column headers now stay while the list scrolls, and the graph can be hidden; narrow windows drop the Modified column before names get cut.
+- Desktop app: the sidebar says how much was free at start, under what is free now.
 - Caches & Projects (terminal app): the graph shows the section under the cursor, not every group on the page.
 - `y` on a review that runs commands now waits until the window has finished opening and the end of the list has actually been drawn. `x` (move, then delete for good) waits for the same, so it can no longer run commands you have not seen.
 

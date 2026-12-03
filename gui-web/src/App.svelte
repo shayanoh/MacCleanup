@@ -107,6 +107,7 @@
         <div class="big">
           <span>{humanSize(gauge.free_now)}</span><small>free</small>
         </div>
+        <div class="start">{humanSize(gauge.free_start)} free at start</div>
         <div class="sub">
           of {humanSize(gauge.total)}, {humanSize(gauge.pending)} waiting in “To Be
           Deleted”

@@ -97,8 +97,8 @@ Split in four (owner agreed 2026-12-02); only Docker and Home get new mockups.
 - **3c** (built 2026-12-03): Time Machine and Home. Design:
   `../specs/2026-12-03-gui-phase3c-home-timemachine-design.md`.
 - **3d**: confetti and the rest of the motion; reduced motion; a parity pass
-  against `docs/features.md` and `docs/keys.md` (includes the Explorer's graph:
-  pinned and hideable, as on the lists).
+  against `docs/features.md` and `docs/keys.md` (the Explorer's pinned and
+  hideable graph was done on 2026-12-03, ahead of the rest).
 
 TUI changes made on `main` meanwhile are brought over.
 

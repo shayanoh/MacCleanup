@@ -246,3 +246,61 @@ test("the disk access warning and the rescan buttons", async ({ page }) => {
     { type: "rescan", all: true },
   ]);
 });
+
+test("the sidebar says what was free at start, under what is free now", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const s = snap();
+  await push(page, { ...s, gauge: { ...s.gauge, free_start: 118e9 } });
+  const gauge = page.getByLabel("Free space");
+  await expect(gauge).toContainText("118 GB free at start");
+  const now = (await gauge.locator(".big").boundingBox())!;
+  const start = (await gauge.getByText("free at start").boundingBox())!;
+  expect(start.y).toBeGreaterThanOrEqual(now.y + now.height - 1);
+});
+
+const many = () => {
+  const s = snap();
+  const first = s.explorer.rows[0];
+  const rows = Array.from({ length: 40 }, (_, i) => ({
+    ...first,
+    id: `9:${i}`,
+    key: `k${i}`,
+    name: `folder-${i}`,
+  }));
+  return { ...s, explorer: { ...s.explorer, rows, total_rows: 40 } };
+};
+
+test("the graph and column headers stay while the folder list scrolls", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1240, height: 700 });
+  await page.goto("/");
+  await push(page, many());
+  const map = page.locator(".pinned .map");
+  const head = page.getByRole("columnheader", { name: "Name" });
+  const top = async () => [
+    (await map.boundingBox())!.y,
+    (await head.boundingBox())!.y,
+  ];
+  const before = await top();
+  const last = page.locator('.row[data-name="folder-39"]');
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport();
+  expect(await top()).toEqual(before);
+  expect(
+    await page.locator(".list .scroll").evaluate((el) => el.scrollTop),
+  ).toBeGreaterThan(0);
+});
+
+test("the explorer's graph can be hidden and stays so", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Hide", exact: true }).click();
+  await expect(page.locator(".pinned .map")).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator(".pinned")).toBeVisible();
+  await expect(page.locator(".pinned .map")).toHaveCount(0);
+  await page.getByRole("button", { name: "Treemap" }).click();
+  await expect(page.locator(".pinned .map")).toBeVisible();
+});
