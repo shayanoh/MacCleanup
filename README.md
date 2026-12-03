@@ -41,14 +41,14 @@ Docker, Time Machine and the other tools are only needed for their own pages.
 
 ### From a GitHub release
 
-Each [release](https://github.com/shayanoh/MacCleanup/releases) has these files for Apple Silicon (`aarch64-apple-darwin`) and for Intel (`x86_64-apple-darwin`), each with a `.sha256` file:
+Each [release](https://github.com/shayanoh/MacCleanup/releases) has these files for Apple Silicon (`aarch64-apple-darwin`) and for Intel (`x86_64-apple-darwin`), each with a `.sha256` file (releases up to 0.10.0 have only the `tar.gz`):
 
 | File | Holds |
 |---|---|
 | `maccleanup-vX.Y.Z-<target>.tar.gz` | the terminal app, `maccleanup` |
 | `maccleanup-gui-vX.Y.Z-<target>.zip` | the desktop app, `maccleanup-gui` |
 
-Check a download against its `.sha256` file, unpack it, and remove the quarantine flag (the programs are not signed or notarized, so macOS blocks one downloaded in a browser). With Apple Silicon and version `X.Y.Z`:
+Check a download against its `.sha256` file, unpack it, and remove the quarantine flag (the programs are not signed or notarized, so macOS blocks one downloaded in a browser). If your browser already unpacked the download (Safari does), skip to the `xattr` line. With Apple Silicon and version `X.Y.Z`:
 
 ```bash
 # the terminal app
