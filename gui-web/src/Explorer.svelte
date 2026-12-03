@@ -211,7 +211,6 @@
       </button>
       <span class="path">{view.path}</span>
       {#if view.scanning}
-        <!-- Here, not with the totals: nothing below moves when it goes. -->
         <small class="scanning">Scanning… {snapshot.status.files} files</small>
       {/if}
     </div>

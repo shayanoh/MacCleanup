@@ -216,6 +216,7 @@ impl Session {
             Some(item) => match self.holding.restore(&item.id) {
                 Ok(_) => {
                     self.accounting.record_restore(item.usage());
+                    self.list_is_out_of_date();
                     self.notice = Some(format!("Restored {}", item.held_name));
                 }
                 Err(e) => self.notice = Some(e.to_string()),
@@ -274,7 +275,12 @@ impl Session {
         let mut changed = false;
         while let Some(item) = self.refresh_queue.pop_front() {
             match item {
-                Refresh::Gone(p) => changed |= self.forget_path(&p),
+                // Gone even if the scan never held it (an app in
+                // /Applications): the lists must not keep showing it.
+                Refresh::Gone(p) => {
+                    self.forget_path(&p);
+                    changed = true;
+                }
                 Refresh::Changed(p) => {
                     if std::fs::symlink_metadata(&p).is_err() {
                         changed |= self.forget_path(&p);

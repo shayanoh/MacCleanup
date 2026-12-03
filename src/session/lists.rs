@@ -325,6 +325,38 @@ mod tests {
     }
 
     #[test]
+    fn what_leaves_from_outside_the_scan_puts_the_list_out_of_date() {
+        let (_dir, _home, mut s) = session(&["a.txt"]);
+        s.runner = Arc::new(FakeRunner::new(&[]));
+        s.show(Screen::Targets);
+        settle(&mut s);
+        s.show(Screen::Explorer);
+        // An app in /Applications, say: moved, and in no scanned folder.
+        let gone = std::path::PathBuf::from("/nowhere/Applications/Foo.app");
+        s.refresh_queue.push_back(Refresh::Gone(gone));
+        s.process_refresh();
+        assert!(!s.targets_synced);
+    }
+
+    #[test]
+    fn a_restore_puts_the_list_out_of_date() {
+        let (_dir, home, mut s) = session(&["a.txt"]);
+        s.runner = Arc::new(FakeRunner::new(&[]));
+        s.show(Screen::Targets);
+        settle(&mut s);
+        s.show(Screen::Explorer);
+        let held = s
+            .holding
+            .move_in(&s.policy, &home.join("a.txt"), Default::default())
+            .unwrap();
+        s.refresh_held();
+        assert!(s.targets_synced);
+        s.restore(&held.id);
+        assert!(home.join("a.txt").exists());
+        assert!(!s.targets_synced);
+    }
+
+    #[test]
     fn coming_back_to_a_built_list_builds_nothing() {
         let (_dir, _home, mut s) = session(&["a.txt"]);
         s.runner = Arc::new(FakeRunner::new(&[]));

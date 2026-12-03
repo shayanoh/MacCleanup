@@ -1071,9 +1071,30 @@ button {
 .stats.folder b {
   font-size: 18px;
 }
+/* Under the path, out of the flow: neither its coming and going nor its
+   growing number may move the page. */
+.crumbs:has(.scanning) {
+  position: relative;
+}
 .scanning {
+  position: absolute;
+  top: 100%;
+  left: 0;
   color: var(--muted);
+  font-size: 10.5px;
+  line-height: 10px;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+/* A long figure shortens; the item keeps its height. */
+.nav button {
+  white-space: nowrap;
+}
+.nav .badge {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .tools {
   flex-wrap: wrap;
@@ -1745,7 +1766,8 @@ html[data-resizing] * {
   flex-wrap: wrap;
   height: auto;
   min-height: 52px;
-  row-gap: 6px;
+  /* Wrapped rows leave the scan note room. */
+  row-gap: 12px;
   padding-top: 8px;
   padding-bottom: 8px;
 }

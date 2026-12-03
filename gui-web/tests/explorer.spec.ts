@@ -410,3 +410,75 @@ test("the smallest window keeps the toolbar, totals, list and sidebar usable", a
     page.getByRole("button", { name: /To Be Deleted/ }),
   ).toBeInViewport({ ratio: 1 });
 });
+
+for (const [width, opened] of [
+  [1100, false],
+  [1100, true],
+  [1240, true],
+] as const)
+  test(`a scan moves nothing (${width}, details ${opened})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await page.goto("/");
+    if (opened)
+      await page.getByRole("button", { name: "Details of .cargo" }).click();
+    // The details pane slides in: measure once everything is still.
+    await page.waitForFunction(() => document.getAnimations().length === 0);
+    const places = async () => [
+      (await page.locator(".main > .top").boundingBox())!.height,
+      (await page.locator(".pinned").boundingBox())!.y,
+    ];
+    const before = await places();
+    const s = snap();
+    await push(page, {
+      ...s,
+      status: { ...s.status, scanning: true, files: 123_456_789 },
+      explorer: { ...s.explorer, scanning: true },
+    });
+    const note = page.locator(".scanning");
+    await expect(note).toBeInViewport({ ratio: 1 });
+    expect(await places()).toEqual(before);
+    // And it covers no button.
+    const words = (await note.boundingBox())!;
+    for (const name of ["Rescan", "Rescan all", "Up"]) {
+      const box = (await page
+        .getByRole("button", { name, exact: true })
+        .boundingBox())!;
+      const apart =
+        words.x >= box.x + box.width ||
+        box.x >= words.x + words.width ||
+        words.y >= box.y + box.height ||
+        box.y >= words.y + words.height;
+      expect(apart, name).toBe(true);
+    }
+  });
+
+test("a large badge does not make To Be Deleted taller", async ({ page }) => {
+  await page.goto("/");
+  const held = page.getByRole("button", { name: /To Be Deleted/ });
+  const home = page.getByRole("button", { name: "Home", exact: true });
+  const s = snap();
+  const item = {
+    id: "0:0",
+    name: "a",
+    original: "/a",
+    size: 1,
+    disk: 1,
+    deleted_at: 0,
+  };
+  await push(page, {
+    ...s,
+    gauge: { ...s.gauge, pending: 1000e9 },
+    held: {
+      items: Array(1234)
+        .fill(item)
+        .map((x, i) => ({ ...x, id: `0:${i}` })),
+      disk: 1000e9,
+    },
+  });
+  await expect(held).toContainText("1234 ·");
+  expect((await held.boundingBox())!.height).toBe(
+    (await home.boundingBox())!.height,
+  );
+});
