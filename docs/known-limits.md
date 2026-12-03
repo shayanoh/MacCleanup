@@ -20,6 +20,7 @@
 ## Desktop app (experimental)
 
 - There is no release download: build it from source.
+- It has no graph resizing (the terminal's `[` and `]`), no context menus and no list position (`12/340`); the window scrolls natively. The space breakdown is not shown for protected rows.
 - Time Machine has been tested with recorded `tmutil` answers and in a browser, not yet by hand in the real window with real snapshots; nor has the app's opening on Home.
 - A cleanup list, a Docker tab or a folder in the file browser shows up to 5000 lines, then says how many more there are; filter to reach them.
 - The Docker page and its file browser have been tested with recorded Docker answers and in a browser, not yet by hand in the real window with a running Docker Desktop.

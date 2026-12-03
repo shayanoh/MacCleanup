@@ -29,3 +29,23 @@ Press `1` to `9` to open a page; `Tab` switches between the menu and the list.
 | mouse | Click rows, menu entries, and treemap boxes or bars (a click on the graph selects that row in the list); scroll with the wheel; hover a graph box for a tooltip |
 
 In the review dialog the list is one scrolling list: the folders first, then the tool commands at its end. It scrolls with `j`/`k`, the arrows, `PageUp`/`PageDown`, `Ctrl-F`/`Ctrl-B`, `Home`/`End` or the mouse wheel (a line under the list says which lines you are looking at, e.g. `lines 11-20 of 57`). Nothing is ever cut for a short terminal. When the list scrolls and contains commands, `y` stays off until you have scrolled to the end (`End` jumps there), so a command you never saw cannot run. `Enter` moves items to ToBeDeleted, `x` offers "move, then empty now" (irreversible), `f` switches a command that has a force form (`uv cache clean`) to `--force`, `Esc` cancels. Irreversible actions need an explicit `y`; `Enter` never confirms them. When the review contains tool commands, only `y` runs it.
+
+## Desktop app
+
+The mouse does everything; these keys are there too. None of them marks, confirms or deletes by itself, and while a dialog is open only `Esc` acts.
+
+| Key | Action |
+|---|---|
+| `Cmd+1` to `Cmd+9` | Open the page at that position in the sidebar (the same order as the terminal's menu) |
+| `Cmd+D` | Review what is marked |
+| `Cmd+F` | Go to the filter box (`Esc` in it clears it) |
+| `Cmd+R` / `Shift+Cmd+R` | Rescan the folder shown (the Explorer and Docker's file browser; elsewhere everything) / rescan everything |
+| `Cmd+Q` | Quit, as every other way out does |
+| Up / Down | Move between rows |
+| `Space`, `Enter` (Explorer) | Mark the row, open the folder |
+| `i` (Explorer, lists, Docker) | Show or hide the details |
+| `Space`, left / right (lists) | Mark, fold / open |
+| `Backspace` (Explorer, file browser) | Up a folder |
+| `Cmd`+click (Explorer) | Mark |
+| `Esc` in a dialog | Cancel; a running command is cancelled |
+

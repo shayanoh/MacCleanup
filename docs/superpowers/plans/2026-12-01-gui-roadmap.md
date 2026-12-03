@@ -96,7 +96,7 @@ Split in four (owner agreed 2026-12-02); only Docker and Home get new mockups.
   above the tabs) and the file browser. Design: `../specs/2026-12-02-gui-phase3b-docker-design.md`.
 - **3c** (built 2026-12-03): Time Machine and Home. Design:
   `../specs/2026-12-03-gui-phase3c-home-timemachine-design.md`.
-- **3d**: confetti and the rest of the motion; reduced motion; a parity pass
+- **3d** (built 2026-12-03; design `../specs/2026-12-03-gui-phase3d-parity-design.md`): confetti and the rest of the motion; reduced motion; a parity pass
   against `docs/features.md` and `docs/keys.md` (the Explorer's pinned and
   hideable graph was done on 2026-12-03, ahead of the rest).
 

@@ -210,6 +210,10 @@
         <Icon name="up" />Up
       </button>
       <span class="path">{view.path}</span>
+      {#if view.scanning}
+        <!-- Here, not with the totals: nothing below moves when it goes. -->
+        <small class="scanning">Scanning… {snapshot.status.files} files</small>
+      {/if}
     </div>
     <div class="tools">
       <button class="btn" onclick={() => send({ type: "rescan", all: false })}>
@@ -240,14 +244,15 @@
 
   <div class="pinned">
     <Warnings status={snapshot.status} />
-    <div class="stats">
+    <div class="stats folder">
       <span><b>{count(view.total_rows, "item")}</b></span>
       <span><b>{humanSize(size)}</b>of files</span>
-      <span><b>{humanSize(total)}</b>on disk in this folder</span>
-      <span><b>{maybeSize(frees)}</b>would be freed if all of it went</span>
-      {#if view.scanning}
-        <span>Scanning… {snapshot.status.files} files</span>
-      {/if}
+      <span title="On disk in this folder">
+        <b>{humanSize(total)}</b>on disk
+      </span>
+      <span title="What would be freed if all of it went">
+        <b>{maybeSize(frees)}</b>would be freed
+      </span>
     </div>
 
     {#if graph !== "off"}

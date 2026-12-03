@@ -372,7 +372,9 @@ test("the folder's totals count and size it, and the scan counts files", async (
     status: { ...s.status, scanning: true, files: 1200 },
     explorer: { ...s.explorer, scanning: true },
   });
-  await expect(stats).toContainText("Scanning… 1200 files");
+  await expect(page.locator(".top")).toContainText("Scanning… 1200 files");
+  // Beside the path, where its coming and going moves nothing.
+  await expect(stats).not.toContainText("Scanning");
 });
 
 test("a bar says in full what it stands for", async ({ page }) => {
@@ -382,4 +384,29 @@ test("a bar says in full what it stands for", async ({ page }) => {
     "title",
     ".cargo\n12.0 GB, 12.0 GB on disk, 12% of this folder",
   );
+});
+
+test("the smallest window keeps the toolbar, totals, list and sidebar usable", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 600 });
+  await page.goto("/");
+  await push(page, many());
+  await page.getByRole("button", { name: "Details of folder-0" }).click();
+  const main = (await page.locator(".main").boundingBox())!;
+  for (const name of ["Rescan all", "Treemap", "Hide"]) {
+    const box = (await page
+      .getByRole("button", { name, exact: true })
+      .boundingBox())!;
+    expect(box.x + box.width, name).toBeLessThanOrEqual(main.x + main.width);
+  }
+  for (const span of await page.locator(".pinned .stats > span").all())
+    expect((await span.boundingBox())!.height).toBeLessThan(40);
+  // Rows are on screen, not pushed below the window.
+  await expect(page.locator('.row[data-name="folder-1"]')).toBeInViewport({
+    ratio: 1,
+  });
+  await expect(
+    page.getByRole("button", { name: /To Be Deleted/ }),
+  ).toBeInViewport({ ratio: 1 });
 });

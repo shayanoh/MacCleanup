@@ -31,6 +31,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Fixed
 
+- Desktop app: in the smallest window the Explorer's toolbar, totals and list, and the sidebar, are no longer cut off.
 - Changing pages no longer reads anything again: a cleanup list is built once and rebuilt only when the scan changed (a cleanup, a restore, a rescan), and Docker and the snapshots are read once. `r` (Rescan) reads them again; a read that failed is retried on the next visit.
 - The summary printed on exit no longer counts what deleted snapshots held as freed "up to"; a snapshot that disappears while it is measured is no longer counted, and a failed listing drops snapshot marks.
 - Terminal Home no longer says Full Disk Access is off when it is only some folders that could not be read.
