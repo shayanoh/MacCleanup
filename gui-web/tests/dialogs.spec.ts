@@ -337,3 +337,114 @@ test("docker marks have their own figure in the tray, at any width", async ({
   await expect(region).toContainText("≤ 40.0 GB");
   await expect(region.getByText("VM disk trim marked")).toBeVisible();
 });
+
+const snapCommand = (figure: string) => ({
+  ...command(1),
+  tool: "Time Machine",
+  line: "/usr/bin/tmutil deletelocalsnapshots 2026-12-01-090012",
+  program: "/usr/bin/tmutil",
+  figure,
+});
+const snapshots = (patch = {}) => ({
+  items: 2,
+  measured: "2.1 GB - 2.5 GB",
+  note: "2 snapshots marked · measured 2.1 GB - 2.5 GB added up",
+  only: true,
+  ...patch,
+});
+
+test("a review of snapshots only counts them and frees nothing of the Mac's", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const dialog = review({
+    items: [],
+    commands: [
+      snapCommand("holds about 1.2 GB of its own"),
+      snapCommand("size not measured"),
+    ],
+    frees: 0,
+    commands_shown: true,
+    snapshots: snapshots(),
+  });
+  await push(page, snap({ dialog }));
+  const recap = page.locator(".sheet .recap");
+  await expect(recap).toContainText("snapshots to delete");
+  await expect(recap.locator(".gain")).toContainText("2.1 GB - 2.5 GB");
+  await expect(recap.locator(".gain")).toContainText("measured, added up");
+  await expect(recap).not.toContainText("free after cleaning");
+  await expect(recap).not.toContainText("+0");
+  const sheet = page.getByRole("dialog");
+  await expect(sheet).toContainText(
+    "Time Machine: holds about 1.2 GB of its own, via /usr/bin/tmutil",
+  );
+  await expect(sheet).toContainText("Time Machine: size not measured, via");
+  await expect(sheet).not.toContainText("frees up to");
+});
+
+test("beside folders the snapshot figure is not the gain", async ({ page }) => {
+  await page.goto("/");
+  await push(
+    page,
+    snap({ dialog: review({ snapshots: snapshots({ only: false }) }) }),
+  );
+  const recap = page.locator(".sheet .recap");
+  await expect(recap).toContainText("free after cleaning");
+  await expect(recap).toContainText("snapshots to delete");
+  await expect(recap).toContainText("measured, added up");
+  await expect(recap.locator(".gain")).toHaveCount(1);
+  await expect(recap.locator(".gain")).not.toContainText("added up");
+});
+
+test("docker and snapshots alone show nothing for the Mac", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const dialog = review({
+    items: [],
+    commands: [command(1), snapCommand("size not measured")],
+    frees: 0,
+    docker: docker({ items: 1 }),
+    snapshots: snapshots({ only: false, items: 1, measured: null }),
+  });
+  await push(page, snap({ dialog }));
+  const recap = page.locator(".sheet .recap");
+  await expect(recap).toContainText("freed inside Docker");
+  await expect(recap).toContainText("snapshot to delete");
+  await expect(recap).not.toContainText("free after cleaning");
+});
+
+test("a result says while space is still being released", async ({ page }) => {
+  await page.goto("/");
+  const finish = (settling: boolean) =>
+    snap({
+      dialog: {
+        id: 5,
+        needs_y: false,
+        kind: "finish",
+        moved: 0,
+        emptied: 0,
+        free_before: 1,
+        free_after: 2,
+        settling,
+        failures: 0,
+        first_failure: null,
+        commands: [{ line: "tmutil", ok: true, cancelled: false, note: "" }],
+        can_retry: false,
+        vm_disk: null,
+      },
+    });
+  await push(page, finish(true));
+  const line = page.locator(".sheet .settling");
+  await expect(line).toHaveText("space is being released, updating");
+  const box = async () => (await page.locator(".sheet .cmdbox").boundingBox())!;
+  // The sheet slides in: measure once it is there.
+  // Its own animation only: the spinner inside never finishes.
+  await page
+    .locator(".sheet")
+    .evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+  const before = await box();
+  await push(page, finish(false));
+  await expect(line).toHaveText("");
+  expect((await box()).y).toBe(before.y);
+});

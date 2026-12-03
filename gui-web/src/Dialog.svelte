@@ -99,7 +99,7 @@
       </header>
       <div class="body" bind:this={body} onscroll={look}>
         <div class="recap">
-          {#if !review.docker?.only}
+          {#if !review.docker?.only && !review.snapshots?.only}
             <div class="gain">
               <b>+{maybeSize(review.frees)}</b><small>
                 free after cleaning
@@ -132,6 +132,20 @@
               <small>back to the Mac, at most</small>
             </div>
           {/if}
+          {#if review.snapshots}
+            {@const s = review.snapshots}
+            <div>
+              <b>{s.items}</b>
+              <small>
+                {s.items === 1 ? "snapshot" : "snapshots"} to delete
+              </small>
+            </div>
+            {#if s.measured}
+              <div class:gain={s.only}>
+                <b>{s.measured}</b><small>measured, added up</small>
+              </div>
+            {/if}
+          {/if}
         </div>
         {#each review.problems as problem, i (i)}
           <p class="warnline">{problem}</p>
@@ -153,7 +167,9 @@
           {#each review.commands as c, i (i)}
             <div class="cmdbox">
               <code>{c.line}</code>
-              <p>{c.tool}: frees up to {humanSize(c.up_to)}, via {c.program}</p>
+              <p>
+                {c.tool}: {c.figure ?? `frees up to ${humanSize(c.up_to)}`}, via {c.program}
+              </p>
               {#if c.warn}<p class="warnline">{c.warn}</p>{/if}
             </div>
           {/each}
@@ -275,6 +291,13 @@
           <div class="gain">
             <b>{humanSize(dialog.free_after)}</b><small>free now</small>
           </div>
+        </div>
+        <!-- Its room stays when the words go. -->
+        <div class="settling" role="status">
+          {#if dialog.settling}
+            <i class="spinner" aria-hidden="true"></i>space is being released,
+            updating
+          {/if}
         </div>
         {#if dialog.vm_disk}
           <p class="sub">

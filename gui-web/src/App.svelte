@@ -12,6 +12,7 @@
   import type { IconName } from "./icons";
   import { share } from "./share";
   import { applyTheme, getTheme, setTheme, type Theme } from "./theme";
+  import TimeMachine from "./TimeMachine.svelte";
   import type { Transport } from "./transport";
   import type { Command, PageName, Snapshot } from "./types";
 
@@ -61,7 +62,7 @@
         ["Caches & Projects", "caches", "caches"],
         ["Runtimes", "runtimes", "runtimes"],
         ["Docker", "docker", "docker"],
-        ["Time Machine", "time", null],
+        ["Time Machine", "time", "time_machine"],
       ],
     ],
     ["Kept for now", [["To Be Deleted", "held", "tobedeleted"]]],
@@ -69,6 +70,9 @@
 
   let gauge = $derived(snapshot?.gauge);
   let tray = $derived(snapshot?.tray);
+  /** What snapshots free is never the Mac's figure: "+0 B" would read as
+   * nothing to gain. */
+  let snapsOnly = $derived(!!tray?.marked && tray.marked === tray.snapshots);
   const percent = (part: number) =>
     gauge?.total ? Math.max(0, Math.min(100, (part / gauge.total) * 100)) : 0;
 </script>
@@ -121,8 +125,14 @@
           ></div>
         </div>
         <div class="legend">
-          <span>{tray.marked ? "If cleaned" : "Nothing marked"}</span>
-          <b>{tray.marked ? `+${maybeSize(tray.frees)}` : ""}</b>
+          <span>
+            {snapsOnly
+              ? "Snapshots marked"
+              : tray.marked
+                ? "If cleaned"
+                : "Nothing marked"}
+          </span>
+          <b>{tray.marked && !snapsOnly ? `+${maybeSize(tray.frees)}` : ""}</b>
         </div>
       </div>
       <div class="theme" role="group" aria-label="Appearance">
@@ -139,6 +149,8 @@
       <Explorer {snapshot} {send} />
     {:else if snapshot.home}
       <Home {snapshot} {send} />
+    {:else if snapshot.time_machine}
+      <TimeMachine {snapshot} {send} />
     {:else if snapshot.list}
       <List {snapshot} {send} />
     {:else if snapshot.browse}

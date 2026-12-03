@@ -2022,3 +2022,99 @@ html[data-resizing] * {
   font-size: 12.5px;
   padding: 0 10px;
 }
+
+/* ---------- Time Machine ---------- */
+.headline {
+  font-family: var(--display);
+  font-size: 17px;
+  font-weight: 600;
+  margin: 2px 2px 4px;
+  /* it gets longer when the first measurement lands */
+  min-height: 2.8em;
+  text-wrap: balance;
+}
+.alsoline {
+  color: var(--muted);
+  margin: 0 2px 10px;
+  /* two lines in a narrow window: kept, so the scan's figure moves nothing */
+  min-height: 2.8em;
+}
+.list.snaps .row {
+  grid-template-columns: 34px minmax(200px, 1fr) 220px 110px;
+}
+.list.snaps .row > :nth-child(3) {
+  visibility: visible;
+}
+.list.snaps .row.band {
+  grid-template-columns: 34px minmax(0, 1fr);
+}
+.list.snaps .row.head :nth-child(n + 3),
+.list.snaps .row .num {
+  text-align: right;
+}
+.list.snaps .row.system {
+  color: var(--faint);
+  cursor: default;
+}
+.list.snaps .row.system:hover {
+  background: none;
+}
+.list.snaps .name .line .t {
+  font-weight: 600;
+}
+.list.snaps .row.system .t {
+  font-weight: 500;
+}
+.list.snaps .row.system .dot {
+  background: var(--guard);
+}
+/* Every state of the size cell has one height. */
+.cell {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.cell .busy {
+  color: var(--caution);
+}
+.cell .btn {
+  padding: 2px 12px;
+  font-size: 12px;
+}
+.whole {
+  color: var(--muted);
+  text-align: center;
+  padding: 40px 20px;
+}
+.whole.bad {
+  color: var(--marked);
+}
+.tray .gain.words {
+  font-size: 18px;
+}
+.settling {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+  height: 20px;
+}
+/* A narrow window keeps every word of a snapshot tray: the figure goes above
+ * what it means. */
+@media (max-width: 990px) {
+  .tray.snaps .eq {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+  }
+  .tray.snaps .from.keep {
+    max-width: 220px;
+    white-space: normal;
+    line-height: 1.3;
+  }
+}

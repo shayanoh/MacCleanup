@@ -3,7 +3,8 @@
 
   /** What is being read, at the end of a totals line: it takes no height of
    * its own, so nothing moves. */
-  let { work }: { work: WorkView | null } = $props();
+  let { work, dots = true }: { work: WorkView | null; dots?: boolean } =
+    $props();
 
   // A quick read shows nothing at all rather than a flicker.
   const SOON = 200;
@@ -24,7 +25,9 @@
 {#if late && work}
   <div class="reading" role="status" aria-label="Progress">
     <i class="spinner" aria-hidden="true"></i>
-    <span>{work.phase}{work.total ? ` ${work.done}/${work.total}` : "…"}</span>
+    <span>
+      {work.phase}{work.total ? ` ${work.done}/${work.total}` : dots ? "…" : ""}
+    </span>
     {#if work.total}<progress max={work.total} value={work.done}
       ></progress>{/if}
   </div>

@@ -1112,6 +1112,25 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn snapshots_beside_docker_add_nothing_for_the_mac() {
+        let (_d, mut b) = docker();
+        let old = id_of(&view(&mut b), "old");
+        mark(&mut b, &old).unwrap();
+        let taken = crate::snapshots::Snapshot {
+            name: "com.apple.TimeMachine.2026-11-06-020608.local".into(),
+            date: Some("2026-11-06-020608".into()),
+        };
+        b.session.tool_marks.insert(taken.id().unwrap());
+        b.session.snaps.items.push(taken);
+        b.handle(Command::OpenReview).unwrap();
+        let Some(DialogBody::Review(r)) = b.snapshot().dialog.map(|d| d.body) else {
+            panic!("no review");
+        };
+        assert!(r.docker.expect("a Docker figure").only);
+        assert!(!r.snapshots.expect("a snapshot figure").only);
+    }
+
+    #[test]
     fn a_review_with_a_blocker_asks_nothing() {
         let (_d, mut b) = docker();
         let v = view(&mut b);

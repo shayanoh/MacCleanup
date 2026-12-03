@@ -139,7 +139,9 @@ fn docker_figure(r: &Review, session: &Session) -> Option<DockerFigureView> {
         trim: (r.commands.iter())
             .find(|c| c.id == TRIM_ITEM)
             .map(|c| c.up_to),
-        only: r.items.is_empty() && r.commands.iter().all(|c| docker(&c)),
+        // Snapshot commands beside Docker's free nothing countable for the Mac.
+        only: r.items.is_empty()
+            && (r.commands.iter()).all(|c| docker(&c) || is_snapshot_id(&c.id)),
     })
 }
 

@@ -4,11 +4,18 @@
 
   let { snapshot, send }: { snapshot: Snapshot; send: Send } = $props();
   let tray = $derived(snapshot.tray);
-  /** Marks that are not Docker's: their figure is the Mac's, and leads. */
-  let mac = $derived(tray.marked - tray.docker - (tray.trim === null ? 0 : 1));
+  /** Marks that are neither Docker's nor snapshots: their figure is the
+   * Mac's, and leads. */
+  let mac = $derived(
+    tray.marked - tray.docker - (tray.trim === null ? 0 : 1) - tray.snapshots,
+  );
   let hasDocker = $derived(tray.docker > 0 || tray.trim !== null);
+  let hasSnaps = $derived(tray.snapshots > 0);
+  /** Their words stay in a narrow window: without them the figure would read
+   * as space on the Mac. */
+  let apart = $derived(hasDocker || hasSnaps);
   let figure = $derived.by(() => {
-    if (mac > 0 || !hasDocker)
+    if (mac > 0 || !apart)
       return {
         gain: `+${maybeSize(tray.frees)}`,
         from:
@@ -21,15 +28,20 @@
         gain: maybeSize(tray.docker_frees),
         from: "freed inside Docker",
       };
+    if (tray.trim !== null)
+      return {
+        gain: `≤ ${humanSize(tray.trim)}`,
+        from: "back to the Mac, at most",
+      };
     return {
-      gain: `≤ ${humanSize(tray.trim ?? 0)}`,
-      from: "back to the Mac, at most",
+      gain: tray.snapshot_gain ?? "not measured",
+      from: "at least, by deleting the marked snapshots",
     };
   });
   let what = $derived.by(() => {
     const upTo =
       tray.up_to > 0 ? `, up to ${humanSize(tray.up_to)} by tool commands` : "";
-    if (!hasDocker) return `${count(tray.marked, "item")} marked${upTo}`;
+    if (!apart) return `${count(tray.marked, "item")} marked${upTo}`;
     const items = count(tray.docker, "Docker item");
     const trim = tray.trim === null ? "" : "VM disk trim";
     const parts =
@@ -44,25 +56,26 @@
           ]
         : tray.docker > 0
           ? [`${items} marked`, trim]
-          : [`${trim} marked`];
-    return parts.filter(Boolean).join(" · ");
+          : [trim && `${trim} marked`];
+    return [...parts, tray.snapshot_note].filter(Boolean).join(" · ");
   });
 </script>
 
 <div
   class="tray"
+  class:snaps={hasSnaps}
   class:on={tray.marked > 0}
   role="region"
   aria-label="Selection"
 >
   {#if tray.marked > 0}
     <div class="eq">
-      <span class="gain">{figure.gain}</span>
-      <!-- Docker's words stay in a narrow window: without them the figure
-        would read as space on the Mac. -->
-      <span class="from" class:keep={hasDocker}>{figure.from}</span>
+      <span class="gain" class:words={figure.gain === "not measured"}>
+        {figure.gain}
+      </span>
+      <span class="from" class:keep={apart}>{figure.from}</span>
     </div>
-    <span class="what" class:keep={hasDocker}>{what}</span>
+    <span class="what" class:keep={apart}>{what}</span>
     <button class="btn primary" onclick={() => send({ type: "open_review" })}>
       Review
     </button>

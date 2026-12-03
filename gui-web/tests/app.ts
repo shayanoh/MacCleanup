@@ -6,6 +6,7 @@ import type {
   ListView,
   ReviewView,
   Snapshot,
+  TimeMachineView,
 } from "../src/types";
 
 /** Every test also fails on a page error or a policy violation. */
@@ -219,3 +220,54 @@ export const homeSnap = (
   home: Partial<HomeView> = {},
   patch: Partial<Snapshot> = {},
 ): Snapshot => snap({ screen: "home", home: homeView(home), ...patch });
+
+type SnapRow = TimeMachineView["rows"][number];
+
+export const snapRow = (
+  id: string,
+  when: string,
+  patch: Partial<SnapRow> = {},
+): SnapRow => ({
+  id,
+  when,
+  kind: "Time Machine",
+  markable: true,
+  marked: false,
+  state: "not_measured",
+  text: "not measured",
+  ...patch,
+});
+
+const systemRow = snapRow("s9", "com.apple.os.update-3D4C8E1F9A", {
+  kind: "system, kept",
+  markable: false,
+  state: "blank",
+  text: "-",
+});
+
+export const tmView = (
+  patch: Partial<TimeMachineView> = {},
+): TimeMachineView => ({
+  headline: "2 snapshots · what deleting them frees is not measured yet",
+  also: "38.0 GB of your files are also in snapshots: deleting those files frees nothing until the snapshots are gone",
+  work: null,
+  free_now: 120e9,
+  free_start: 118e9,
+  settling: false,
+  count: 2,
+  marked: 0,
+  rows: [
+    snapRow("s1", "2026-12-01 09:00:12"),
+    snapRow("s2", "2026-12-02 09:00:40"),
+    systemRow,
+  ],
+  empty: null,
+  failed: false,
+  ...patch,
+});
+
+export const tmSnap = (
+  tm: Partial<TimeMachineView> = {},
+  patch: Partial<Snapshot> = {},
+): Snapshot =>
+  snap({ screen: "time_machine", time_machine: tmView(tm), ...patch });
