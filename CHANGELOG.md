@@ -4,6 +4,8 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-06
+
 ### Changed
 
 - Time Machine: when every listed snapshot is marked (two or more), the review runs one `tmutil deletelocalsnapshots /` instead of one command per date, and says it also takes any snapshot made since the list was read. With fewer marked, each still goes by its date. Same in the terminal and the desktop app.
