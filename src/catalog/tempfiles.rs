@@ -20,7 +20,7 @@ pub const RECENT_SECS: i64 = 24 * 3600;
 /// Shown when `lsof` could not answer: nothing is offered as free to move.
 pub const CHECK_FAILED: &str = "could not check which files are open";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TempKind {
     Temp,
     Logs,

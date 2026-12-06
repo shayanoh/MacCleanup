@@ -417,6 +417,8 @@ fn section_line(app: &App, kind: SectionKind, width: usize) -> TextLine<'static>
         SectionKind::RustToolchains | SectionKind::RustTargets => Color::Red,
         SectionKind::CargoBinaries => Color::LightRed,
         SectionKind::Simulators => Color::LightBlue,
+        SectionKind::Temp => Color::LightCyan,
+        SectionKind::Logs => Color::LightYellow,
     };
     let title = format!(" {}", kind.title());
     let (mut disk, mut marked) = (0u64, 0usize);
@@ -606,16 +608,12 @@ fn row_line(app: &App, query: &Query, gi: usize, ri: usize, c: &Cols) -> TextLin
         &fit_pad(
             &format!(
                 "  {name}{}",
-                if t.locked.is_some() {
-                    if app.targets.groups[gi].running {
-                        "  (running)"
-                    } else {
-                        "  (Apple's)"
-                    }
+                if let Some(tag) = app.targets.groups[gi].lock_tag(t) {
+                    format!("  ({tag})")
                 } else if t.kept {
-                    "  (kept)"
+                    "  (kept)".to_string()
                 } else {
-                    ""
+                    String::new()
                 }
             ),
             c.name_w,

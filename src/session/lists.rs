@@ -221,6 +221,7 @@ impl Session {
             ran: self.ran_commands.clone(),
             closed: self.closed_groups.clone(),
             apps: self.apps_input.clone(),
+            temp: self.temp_input.clone(),
         };
         let work = Arc::clone(&self.build_work);
         work.begin("starting", 3);

@@ -13,6 +13,7 @@ use crate::catalog::leftovers::LeftoversState;
 use crate::catalog::resolve::Places;
 use crate::catalog::runtimes::{RuntimeEntry, discover_runtimes};
 use crate::catalog::split::{SplitKind, split};
+use crate::catalog::tempfiles::{RECENT_SECS, TempInput, TempKind};
 use crate::catalog::{ArtifactKind, CommandSpec, Mode, ToolEntry, detect_artifacts};
 use crate::filter::Query;
 use crate::safety::{Policy, Safety};
@@ -38,6 +39,10 @@ pub enum SectionKind {
     Apps,
     /// Folders of apps that are gone (the Leftovers page).
     Leftovers,
+    /// Entries of the temporary and per-user cache folders.
+    Temp,
+    /// Log files and crash reports.
+    Logs,
 }
 
 /// The screen a section is listed on: Caches & Projects or Packages & runtimes.
@@ -52,7 +57,9 @@ pub enum Page {
 impl SectionKind {
     pub fn page(self) -> Page {
         match self {
-            SectionKind::Projects | SectionKind::Tools => Page::Caches,
+            SectionKind::Projects | SectionKind::Tools | SectionKind::Temp | SectionKind::Logs => {
+                Page::Caches
+            }
             SectionKind::Apps => Page::Uninstall,
             SectionKind::Leftovers => Page::Leftovers,
             _ => Page::Runtimes,
@@ -77,6 +84,8 @@ impl SectionKind {
             SectionKind::Simulators => "IOS SIMULATORS",
             SectionKind::Apps => "INSTALLED APPS",
             SectionKind::Leftovers => "LEFT BEHIND BY REMOVED APPS",
+            SectionKind::Temp => "TEMPORARY FILES",
+            SectionKind::Logs => "LOGS & CRASH REPORTS",
         }
     }
 
@@ -98,11 +107,13 @@ impl SectionKind {
             SectionKind::Simulators => "simulators",
             SectionKind::Apps => "apps",
             SectionKind::Leftovers => "leftovers",
+            SectionKind::Temp => "temp",
+            SectionKind::Logs => "logs",
         }
     }
 
     /// Sections in the order they are listed.
-    pub const ALL: [SectionKind; 15] = [
+    pub const ALL: [SectionKind; 17] = [
         SectionKind::Projects,
         SectionKind::Tools,
         SectionKind::NodeVersions,
@@ -118,6 +129,8 @@ impl SectionKind {
         SectionKind::Simulators,
         SectionKind::Apps,
         SectionKind::Leftovers,
+        SectionKind::Temp,
+        SectionKind::Logs,
     ];
 }
 
@@ -207,6 +220,19 @@ impl Group {
                 .rows
                 .iter()
                 .any(|o| o.row.path != r.row.path && r.row.path.starts_with(&o.row.path))
+        })
+    }
+
+    /// What a locked row says about itself, in both front ends: `running`,
+    /// `Apple's`, or (temporary files) who holds it: `in use by Safari`.
+    pub fn lock_tag(&self, t: &TRow) -> Option<String> {
+        let why = t.locked.as_ref()?;
+        Some(if self.running {
+            "running".to_string()
+        } else if self.apple {
+            "Apple's".to_string()
+        } else {
+            why.clone()
         })
     }
 
@@ -611,6 +637,111 @@ fn add_app_groups(
     note
 }
 
+/// Entries smaller than this on disk are not listed: a temporary folder holds
+/// thousands of tiny ones (the real `$TMPDIR` has over five thousand).
+const MIN_TEMP_DISK: u64 = 1 << 20;
+
+/// Add the Temporary files and Logs groups: one group per folder looked in.
+fn add_temp_groups(
+    groups: &mut Vec<Group>,
+    temp: &TempInput,
+    src: &BuildSource,
+    closed: &HashSet<String>,
+    work: &Work,
+) {
+    use rayon::prelude::*;
+    work.stage(0, temp.entries.len(), "measuring temporary files");
+    let rows: Vec<Option<Row>> = crate::bg::walk_pool().install(|| {
+        temp.entries
+            .par_iter()
+            .map(|e| {
+                let name = e
+                    .path
+                    .file_name()
+                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                let row = place_row(&src.root, &e.path, name);
+                work.step();
+                row
+            })
+            .collect()
+    });
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    // Entries in the scanned home get the clone-aware numbers once the scan
+    // is idle (the logs folder); the others are plain walks.
+    let mut space_of: std::collections::HashMap<usize, crate::scan::Space> = Default::default();
+    if src.scan_idle {
+        let with_node: Vec<(usize, Arc<Node>)> = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| Some((i, r.as_ref()?.node.clone()?)))
+            .collect();
+        let nodes: Vec<Arc<Node>> = with_node.iter().map(|(_, n)| Arc::clone(n)).collect();
+        for ((i, _), sp) in with_node.iter().zip(src.view.spaces_of(&nodes)) {
+            space_of.insert(*i, sp);
+        }
+    }
+    // (kind, folder name) in the order the folders were found.
+    let mut order: Vec<(TempKind, String)> = Vec::new();
+    let mut body: std::collections::HashMap<(TempKind, String), (Vec<TRow>, usize)> =
+        Default::default();
+    for (i, (e, row)) in temp.entries.iter().zip(rows).enumerate() {
+        let Some(mut row) = row else { continue };
+        if let Some(sp) = space_of.get(&i) {
+            row.space = Some(*sp);
+            row.disk = sp.footprint;
+            row.frees = Some(sp.frees_now);
+        }
+        let key = (e.kind, e.root_label.clone());
+        if !body.contains_key(&key) {
+            order.push(key.clone());
+        }
+        let slot = body.entry(key).or_default();
+        if !row.scanning && row.disk < MIN_TEMP_DISK {
+            slot.1 += 1;
+            continue;
+        }
+        let recent = row.mtime > now - RECENT_SECS;
+        slot.0.push(TRow {
+            safety: src.policy.classify(&e.path),
+            regen: format!("recreated by the program that needs it ({})", e.root_label),
+            note: e.hand_only.map(str::to_string),
+            kept: recent || e.hand_only.is_some() || e.locked.is_some(),
+            locked: e.locked.clone(),
+            shared_with: Vec::new(),
+            kind: RowKind::Folder,
+            row,
+        });
+    }
+    for key in order {
+        let (rows, hidden) = body.remove(&key).unwrap_or_default();
+        if rows.is_empty() {
+            continue;
+        }
+        let (kind, title) = key;
+        let section = match kind {
+            TempKind::Temp => SectionKind::Temp,
+            TempKind::Logs => SectionKind::Logs,
+        };
+        groups.push(Group {
+            open: !closed.contains(&group_key(section, &title, &[])),
+            label: title.clone(),
+            subtitle: match hidden {
+                0 => String::new(),
+                1 => "1 small item not listed".to_string(),
+                n => format!("{n} small items not listed"),
+            },
+            title,
+            section,
+            rows,
+            bundles: Vec::new(),
+            running: false,
+            apple: false,
+        });
+    }
+}
+
 fn project_kind(k: ArtifactKind) -> &'static str {
     match k {
         ArtifactKind::NodeModules | ArtifactKind::Next | ArtifactKind::Turbo => "Node",
@@ -730,6 +861,8 @@ pub struct BuildSource {
     pub closed: HashSet<String>,
     /// Apps and leftovers, once the Uninstall or Leftovers page asked for them.
     pub apps: Option<Arc<AppsInput>>,
+    /// The temporary, cache and log folders' entries, once discovered.
+    pub temp: Option<Arc<TempInput>>,
 }
 
 impl Targets {
@@ -745,6 +878,7 @@ impl Targets {
             ran,
             closed,
             apps,
+            temp,
         } = src;
         let (home, scan_idle) = (home.as_path(), *scan_idle);
         work.stage(0, 3, "listing tool caches");
@@ -980,6 +1114,9 @@ impl Targets {
         if let Some(apps) = apps {
             leftovers_note = add_app_groups(&mut groups, apps, src, closed, work);
         }
+        if let Some(temp) = temp {
+            add_temp_groups(&mut groups, temp, src, closed, work);
+        }
         let mut t = Targets {
             groups,
             leftovers_note,
@@ -1192,6 +1329,7 @@ mod tests {
             ran: HashSet::new(),
             closed,
             apps: None,
+            temp: None,
         }
     }
 
@@ -1206,6 +1344,127 @@ mod tests {
         write(&home.join("api/Cargo.toml"), 10);
         write(&home.join("api/target/debug/x"), 90_000);
         write(&home.join("Library/Caches/Spotify/blob"), 50_000);
+    }
+
+    fn temp_entry(
+        path: PathBuf,
+        kind: crate::catalog::tempfiles::TempKind,
+    ) -> crate::catalog::tempfiles::TempEntry {
+        crate::catalog::tempfiles::TempEntry {
+            path,
+            kind,
+            root_label: "test root".into(),
+            hand_only: None,
+            locked: None,
+        }
+    }
+
+    /// Build with these temp entries (the files must exist outside home).
+    fn build_temp(s: &Sandbox, entries: Vec<crate::catalog::tempfiles::TempEntry>) -> Targets {
+        let mut src = source(s, &[], HashSet::new());
+        src.temp = Some(Arc::new(crate::catalog::tempfiles::TempInput { entries }));
+        Targets::build(&src, &Work::new())
+    }
+
+    fn outside(s: &Sandbox, rel: &str, bytes: usize) -> PathBuf {
+        let p =
+            s._d.path()
+                .canonicalize()
+                .unwrap()
+                .join("outside")
+                .join(rel);
+        write(&p, bytes);
+        p
+    }
+
+    fn temp_row<'a>(t: &'a Targets, name: &str) -> (&'a Group, &'a TRow) {
+        t.groups
+            .iter()
+            .flat_map(|g| g.rows.iter().map(move |r| (g, r)))
+            .find(|(_, r)| r.row.name.to_string_lossy() == name)
+            .unwrap_or_else(|| panic!("no row {name}"))
+    }
+
+    #[test]
+    fn temp_entries_become_rows_in_two_sections() {
+        use crate::catalog::tempfiles::TempKind::{Logs, Temp};
+        let s = sandbox(|_| {});
+        let a = outside(&s, "tmp/big", 2_000_000);
+        let b = outside(&s, "logs/app.log", 2_000_000);
+        let t = build_temp(&s, vec![temp_entry(a, Temp), temp_entry(b, Logs)]);
+        assert_eq!(titles(&t, SectionKind::Temp), ["test root"]);
+        assert_eq!(titles(&t, SectionKind::Logs), ["test root"]);
+        assert!(SectionKind::Temp.page() == Page::Caches);
+    }
+
+    #[test]
+    fn a_locked_entry_keeps_the_holder_in_its_lock() {
+        use crate::catalog::tempfiles::TempKind::Temp;
+        let s = sandbox(|_| {});
+        let a = outside(&s, "tmp/busy", 2_000_000);
+        let mut e = temp_entry(a, Temp);
+        e.locked = Some("in use by Safari".into());
+        let t = build_temp(&s, vec![e]);
+        let (g, r) = temp_row(&t, "busy");
+        assert_eq!(r.locked.as_deref(), Some("in use by Safari"));
+        assert_eq!(g.lock_tag(r).as_deref(), Some("in use by Safari"));
+        assert!(r.kept, "a locked row is never bulk-marked");
+    }
+
+    #[test]
+    fn an_entry_newer_than_24_hours_is_kept_and_an_older_one_is_not() {
+        use crate::catalog::tempfiles::TempKind::Temp;
+        let s = sandbox(|_| {});
+        let fresh = outside(&s, "tmp/fresh", 2_000_000);
+        let old = outside(&s, "tmp/old", 2_000_000);
+        let three_days = std::time::SystemTime::now() - Duration::from_secs(3 * 24 * 3600);
+        std::fs::File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(three_days)
+            .unwrap();
+        let t = build_temp(&s, vec![temp_entry(fresh, Temp), temp_entry(old, Temp)]);
+        assert!(temp_row(&t, "fresh").1.kept);
+        assert!(!temp_row(&t, "old").1.kept);
+    }
+
+    #[test]
+    fn hand_only_entries_are_kept_and_carry_their_note() {
+        use crate::catalog::tempfiles::TempKind::Temp;
+        let s = sandbox(|_| {});
+        let a = outside(&s, "tmp/SpeechModelCache", 2_000_000);
+        let mut e = temp_entry(a, Temp);
+        e.hand_only = Some("downloaded again");
+        let t = build_temp(&s, vec![e]);
+        let (_, r) = temp_row(&t, "SpeechModelCache");
+        assert!(r.kept);
+        assert_eq!(r.note.as_deref(), Some("downloaded again"));
+    }
+
+    #[test]
+    fn an_entry_that_vanished_is_skipped() {
+        use crate::catalog::tempfiles::TempKind::Temp;
+        let s = sandbox(|_| {});
+        let gone = s._d.path().canonicalize().unwrap().join("outside/tmp/gone");
+        let t = build_temp(&s, vec![temp_entry(gone, Temp)]);
+        assert!(titles(&t, SectionKind::Temp).is_empty());
+    }
+
+    #[test]
+    fn small_entries_are_hidden_and_counted() {
+        use crate::catalog::tempfiles::TempKind::Temp;
+        let s = sandbox(|_| {});
+        let big = outside(&s, "tmp/big", 2_000_000);
+        let tiny = outside(&s, "tmp/tiny", 10);
+        let t = build_temp(&s, vec![temp_entry(big, Temp), temp_entry(tiny, Temp)]);
+        let g = t
+            .groups
+            .iter()
+            .find(|g| g.section == SectionKind::Temp)
+            .unwrap();
+        assert_eq!(g.rows.len(), 1);
+        assert_eq!(g.subtitle, "1 small item not listed");
     }
 
     fn titles(t: &Targets, section: SectionKind) -> Vec<String> {
@@ -2187,6 +2446,7 @@ mod stress {
             ran: HashSet::new(),
             closed: HashSet::new(),
             apps: None,
+            temp: None,
         };
         let work = Work::new();
         let t = Instant::now();
@@ -2232,6 +2492,7 @@ mod stress {
                 ran: HashSet::new(),
                 closed: HashSet::new(),
                 apps: None,
+                temp: None,
             };
             let t = Instant::now();
             let built = Targets::build(&src, &Work::new());
