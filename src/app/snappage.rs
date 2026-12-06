@@ -144,7 +144,7 @@ mod tests {
     }
 
     #[test]
-    fn review_deletes_marked_snapshots_oldest_first_and_rereads_afterwards() {
+    fn review_deletes_all_marked_snapshots_with_one_command_and_rereads_afterwards() {
         let fake = runner();
         let mut e = loaded(fake.clone());
         e.app.update(Action::SnapMarkAll);
@@ -152,13 +152,7 @@ mod tests {
         match &e.app.dialog {
             Some(crate::app::Dialog::Review(r)) => {
                 let lines: Vec<_> = r.commands.iter().map(|c| c.line.as_str()).collect();
-                assert_eq!(
-                    lines,
-                    [
-                        "tmutil deletelocalsnapshots 2026-11-06-020608",
-                        "tmutil deletelocalsnapshots 2026-11-07-032842"
-                    ]
-                );
+                assert_eq!(lines, ["tmutil deletelocalsnapshots /"]);
             }
             other => panic!("expected a review: {other:?}"),
         }
@@ -171,8 +165,8 @@ mod tests {
             .filter(|c| c.display().contains("deletelocalsnapshots"))
             .map(|c| c.display())
             .collect();
-        assert_eq!(ran.len(), 2, "{ran:?}");
-        assert!(e.app.tool_marks.is_empty());
+        assert_eq!(ran, ["tmutil deletelocalsnapshots /"]);
+        assert!(e.app.tool_marks.is_empty(), "their own marks go with it");
         assert!(
             e.app.snaps.settle.active(e.app.tick),
             "free space is watched after a delete"

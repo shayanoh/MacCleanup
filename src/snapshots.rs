@@ -98,6 +98,18 @@ pub fn delete_spec(date: &str) -> Option<CommandSpec> {
     Some(spec)
 }
 
+/// The id of the one command that deletes every Time Machine snapshot.
+pub const ALL_ID: &str = "snapshot:all";
+
+/// `tmutil deletelocalsnapshots /`: every local Time Machine snapshot on the
+/// boot volume, also ones taken after the list was read. Offered only when
+/// all listed ones are marked.
+pub fn delete_all_spec() -> CommandSpec {
+    let mut spec = CommandSpec::new(TMUTIL, &["deletelocalsnapshots", "/"]);
+    spec.timeout = Some(Duration::from_secs(600));
+    spec
+}
+
 /// Every snapshot: Time Machine's (oldest first) then the system's.
 /// Fails only when `tmutil` itself does not answer; the system ones are
 /// extra information.
@@ -515,6 +527,13 @@ mod tests {
             parse_system_names(out),
             ["com.apple.os.update-2A1B", "com.apple.bless.3D4C"]
         );
+    }
+
+    #[test]
+    fn delete_all_spec_names_the_boot_volume_only() {
+        let s = delete_all_spec();
+        assert_eq!(s.display(), "tmutil deletelocalsnapshots /");
+        assert_eq!(s.timeout, Some(Duration::from_secs(600)));
     }
 
     #[test]

@@ -187,11 +187,19 @@ pub struct Marked {
 }
 
 pub fn marked_words(state: &SnapState, ids: &BTreeSet<String>, size: SizeWords) -> Option<Marked> {
-    let dates: Vec<&str> = ids
-        .iter()
-        .filter(|id| is_snapshot_id(id))
-        .filter_map(|id| id.strip_prefix("snapshot:"))
-        .collect();
+    // The delete-all command stands for every listed Time Machine snapshot.
+    let dates: Vec<&str> = if ids.contains(crate::snapshots::ALL_ID) {
+        state
+            .items
+            .iter()
+            .filter_map(|s| s.date.as_deref())
+            .collect()
+    } else {
+        ids.iter()
+            .filter(|id| is_snapshot_id(id))
+            .filter_map(|id| id.strip_prefix("snapshot:"))
+            .collect()
+    };
     if dates.is_empty() {
         return None;
     }
@@ -211,6 +219,10 @@ pub fn marked_words(state: &SnapState, ids: &BTreeSet<String>, size: SizeWords) 
 /// What a review says beside the command that deletes snapshot `id`; `None`
 /// when `id` is not a snapshot's.
 pub fn command_figure(state: &SnapState, id: &str, size: SizeWords) -> Option<String> {
+    if id == crate::snapshots::ALL_ID {
+        let n = state.items.iter().filter(|s| s.id().is_some()).count();
+        return Some(format!("all {n} listed now, and any taken since"));
+    }
     let date = id
         .strip_prefix("snapshot:")
         .filter(|_| is_snapshot_id(id))?;
@@ -324,6 +336,26 @@ mod tests {
             "size not measured"
         );
         assert_eq!(say(&s, "store"), None);
+    }
+
+    #[test]
+    fn the_delete_all_command_says_how_many_and_that_later_ones_go_too() {
+        let s = state();
+        let n = s.items.iter().filter(|i| i.id().is_some()).count();
+        assert_eq!(
+            command_figure(&s, "snapshot:all", size).unwrap(),
+            format!("all {n} listed now, and any taken since")
+        );
+    }
+
+    #[test]
+    fn the_delete_all_command_counts_every_listed_snapshot() {
+        let mut s = state();
+        s.sizes.insert(A.into(), held(100, 150));
+        let ids: BTreeSet<String> = ["snapshot:all".to_string()].into();
+        let m = marked_words(&s, &ids, size).unwrap();
+        let n = s.items.iter().filter(|i| i.date.is_some()).count();
+        assert_eq!((m.items, m.unmeasured, m.low), (n, n - 1, 100));
     }
 
     #[test]

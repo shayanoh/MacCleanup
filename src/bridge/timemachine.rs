@@ -415,13 +415,7 @@ mod tests {
             panic!("{:?}", dialog.body);
         };
         let figures: Vec<_> = r.commands.iter().map(|c| c.figure.as_deref()).collect();
-        assert_eq!(
-            figures,
-            [
-                Some("holds about 1.2 MB of its own"),
-                Some("size not measured")
-            ]
-        );
+        assert_eq!(figures, [Some("all 2 listed now, and any taken since")]);
         let s = r.snapshots.as_ref().expect("snapshot figure");
         assert_eq!((s.items, s.only), (2, true));
         assert_eq!(s.measured.as_deref(), Some("1.0 MB - 1.2 MB"));
@@ -432,9 +426,7 @@ mod tests {
             panic!("no native question");
         };
         assert!(
-            prompt
-                .body
-                .contains(&format!("tmutil deletelocalsnapshots {OLD}")),
+            prompt.body.contains("tmutil deletelocalsnapshots /"),
             "{}",
             prompt.body
         );

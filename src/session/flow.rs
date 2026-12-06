@@ -836,6 +836,10 @@ impl Session {
             self.ran_commands.insert(id.clone());
             docker_ran |= is_docker_id(&id);
             snapshots_ran |= is_snapshot_id(&id);
+            if id == crate::snapshots::ALL_ID {
+                // One command took every snapshot: their own marks go with it.
+                self.tool_marks.retain(|m| !is_snapshot_id(m));
+            }
             self.tool_marks.remove(&id);
         }
         // The folders the commands cleaned changed on disk: scan them again

@@ -12,8 +12,10 @@ use crate::snapshots::{self, Held, Progress, Settle, Snapshot};
 
 /// Is this key in the shared selection a snapshot's?
 pub fn is_snapshot_id(id: &str) -> bool {
-    id.strip_prefix("snapshot:")
-        .is_some_and(snapshots::valid_date)
+    id == snapshots::ALL_ID
+        || id
+            .strip_prefix("snapshot:")
+            .is_some_and(snapshots::valid_date)
 }
 
 /// What a measuring job hands back: each date with its size or the reason it failed.
@@ -266,6 +268,29 @@ impl Session {
 
     /// The marked snapshots as review commands, oldest first.
     pub(crate) fn snap_review_commands(&self) -> Vec<ReviewCommand> {
+        // Every listed Time Machine snapshot is marked (two or more): one
+        // command takes them all, and says it also takes any made since the
+        // list was read. With fewer marked, each goes by its date, so the
+        // review lists exactly what runs.
+        let listed: Vec<String> = self.snaps.items.iter().filter_map(Snapshot::id).collect();
+        if listed.len() >= 2 && listed.iter().all(|id| self.tool_marks.contains(id)) {
+            let spec = snapshots::delete_all_spec();
+            return vec![ReviewCommand {
+                id: snapshots::ALL_ID.to_string(),
+                tool: "Time Machine".to_string(),
+                line: spec.display(),
+                spec,
+                up_to: 0,
+                path: PathBuf::new(),
+                can_force: false,
+                force: false,
+                group: Vec::new(),
+                warn: Some(
+                    "Deletes every Time Machine snapshot on this disk, including any taken since this list was read"
+                        .to_string(),
+                ),
+            }];
+        }
         self.snaps
             .items
             .iter()
@@ -353,6 +378,65 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         panic!("the list did not land");
+    }
+
+    const B: &str = "2026-01-02-000000";
+
+    fn two(s: &mut crate::session::Session) {
+        let snap = |d: &str| crate::snapshots::Snapshot {
+            name: format!("com.apple.TimeMachine.{d}.local"),
+            date: Some(d.to_string()),
+        };
+        s.snaps.items = vec![
+            snap(A),
+            snap(B),
+            // One of the system's: listed, never markable, not in the count.
+            crate::snapshots::Snapshot {
+                name: "com.apple.os.update-ABC".to_string(),
+                date: None,
+            },
+        ];
+    }
+
+    #[test]
+    fn all_snapshots_marked_are_one_command_that_says_it_takes_later_ones_too() {
+        let (_dir, _home, mut s) = session(&["a.txt"]);
+        two(&mut s);
+        s.set_all_snapshots(true);
+        let cmds = s.snap_review_commands();
+        assert_eq!(cmds.len(), 1);
+        assert_eq!(cmds[0].id, "snapshot:all");
+        assert!(crate::session::is_snapshot_id(&cmds[0].id));
+        assert_eq!(cmds[0].line, "tmutil deletelocalsnapshots /");
+        assert!(cmds[0].group.is_empty());
+        assert!(
+            cmds[0]
+                .warn
+                .as_deref()
+                .is_some_and(|w| w.contains("any taken since")),
+            "{:?}",
+            cmds[0].warn
+        );
+    }
+
+    #[test]
+    fn some_snapshots_marked_stay_one_command_each() {
+        let (_dir, _home, mut s) = session(&["a.txt"]);
+        two(&mut s);
+        s.tool_marks.insert(format!("snapshot:{A}"));
+        let cmds = s.snap_review_commands();
+        assert_eq!(cmds.len(), 1);
+        assert_eq!(cmds[0].line, format!("tmutil deletelocalsnapshots {A}"));
+        assert_eq!(cmds[0].warn, None);
+    }
+
+    #[test]
+    fn a_single_snapshot_is_deleted_by_its_date_even_when_all_are_marked() {
+        let (_dir, _home, mut s) = session(&["a.txt"]);
+        one(&mut s);
+        s.set_all_snapshots(true);
+        let cmds = s.snap_review_commands();
+        assert_eq!(cmds[0].line, format!("tmutil deletelocalsnapshots {A}"));
     }
 
     #[test]
