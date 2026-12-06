@@ -18,4 +18,5 @@ pub mod apppolicy;
 pub mod apps;
 pub mod appsdata;
 pub mod leftovers;
+pub mod openfiles;
 pub mod split;
