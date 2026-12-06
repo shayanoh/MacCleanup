@@ -113,6 +113,14 @@ pub fn temp_roots(home: &Path) -> Vec<TempRoot> {
     roots
 }
 
+/// What a row says when a program has it open.
+pub fn in_use_text(who: &str) -> String {
+    format!(
+        "in use by {}",
+        if who.is_empty() { "a program" } else { who }
+    )
+}
+
 /// The filter: may this child be offered at all? Not a symlink, socket,
 /// FIFO or device (tmux, ssh-agent and Postgres sockets live here); owned by
 /// the user; not a pid or lock file; not a simulator's live state (the
@@ -181,12 +189,7 @@ pub fn discover_temp(roots: &[TempRoot], runner: &dyn CommandRunner, uid: u32) -
             }
             let locked = match &open {
                 None => Some(CHECK_FAILED.to_string()),
-                Some(open) => open.holder_of(&path).map(|who| {
-                    format!(
-                        "in use by {}",
-                        if who.is_empty() { "a program" } else { &who }
-                    )
-                }),
+                Some(open) => open.holder_of(&path).map(|who| in_use_text(&who)),
             };
             entries.push(TempEntry {
                 hand_only: hand_only_note(&name),

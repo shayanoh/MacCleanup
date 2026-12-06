@@ -57,7 +57,8 @@ fn run(cli: Cli) -> Result<()> {
     let scanner = Scanner::new(Scanner::default_threads());
     let root = scanner.scan_root(&paths.root);
     let free = volume::free_space(&paths.root).context("cannot read the free disk space")?;
-    let session = Session::new(scanner, root, policy, holding, Accounting::new(free));
+    let mut session = Session::new(scanner, root, policy, holding, Accounting::new(free));
+    session.set_temp_roots(maccleanup::catalog::tempfiles::temp_roots(&paths.home));
     let mut bridge = Bridge::new(session);
     // The app opens on Home, as the terminal app does.
     bridge

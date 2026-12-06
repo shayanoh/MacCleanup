@@ -41,6 +41,11 @@ impl Session {
         let root = self.scanner.rescan_all(&path)?;
         self.root = Arc::clone(&root);
         self.list_is_out_of_date();
+        // "Quit that program, then press r": the open files are asked again.
+        self.temp_started = false;
+        if self.screen_shown == Screen::Targets {
+            self.start_temp_discovery();
+        }
         Some(root)
     }
 
@@ -613,12 +618,13 @@ impl Session {
             policy: Arc::clone(&self.policy),
             items_dir: self.holding.dir().join("items"),
         });
-        self.job = Some(DeleteJob::start_with(
+        self.job = Some(DeleteJob::start_guarded(
             Arc::clone(&self.holding),
             Arc::clone(&self.policy),
             items,
             mode,
             elevator,
+            self.temp_guard(),
         ));
     }
 

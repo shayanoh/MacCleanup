@@ -57,6 +57,10 @@ pub enum DeleteEvent {
 }
 
 /// A delete running on its own thread; the UI polls it without blocking.
+/// Asked on the job thread just before the moves, with every path of the
+/// job: the ones that are in use right now, with why (`in use by Safari`).
+pub type InUse = Arc<dyn Fn(&[PathBuf]) -> Vec<(PathBuf, String)> + Send + Sync>;
+
 pub struct DeleteJob {
     rx: mpsc::Receiver<DeleteEvent>,
     thread: thread::JoinHandle<()>,
@@ -82,9 +86,39 @@ impl DeleteJob {
         mode: DeleteMode,
         elevator: Arc<dyn Elevator>,
     ) -> DeleteJob {
+        DeleteJob::start_guarded(
+            holding,
+            policy,
+            items,
+            mode,
+            elevator,
+            Arc::new(|_| Vec::new()),
+        )
+    }
+
+    /// Like [`start_with`](Self::start_with); an item `in_use` reports is
+    /// left where it was and reported as failed (a program opened it after
+    /// the list was read).
+    pub fn start_guarded(
+        holding: Arc<Holding>,
+        policy: Arc<Policy>,
+        items: Vec<(PathBuf, Usage)>,
+        mode: DeleteMode,
+        elevator: Arc<dyn Elevator>,
+        in_use: InUse,
+    ) -> DeleteJob {
         let (tx, rx) = mpsc::channel();
-        let thread =
-            thread::spawn(move || run_move(&holding, &policy, items, mode, elevator.as_ref(), &tx));
+        let thread = thread::spawn(move || {
+            run_move(
+                &holding,
+                &policy,
+                items,
+                mode,
+                elevator.as_ref(),
+                &in_use,
+                &tx,
+            )
+        });
         DeleteJob { rx, thread }
     }
 
@@ -157,6 +191,7 @@ fn run_move(
     items: Vec<(PathBuf, Usage)>,
     mode: DeleteMode,
     elevator: &dyn Elevator,
+    in_use: &InUse,
     tx: &mpsc::Sender<DeleteEvent>,
 ) {
     let phases = if mode == DeleteMode::SoftThenEmpty {
@@ -176,7 +211,18 @@ fn run_move(
 
     // Items outside home that a normal move may not touch: one batch later.
     let mut denied: Vec<(PathBuf, Usage)> = Vec::new();
+    let busy = in_use(&items.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>());
     for (path, usage) in items {
+        if let Some((_, why)) = busy.iter().find(|(p, _)| *p == path) {
+            failures += 1;
+            let _ = tx.send(DeleteEvent::Failed {
+                path: path.clone(),
+                error: format!("{why}: left where it was"),
+            });
+            done += 1;
+            tally.progress(done, moved, Phase::Moving, &path);
+            continue;
+        }
         match holding.move_in(policy, &path, usage) {
             Ok(item) => {
                 moved += usage;
@@ -466,6 +512,40 @@ mod tests {
         let (_, _, failures) = finished(&run_to_end(&job));
         assert_eq!(failures, 0);
         assert!(elevator.batches.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_item_the_guard_reports_in_use_is_not_moved() {
+        let s = sandbox();
+        let items = two_files(&s);
+        let busy = items[0].0.clone();
+        let other = items[1].0.clone();
+        let guard: InUse = {
+            let busy = busy.clone();
+            Arc::new(move |_| vec![(busy.clone(), "in use by Safari".to_string())])
+        };
+        let job = DeleteJob::start_guarded(
+            s.holding.clone(),
+            s.policy.clone(),
+            items,
+            DeleteMode::SoftOnly,
+            Arc::new(crate::elevate::NoElevator),
+            guard,
+        );
+        let events = run_to_end(&job);
+        assert!(busy.exists(), "left where it was");
+        assert!(!other.exists(), "the other item moved");
+        let failed: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                DeleteEvent::Failed { path, error } => Some((path.clone(), error.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0].0, busy);
+        assert_eq!(failed[0].1, "in use by Safari: left where it was");
+        assert_eq!(finished(&events).2, 1);
     }
 
     fn finished(events: &[DeleteEvent]) -> (Usage, Usage, usize) {

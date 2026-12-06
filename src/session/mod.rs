@@ -79,6 +79,11 @@ pub struct Session {
     pub(crate) apps_started: bool,
     /// The temporary, cache and log folders' entries (read once on a thread).
     pub(crate) temp_input: Option<Arc<crate::catalog::tempfiles::TempInput>>,
+    pub(crate) temp_rx: Option<mpsc::Receiver<crate::catalog::tempfiles::TempInput>>,
+    pub(crate) temp_started: bool,
+    /// The folders the Temporary files and Logs sections look in. Empty until a
+    /// front end sets them (`set_temp_roots`): tests never read real folders.
+    pub(crate) temp_roots: Vec<crate::catalog::tempfiles::TempRoot>,
     /// What the apps lookup is doing right now (shown while it runs).
     pub(crate) apps_work: Arc<Work>,
     /// Where installed apps are looked for, and the system `/Library`.
@@ -190,6 +195,9 @@ impl Session {
             apps_rx: None,
             apps_started: false,
             temp_input: None,
+            temp_rx: None,
+            temp_started: false,
+            temp_roots: Vec::new(),
             apps_work: Work::new(),
             apps_roots,
             apps_lib: std::path::PathBuf::from("/Library"),

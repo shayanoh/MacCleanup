@@ -60,6 +60,8 @@ fn run(cli: Cli) -> Result<()> {
         glyphs,
         !cli.no_animation,
     );
+    app.session
+        .set_temp_roots(maccleanup::catalog::tempfiles::temp_roots(&home));
     app.fda_missing = perms::full_disk_access_missing(&home);
     let result = run_tui(&mut app);
 

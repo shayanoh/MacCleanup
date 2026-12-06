@@ -55,6 +55,9 @@ impl Session {
         match screen {
             Screen::Targets | Screen::Runtimes => {
                 self.start_discovery();
+                if screen == Screen::Targets {
+                    self.start_temp_discovery();
+                }
                 self.build_if_out_of_date();
             }
             Screen::Uninstall | Screen::Leftovers => {
@@ -162,6 +165,80 @@ impl Session {
             ));
         });
         self.apps_rx = Some(rx);
+    }
+
+    /// The folders the Temporary files and Logs sections look in.
+    pub fn set_temp_roots(&mut self, roots: Vec<crate::catalog::tempfiles::TempRoot>) {
+        self.temp_roots = roots;
+    }
+
+    /// Read the temporary, cache and log folders once, on a thread.
+    pub(crate) fn start_temp_discovery(&mut self) {
+        if self.temp_started || self.temp_roots.is_empty() {
+            return;
+        }
+        self.temp_started = true;
+        let (tx, rx) = mpsc::channel();
+        let runner = Arc::clone(&self.runner);
+        let roots = self.temp_roots.clone();
+        std::thread::spawn(move || {
+            // SAFETY: getuid has no preconditions.
+            let uid = unsafe { libc::getuid() };
+            let _ = tx.send(crate::catalog::tempfiles::discover_temp(
+                &roots,
+                runner.as_ref(),
+                uid,
+            ));
+        });
+        self.temp_rx = Some(rx);
+    }
+
+    pub(crate) fn poll_temp(&mut self) {
+        let Some(rx) = &self.temp_rx else { return };
+        match rx.try_recv() {
+            Ok(input) => {
+                self.policy
+                    .allow_temp(input.entries.iter().map(|e| e.path.clone()).collect());
+                self.temp_input = Some(Arc::new(input));
+                self.temp_rx = None;
+                self.rebuild_targets();
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => self.temp_rx = None,
+        }
+    }
+
+    /// For the delete job: which of the listed temporary entries are open
+    /// right now (asked on the job thread, not here).
+    pub(crate) fn temp_guard(&self) -> crate::jobs::InUse {
+        use crate::catalog::openfiles::read_open_files;
+        use crate::catalog::tempfiles::{CHECK_FAILED, in_use_text};
+        let listed: std::collections::HashSet<PathBuf> = self
+            .temp_input
+            .iter()
+            .flat_map(|t| t.entries.iter().map(|e| e.path.clone()))
+            .collect();
+        let runner = Arc::clone(&self.runner);
+        Arc::new(move |paths| {
+            let mine: Vec<PathBuf> = paths
+                .iter()
+                .filter(|p| listed.contains(*p))
+                .cloned()
+                .collect();
+            if mine.is_empty() {
+                return Vec::new();
+            }
+            match read_open_files(runner.as_ref(), &mine) {
+                None => mine
+                    .into_iter()
+                    .map(|p| (p, CHECK_FAILED.to_string()))
+                    .collect(),
+                Some(open) => mine
+                    .into_iter()
+                    .filter_map(|p| open.holder_of(&p).map(|who| (p, in_use_text(&who))))
+                    .collect(),
+            }
+        })
     }
 
     pub(crate) fn poll_apps(&mut self) {
@@ -296,6 +373,7 @@ mod tests {
 
     use super::*;
     use crate::catalog::command::FakeRunner;
+    use crate::targets::SectionKind;
     use crate::testutil::session;
 
     fn finish_discovery(s: &mut Session) {
@@ -459,5 +537,143 @@ mod tests {
         assert!(s.closed_groups.contains("Tools:uv"));
         s.set_group_open("Tools:uv", true);
         assert!(s.closed_groups.is_empty());
+    }
+
+    /// A `FakeRunner` that also counts the `lsof` questions (`calls` only
+    /// records `run`).
+    struct Counting {
+        inner: FakeRunner,
+        lsof: std::sync::atomic::AtomicUsize,
+    }
+
+    impl crate::catalog::CommandRunner for Counting {
+        fn run(
+            &self,
+            spec: &crate::catalog::CommandSpec,
+            ctl: &crate::catalog::RunControl,
+        ) -> crate::catalog::CommandResult {
+            self.inner.run(spec, ctl)
+        }
+        fn query(&self, spec: &crate::catalog::CommandSpec) -> Option<String> {
+            if spec.program.ends_with("lsof") {
+                self.lsof.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            self.inner.query(spec)
+        }
+        fn available(&self, program: &str) -> bool {
+            self.inner.available(program)
+        }
+    }
+
+    fn lsof_asked(c: &Counting) -> usize {
+        c.lsof.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// A sandbox "temporary folder" outside home with a free entry and a busy
+    /// one (a program has a file in it open).
+    fn with_temp_folder(s: &mut Session, dir: &Path) -> (PathBuf, Arc<Counting>) {
+        use crate::catalog::tempfiles::{TempKind, TempRoot};
+        let root = dir.canonicalize().unwrap().join("outside");
+        crate::testutil::write(&root.join("free/f"), 2_000_000);
+        crate::testutil::write(&root.join("busy/f"), 2_000_000);
+        let lsof = format!("p7\ncSafari\nn{}\n", root.join("busy/f").display());
+        let fake = Arc::new(Counting {
+            inner: FakeRunner::new(&[]).answering(&[("lsof", &lsof)]),
+            lsof: Default::default(),
+        });
+        s.runner = fake.clone();
+        s.set_temp_roots(vec![TempRoot {
+            path: root.clone(),
+            kind: TempKind::Temp,
+            label: "outside".into(),
+        }]);
+        (root, fake)
+    }
+
+    fn wait_for_temp_rows(s: &mut Session) {
+        for _ in 0..4000 {
+            s.poll();
+            if s.targets
+                .groups
+                .iter()
+                .any(|g| g.section == SectionKind::Temp)
+            {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the temporary folders never reached the list");
+    }
+
+    #[test]
+    fn showing_caches_reads_the_temp_folders_once() {
+        let (dir, _home, mut s) = session(&["a.txt"]);
+        let (_root, fake) = with_temp_folder(&mut s, dir.path());
+        s.show(Screen::Targets);
+        wait_for_temp_rows(&mut s);
+        s.show(Screen::Explorer);
+        s.show(Screen::Targets);
+        let asked = lsof_asked(&fake);
+        assert_eq!(asked, 1, "lsof is asked once, not at every visit");
+    }
+
+    #[test]
+    fn listed_temp_entries_are_markable_and_a_locked_one_is_not() {
+        let (dir, _home, mut s) = session(&["a.txt"]);
+        let (root, _fake) = with_temp_folder(&mut s, dir.path());
+        s.show(Screen::Targets);
+        wait_for_temp_rows(&mut s);
+        let g = s
+            .targets
+            .groups
+            .iter()
+            .find(|g| g.section == SectionKind::Temp)
+            .unwrap();
+        let key = |name: &str| crate::targets::LineKey::Row {
+            group: g.key(),
+            path: root.join(name),
+            command: None,
+        };
+        let (free, busy) = (key("free"), key("busy"));
+        s.toggle_target(&busy, Page::Caches);
+        assert!(s.marks.is_empty(), "the busy entry refuses");
+        s.toggle_target(&free, Page::Caches);
+        assert!(s.marks.contains_key(&root.join("free")));
+    }
+
+    #[test]
+    fn a_rescan_reads_the_open_files_again() {
+        let (dir, _home, mut s) = session(&["a.txt"]);
+        let (_root, fake) = with_temp_folder(&mut s, dir.path());
+        s.show(Screen::Targets);
+        wait_for_temp_rows(&mut s);
+        assert!(s.rescan_everything().is_some());
+        while !s.scanner.is_idle() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for _ in 0..4000 {
+            s.poll();
+            let asked = lsof_asked(&fake);
+            if asked == 2 {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("lsof was not asked again after the rescan");
+    }
+
+    #[test]
+    fn the_delete_guard_reports_only_listed_entries_that_are_open() {
+        let (dir, home, mut s) = session(&["a.txt"]);
+        let (root, _fake) = with_temp_folder(&mut s, dir.path());
+        s.show(Screen::Targets);
+        wait_for_temp_rows(&mut s);
+        let guard = s.temp_guard();
+        let got = guard(&[root.join("free"), root.join("busy"), home.join("a.txt")]);
+        assert_eq!(
+            got,
+            vec![(root.join("busy"), "in use by Safari".to_string())],
+            "a path the list never offered is not asked about"
+        );
     }
 }
