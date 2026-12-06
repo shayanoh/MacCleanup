@@ -204,6 +204,16 @@ impl Policy {
         *self.temp_allowed.lock().unwrap_or_else(|e| e.into_inner()) = paths;
     }
 
+    /// Did the Temporary files list offer this path (or a folder above it)?
+    /// Such an entry is never escalated: it is yours, in a folder you can write.
+    pub fn is_temp_entry(&self, path: &Path) -> bool {
+        self.temp_allowed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|a| path.starts_with(a))
+    }
+
     /// Treat the children of `root` as app locations outside home (tests).
     #[cfg(test)]
     pub fn with_extra_root(mut self, root: &Path) -> Policy {

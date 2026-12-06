@@ -230,7 +230,8 @@ fn run_move(
             }
             Err(HoldError::Io(e))
                 if e.kind() == io::ErrorKind::PermissionDenied
-                    && !path.starts_with(policy.home()) =>
+                    && !path.starts_with(policy.home())
+                    && !policy.is_temp_entry(&path) =>
             {
                 denied.push((path, usage));
                 continue;
@@ -436,6 +437,41 @@ mod tests {
             (outside.join("locked/b"), Usage::new(10, 4096)),
         ];
         Some((policy, items))
+    }
+
+    #[test]
+    fn a_listed_temp_entry_never_goes_to_the_elevator() {
+        let s = sandbox();
+        // Two files in a folder we cannot write, offered by the Temporary
+        // files list instead of as an app location.
+        if locked_pair(&s).is_none() {
+            return;
+        }
+        let outside = s.home.parent().unwrap().join("outside");
+        let policy = Arc::new(Policy::new(
+            &s.home,
+            s.home.parent().unwrap().join("hold").as_path(),
+        ));
+        policy.allow_temp(vec![outside.join("locked/a"), outside.join("locked/b")]);
+        let items = vec![
+            (outside.join("locked/a"), Usage::new(10, 4096)),
+            (outside.join("locked/b"), Usage::new(10, 4096)),
+        ];
+        let elevator = Arc::new(FakeElevator::moving());
+        let job = DeleteJob::start_with(
+            s.holding.clone(),
+            policy,
+            items,
+            DeleteMode::SoftOnly,
+            elevator.clone(),
+        );
+        let (_, _, failures) = finished(&run_to_end(&job));
+        unlock(&s);
+        assert_eq!(failures, 2, "refused, not moved");
+        assert!(
+            elevator.batches.lock().unwrap().is_empty(),
+            "no password prompt for a temporary entry"
+        );
     }
 
     fn unlock(s: &Sandbox) {

@@ -659,7 +659,28 @@ fn add_temp_groups(
                     .path
                     .file_name()
                     .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-                let row = place_row(&src.root, &e.path, name);
+                let cached = temp
+                    .measured
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .get(&e.path)
+                    .cloned();
+                // What was measured stays until `r` reads again, but an
+                // entry that is gone (moved away) leaves the list.
+                let row = match cached {
+                    Some(row) if e.path.symlink_metadata().is_ok() => Some(row),
+                    Some(_) => None,
+                    None => {
+                        let row = place_row(&src.root, &e.path, name);
+                        if let Some(r) = row.as_ref().filter(|r| r.node.is_none()) {
+                            temp.measured
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .insert(e.path.clone(), r.clone());
+                        }
+                        row
+                    }
+                };
                 work.step();
                 row
             })
@@ -1362,7 +1383,7 @@ mod tests {
     /// Build with these temp entries (the files must exist outside home).
     fn build_temp(s: &Sandbox, entries: Vec<crate::catalog::tempfiles::TempEntry>) -> Targets {
         let mut src = source(s, &[], HashSet::new());
-        src.temp = Some(Arc::new(crate::catalog::tempfiles::TempInput { entries }));
+        src.temp = Some(Arc::new(crate::catalog::tempfiles::TempInput::new(entries)));
         Targets::build(&src, &Work::new())
     }
 
@@ -1449,6 +1470,36 @@ mod tests {
         let gone = s._d.path().canonicalize().unwrap().join("outside/tmp/gone");
         let t = build_temp(&s, vec![temp_entry(gone, Temp)]);
         assert!(titles(&t, SectionKind::Temp).is_empty());
+    }
+
+    #[test]
+    fn a_second_build_does_not_walk_the_entries_again() {
+        use crate::catalog::tempfiles::TempKind::Temp;
+        let s = sandbox(|_| {});
+        let a = outside(&s, "tmp/big", 2_000_000);
+        let input = Arc::new(crate::catalog::tempfiles::TempInput::new(vec![temp_entry(
+            a.clone(),
+            Temp,
+        )]));
+        let build = |input: &Arc<crate::catalog::tempfiles::TempInput>| {
+            let mut src = source(&s, &[], HashSet::new());
+            src.temp = Some(Arc::clone(input));
+            Targets::build(&src, &Work::new())
+        };
+        let first = build(&input);
+        std::fs::write(&a, b"x").unwrap(); // changes under the list's feet
+        let second = build(&input);
+        let size = |t: &Targets| temp_row(t, "big").1.row.size;
+        assert_eq!(
+            size(&first),
+            size(&second),
+            "read once, until r reads again"
+        );
+        std::fs::remove_file(&a).unwrap();
+        assert!(
+            titles(&build(&input), SectionKind::Temp).is_empty(),
+            "a moved entry still leaves the list"
+        );
     }
 
     #[test]

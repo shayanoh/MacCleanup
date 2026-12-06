@@ -21,7 +21,7 @@
 - A folder with one open file is locked as a whole (a running app's log folder stays locked until it quits); closed files inside it are not offered on their own.
 - `lsof` only sees your own processes; files held open by root services are not seen, which is why only entries you own are listed.
 - A busy entry at delete time is reported as failed (`in use by X: left where it was`), not as a separate kind of skip.
-- The folders are read once per session and again on `r` (a whole rescan, which waits for a running scan).
+- Sizes of these entries are measured once and stay until `r`; the folders are read once per session and again on `r` (a whole rescan, which waits for a running scan).
 
 **ToBeDeleted, known gap:** a `manifest.lock` or `manifest.json` that you cannot read at all (a root-owned file with mode 0600, left by a `sudo` run) still makes the list read as empty, because the callers turn the error into an empty list. Next step: show the error instead.
 
