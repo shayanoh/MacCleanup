@@ -26,6 +26,10 @@ pub struct Policy {
     /// app (and everything inside them). Nothing else outside home is ever
     /// offered, whatever its name.
     allowed: std::sync::Arc<std::sync::Mutex<Vec<PathBuf>>>,
+    /// Entries of the temporary, per-user cache and log folders that the
+    /// Caches & Projects page listed (and everything inside them). Apple-named
+    /// ones are in it too: they are rebuilt on demand and listed hand-only.
+    temp_allowed: std::sync::Arc<std::sync::Mutex<Vec<PathBuf>>>,
 }
 
 const PROTECTED_TOP_LEVEL: &[&str] = &[
@@ -175,6 +179,7 @@ impl Policy {
             holding: canonicalize_lenient(holding),
             extra_roots: Vec::new(),
             allowed: Default::default(),
+            temp_allowed: Default::default(),
         }
     }
 
@@ -190,6 +195,13 @@ impl Policy {
     /// the system's paths stay protected even inside it.
     pub fn allow_outside(&self, paths: Vec<PathBuf>) {
         *self.allowed.lock().unwrap_or_else(|e| e.into_inner()) = paths;
+    }
+
+    /// Replace the set of temporary-folder entries the list found. Kept apart
+    /// from [`allow_outside`](Self::allow_outside): the two pages replace
+    /// their own sets and neither may drop the other's.
+    pub fn allow_temp(&self, paths: Vec<PathBuf>) {
+        *self.temp_allowed.lock().unwrap_or_else(|e| e.into_inner()) = paths;
     }
 
     /// Treat the children of `root` as app locations outside home (tests).
@@ -218,6 +230,15 @@ impl Policy {
                 .extra_roots
                 .iter()
                 .any(|r| path.starts_with(r) && path != r.as_path())
+            {
+                return Safety::Caution;
+            }
+            if self
+                .temp_allowed
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .any(|a| path.starts_with(a))
             {
                 return Safety::Caution;
             }
@@ -823,6 +844,60 @@ mod app_location_tests {
         assert_eq!(
             p.classify(Path::new("/Applications/Foo.app/../Safari.app")),
             Safety::Protected
+        );
+    }
+
+    #[test]
+    fn listed_temp_entries_are_offered_as_caution() {
+        let (home, holding) = (Path::new("/home/u"), Path::new("/home/u/hold"));
+        let p = Policy::new(home, holding);
+        let entry = Path::new("/private/var/folders/xx/C/com.apple.thumbs");
+        assert_eq!(
+            p.classify(entry),
+            Safety::Protected,
+            "not before it is listed"
+        );
+        p.allow_temp(vec![entry.into()]);
+        assert_eq!(
+            p.classify(entry),
+            Safety::Caution,
+            "Apple-named, but listed"
+        );
+        assert_eq!(p.classify(&entry.join("db/file")), Safety::Caution);
+    }
+
+    #[test]
+    fn unlisted_siblings_and_the_root_stay_protected() {
+        let p = Policy::new(Path::new("/home/u"), Path::new("/home/u/hold"));
+        p.allow_temp(vec!["/private/tmp/listed".into()]);
+        assert_eq!(p.classify(Path::new("/private/tmp")), Safety::Protected);
+        assert_eq!(
+            p.classify(Path::new("/private/tmp/other")),
+            Safety::Protected
+        );
+        assert_eq!(
+            p.classify(Path::new("/private/tmp/listedx")),
+            Safety::Protected
+        );
+    }
+
+    #[test]
+    fn allow_temp_does_not_replace_the_apps_set() {
+        let p = Policy::new(Path::new("/home/u"), Path::new("/home/u/hold"));
+        p.allow_outside(vec!["/Applications/Foo.app".into()]);
+        p.allow_temp(vec!["/private/tmp/listed".into()]);
+        assert_eq!(
+            p.classify(Path::new("/Applications/Foo.app")),
+            Safety::Caution
+        );
+        assert_eq!(
+            p.classify(Path::new("/private/tmp/listed")),
+            Safety::Caution
+        );
+        p.allow_outside(Vec::new());
+        assert_eq!(
+            p.classify(Path::new("/private/tmp/listed")),
+            Safety::Caution
         );
     }
 }
