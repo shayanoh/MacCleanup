@@ -15,6 +15,14 @@
 - Other users' folders, other volumes, system and kernel extensions, and receipts in `/var/db/receipts` are not looked at.
 - The second whole-branch code review was not repeated after the last round of changes (progress display, preferences files, tags, fold all).
 
+**Temporary files and logs, known gaps:**
+
+- A file opened between the check just before the move and the move itself is not caught. Nothing is corrupted (a move is a rename, the program keeps writing to the moved file), but the space is only freed when it closes.
+- A folder with one open file is locked as a whole (a running app's log folder stays locked until it quits); closed files inside it are not offered on their own.
+- `lsof` only sees your own processes; files held open by root services are not seen, which is why only entries you own are listed.
+- A busy entry at delete time is reported as failed (`in use by X: left where it was`), not as a separate kind of skip.
+- The folders are read once per session and again on `r` (a whole rescan, which waits for a running scan).
+
 **ToBeDeleted, known gap:** a `manifest.lock` or `manifest.json` that you cannot read at all (a root-owned file with mode 0600, left by a `sudo` run) still makes the list read as empty, because the callers turn the error into an empty list. Next step: show the error instead.
 
 ## Desktop app (experimental)

@@ -112,7 +112,7 @@ Move with `j`/`k` and `h`/`l`, mark with `space`, review and delete with `d`, fi
 
 - The look assumes a [Nerd Font](https://www.nerdfonts.com/) in your terminal; use `--ascii` if you have none.
 - Scanning some folders needs **Full Disk Access** for your terminal app (System Settings > Privacy & Security > Full Disk Access). The app tells you when it is missing and keeps working with what it can read.
-- Deleting works inside your home folder, plus the app files the Uninstall and Leftovers pages find. Everything else is protected.
+- Deleting works inside your home folder, plus the app files the Uninstall and Leftovers pages find and the temporary, cache and log entries Caches & Projects lists (never one a program has open). Everything else is protected.
 
 ## Documentation
 

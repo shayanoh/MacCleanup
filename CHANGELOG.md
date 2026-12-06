@@ -4,6 +4,10 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+### Added
+
+- Caches & Projects lists **Temporary files** (`/private/tmp`, the per-user temporary and cache folders, `/private/var/tmp`) and **Logs & crash reports** (`~/Library/Logs`, both `DiagnosticReports`) in both front ends (tabs in the desktop app). An entry a program has open is locked and the row says which program (`in use by Claude`): quit it and press `r`. An entry changed in the last 24 hours, Apple's own caches (`com.apple.*`, `SpeechModelCache`) and locked ones are never taken by a bulk mark. Entries under 1 MiB, sockets, symlinks, pid and lock files, simulator state and anything not yours are not listed. Open files are checked again just before the move.
+
 ## [0.11.0] - 2026-12-03
 
 ### Added

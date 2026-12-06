@@ -150,3 +150,11 @@ app quits; the row names the app), and a line under **Unreleased** in `CHANGELOG
 - A folder with one open file is locked as a whole and the row says which program holds it
   (`in use by Claude`), so the user can quit that program and rescan (`r`). Listing the
   closed files inside a locked folder is not done.
+
+## Built (2026-12-07), deviations
+
+- A busy entry at delete time is reported as a failed move (`in use by X: left where it was`); `DeleteEvent` has no "skipped" kind.
+- The real `$TMPDIR` holds over five thousand tiny `com.apple.*` folders, so entries under 1 MiB on disk are hidden and counted in the group line.
+- A folder that directly holds a socket or FIFO is never listed (`com.apple.launchd.*` holds the ssh-agent and XQuartz sockets).
+- The desktop app shows Caches & Projects one section at a time, so Temporary files and Logs & reports are two more tabs.
+- `r` on a list page re-reads the temp folders (through the whole rescan, which waits for a running scan).
