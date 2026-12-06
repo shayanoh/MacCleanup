@@ -30,9 +30,11 @@ pub struct TabView {
 }
 
 /// Caches & Projects is shown one section at a time.
-const CACHES_TABS: [(SectionKind, &str); 2] = [
+const CACHES_TABS: [(SectionKind, &str); 4] = [
     (SectionKind::Projects, "Projects"),
     (SectionKind::Tools, "Tools & caches"),
+    (SectionKind::Temp, "Temporary files"),
+    (SectionKind::Logs, "Logs & reports"),
 ];
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -167,8 +169,9 @@ pub enum LineView {
         command: Option<String>,
         regen: String,
         mark: MarkView,
-        /// `"running"` or `"apple"`: it cannot be marked.
-        locked: Option<&'static str>,
+        /// Why it cannot be marked, as the row says it: `running`, `Apple's`,
+        /// or who holds it (`in use by Safari`).
+        locked: Option<String>,
         kept: bool,
         queued: bool,
         /// Files counted so far, while the folder is being scanned.
@@ -575,10 +578,7 @@ impl Bridge {
             command,
             regen: clean_text(&t.regen),
             mark: (&self.session.row_mark(t)).into(),
-            locked: t
-                .locked
-                .as_ref()
-                .map(|_| if g.running { "running" } else { "apple" }),
+            locked: g.lock_tag(t).map(|tag| clean_text(&tag)),
             kept: t.kept,
             queued,
             scanning: (!queued && r.scanning).then_some(r.files),
@@ -903,7 +903,12 @@ mod tests {
         let tabs: Vec<_> = v.tabs.iter().map(|t| (t.key, t.title, t.items)).collect();
         assert_eq!(
             tabs,
-            [("projects", "Projects", 1), ("tools", "Tools & caches", 1)]
+            [
+                ("projects", "Projects", 1),
+                ("tools", "Tools & caches", 1),
+                ("temp", "Temporary files", 0),
+                ("logs", "Logs & reports", 0)
+            ]
         );
         assert_eq!(v.tab, Some("projects"));
         assert_eq!(titles(&v), ["~/web"]);
@@ -925,7 +930,10 @@ mod tests {
         mark(&mut b, "caches", &id_of_row(&v, "web")).unwrap();
         set_tab(&mut b, "tools").unwrap();
         let v = view(&mut b);
-        assert_eq!(v.tabs.iter().map(|t| t.marked).collect::<Vec<_>>(), [1, 0]);
+        assert_eq!(
+            v.tabs.iter().map(|t| t.marked).collect::<Vec<_>>(),
+            [1, 0, 0, 0]
+        );
     }
 
     #[test]
@@ -935,7 +943,10 @@ mod tests {
         b.handle(Command::SetFilter { text: "npm".into() }).unwrap();
         let v = view(&mut b);
         assert_eq!(v.empty.as_deref(), Some("(nothing matches the filter)"));
-        assert_eq!(v.tabs.iter().map(|t| t.items).collect::<Vec<_>>(), [0, 1]);
+        assert_eq!(
+            v.tabs.iter().map(|t| t.items).collect::<Vec<_>>(),
+            [0, 1, 0, 0]
+        );
     }
 
     #[test]
@@ -1125,7 +1136,37 @@ mod tests {
         assert!(snap.list.unwrap().lines.iter().any(|l| matches!(
             l,
             LineView::Row {
-                locked: Some("running"),
+                locked: Some(l),
+                ..
+            } if l == "running"
+        )));
+    }
+
+    #[test]
+    fn a_temp_row_says_who_holds_it() {
+        let (_d, home, mut b) = caches();
+        let mut row = folder_row(&home.join("web"));
+        row.locked = Some("in use by Safari".into());
+        row.kept = true;
+        let mut g = group("Temporary folder", None, vec![row]);
+        g.section = SectionKind::Temp;
+        set_tab(&mut b, "temp").unwrap();
+        let v = hand_made(&mut b, vec![g]);
+        assert_eq!(v.tab, Some("temp"));
+        let line = v
+            .lines
+            .iter()
+            .find(|l| matches!(l, LineView::Row { .. }))
+            .expect("a row");
+        assert!(matches!(
+            line,
+            LineView::Row { locked: Some(l), kept: true, .. } if l == "in use by Safari"
+        ));
+        assert!(v.lines.iter().any(|l| matches!(
+            l,
+            LineView::Section {
+                section: "temp",
+                title: "TEMPORARY FILES",
                 ..
             }
         )));

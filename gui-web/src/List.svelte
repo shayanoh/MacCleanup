@@ -467,9 +467,7 @@
                     {/if}
                     {#if r.kept}<span class="kept">kept</span>{/if}
                     {#if r.locked}
-                      <span class="tag">
-                        {r.locked === "apple" ? "Apple's" : "running"}
-                      </span>
+                      <span class="tag">{r.locked}</span>
                     {/if}
                     {#if r.scanning !== null}
                       <span class="tag">scanning, {r.scanning} files</span>

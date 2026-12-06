@@ -354,7 +354,7 @@ export type LineView =
       command: string | null;
       regen: string;
       mark: MarkView;
-      locked: "running" | "apple" | null;
+      locked: string | null;
       kept: boolean;
       queued: boolean;
       scanning: number | null;

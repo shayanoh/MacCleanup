@@ -49,14 +49,18 @@ test("a locked row cannot be ticked and says why", async ({ page }) => {
     listSnap({
       lines: [
         groupLine("g1", "Safari", { apple: true }),
-        rowLine("r1", "Safari.app", { locked: "apple" }),
+        rowLine("r1", "Safari.app", { locked: "Apple's" }),
         rowLine("r2", "cache", { locked: "running" }),
+        rowLine("r3", "busy-logs", { locked: "in use by Claude", kept: true }),
       ],
     }),
   );
   await expect(page.getByLabel("Mark Safari.app")).toBeDisabled();
   await expect(row(page, "Safari.app")).toContainText("Apple's");
   await expect(row(page, "cache")).toContainText("running");
+  // A temporary folder says which program holds it, so it can be quit.
+  await expect(page.getByLabel("Mark busy-logs")).toBeDisabled();
+  await expect(row(page, "busy-logs")).toContainText("in use by Claude");
 });
 
 test("folding says the state wanted", async ({ page }) => {
