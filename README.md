@@ -11,7 +11,7 @@ Disk numbers on a Mac are misleading: APFS clones (what pnpm uses for `node_modu
 ## What it does
 
 - **Explore your disk.** A fast multithreaded scan of your home folder (or any folder) with live sizes, share bars, a treemap and bar graph, fzf-style filtering, and sorting by size, real on-disk size, what a delete would free, or last modified. Keyboard (vim-style) and mouse.
-- **Clean caches and old project output.** One list of things that come back by themselves: `node_modules`, Rust `target`, Xcode DerivedData, Flutter builds, and the caches of pnpm, npm, Yarn, Go, uv, pip, Homebrew, Cargo and more. Built programs and bundles are kept unless you pick them yourself. Tool caches are cleaned with the tool's own command.
+- **Clean caches and old project output.** One list of things that come back by themselves: `node_modules`, Rust `target`, Xcode DerivedData, Flutter builds, and the caches of pnpm, npm, Yarn, Go, uv, pip, Homebrew, Cargo and more. Built programs and bundles are kept unless you pick them yourself. Tool caches are cleaned with the tool's own command. Temporary files, per-user caches, logs and crash reports are listed too, and one a program has open is locked and names the program.
 - **Clean up Docker.** Images, containers, volumes and build cache with exact shared/unique sizes, a look inside images and volumes, and a trim that gives the space back to your Mac.
 - **Delete Time Machine local snapshots** and see about how much each one holds.
 - **Remove old runtimes.** Node versions (fnm, nvm), global npm/pnpm packages, Corepack, uv Pythons and tools, Rust toolchains, cargo binaries, Android SDK parts and iOS simulators, flagged when they are the default or a project asks for them.
