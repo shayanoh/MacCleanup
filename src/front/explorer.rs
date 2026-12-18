@@ -309,6 +309,28 @@ fn window_tile(ctx: Ctx, t: ReadSignal<Tile>) -> View {
             .text_size(font(12.0))
             .text_color(ctx.a(|p| p.text, 166)),
         )
+        // the old page's tooltip: the name, the size and where it is, once the
+        // pointer has rested on the box
+        .child(
+            overlay()
+                .hint(std::time::Duration::from_millis(450))
+                .pointer_events(PointerEvents::None)
+                .child(
+                    view()
+                        .px(gx(10.0, 1.0))
+                        .py(gy(6.0, 0.0))
+                        .rounded(px(8.0))
+                        .bg(ctx.c(|p| p.raise))
+                        .border_1()
+                        .border_color(ctx.c(|p| p.line))
+                        .child(
+                            txt(ctx, move || t.get().name.clone(), 13.0, |p| p.text)
+                                .font_weight(FontWeight::SEMIBOLD),
+                        )
+                        .child(txt(ctx, move || human(t.get().disk), 12.0, |p| p.muted))
+                        .child(txt(ctx, move || t.get().key.clone(), 11.5, |p| p.faint)),
+                ),
+        )
 }
 
 fn legend_item(ctx: Ctx, color: fn(&Palette) -> u32, label: &'static str) -> View {

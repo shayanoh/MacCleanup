@@ -8,7 +8,7 @@ Cmd+click to mark. Treemap hover tooltip only if nsh has a way to show it.
 - [x] Home: Enter / click on a biggest folder opens it in the Explorer (`OpenHomeFolder`)
 - [x] Home: reminders show the page they lead to ("Time Machine", ...), compact file count, scan spinner, empty-list words (spinner still a plain word)
 - [x] Explorer: "← Back to <page>" button when opened from a list page (`explorer.back`)
-- [ ] Explorer: treemap hover tooltip (try an nsh popover/tooltip; else leave)
+- [x] Explorer: treemap hover tooltip in the window (an nsh `overlay().hint`: name, size, path; written, never seen on screen). The terminal has none: its boxes are text and its footer is ours
 - [ ] Menu bar items of the old Tauri app: nsh gives a default app menu; check About / Hide / Edit / Window on screen
 - [ ] Dialogs grow in (the old ones grew over `GROW_TICKS`; nsh Dialog only fades)
 - [x] ALL icons, both front ends: sidebar, file/folder/type icons in lists, buttons, reminders (window: the web page's SVGs `gui-web/src/icons.ts`; terminal: the old Nerd Font glyphs `reference/ratatui/glyphs.rs`, with the old `--ascii` fallback)
