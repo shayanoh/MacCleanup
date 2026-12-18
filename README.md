@@ -32,6 +32,8 @@ Details: [docs/safety.md](docs/safety.md).
 
 MacCleanup is macOS only. One program, `maccleanup`, drawn by [Native Shell](https://nsh.dev): in the terminal by default, and in a window with `maccleanup --gui` when it was built with the `gui` feature. Both show the same pages from the same code.
 
+`--gui` works only with the `gui` feature. `maccleanup-gui` is installed with that feature too, for backwards compatibility: it was the window program's name before the two became one, and now just runs the `maccleanup` beside it with `--gui` and any other arguments you give it.
+
 > **On the `nsh-ui` branch** every page is ported to the new front end; the window version has had less hands-on testing than the terminal one. The last released versions are on `main`.
 
 Docker, Time Machine and the other tools are only needed for their own pages.
@@ -43,7 +45,7 @@ Each [release](https://github.com/shayanoh/MacCleanup/releases) has these files 
 | File | Holds |
 |---|---|
 | `maccleanup-vX.Y.Z-<target>.tar.gz` | the terminal app, `maccleanup` |
-| `maccleanup-gui-vX.Y.Z-<target>.zip` | the same program built with the window, `maccleanup` (run it with `--gui`) |
+| `maccleanup-gui-vX.Y.Z-<target>.zip` | the same program built with the window: `maccleanup` (run it with `--gui`) and `maccleanup-gui`, a tiny launcher kept for backwards compatibility |
 
 Check a download against its `.sha256` file, unpack it, and remove the quarantine flag (the programs are not signed or notarized, so macOS blocks one downloaded in a browser). If your browser already unpacked the download (Safari does), skip to the `xattr` line. With Apple Silicon and version `X.Y.Z`:
 
@@ -58,7 +60,7 @@ xattr -dr com.apple.quarantine maccleanup-vX.Y.Z-aarch64-apple-darwin
 shasum -a 256 -c maccleanup-gui-vX.Y.Z-aarch64-apple-darwin.zip.sha256
 unzip maccleanup-gui-vX.Y.Z-aarch64-apple-darwin.zip
 xattr -dr com.apple.quarantine maccleanup-gui-vX.Y.Z-aarch64-apple-darwin
-./maccleanup-gui-vX.Y.Z-aarch64-apple-darwin/maccleanup --gui
+./maccleanup-gui-vX.Y.Z-aarch64-apple-darwin/maccleanup --gui   # or ./maccleanup-gui-vX.Y.Z-aarch64-apple-darwin/maccleanup-gui
 ```
 
 ### With cargo
@@ -67,7 +69,7 @@ Needs a [Rust toolchain](https://rustup.rs), 1.100 or newer.
 
 ```bash
 cargo install maccleanup                  # the terminal app only
-cargo install maccleanup --features gui   # the terminal app and the window (maccleanup --gui)
+cargo install maccleanup --features gui   # the terminal app and the window (maccleanup --gui), plus maccleanup-gui
 ```
 
 The program lands in `~/.cargo/bin`, which `rustup` normally puts on your `PATH`.

@@ -8,6 +8,7 @@ mod confetti;
 mod dialogs;
 mod docker;
 mod explorer;
+mod fonts;
 mod footer;
 #[cfg(feature = "gui")]
 mod gui;

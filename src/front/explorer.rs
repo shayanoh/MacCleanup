@@ -353,7 +353,7 @@ fn stat(ctx: Ctx, label: &'static str, value: impl Fn() -> String + 'static) -> 
         .flex_row()
         .items_baseline()
         .gap(px(5.0))
-        .child(txt(ctx, value, 22.0, |p| p.text).font_weight(FontWeight::SEMIBOLD))
+        .child(display(txt(ctx, value, 22.0, |p| p.text)).font_weight(FontWeight::SEMIBOLD))
         .child(txt(ctx, move || label.to_owned(), 13.5, |p| p.muted))
 }
 

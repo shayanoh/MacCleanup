@@ -33,7 +33,10 @@ built="${CARGO_TARGET_DIR:-target}/$target/release"
 stage() {
   rm -rf "${out:?}/$1"
   mkdir "$out/$1"
-  cp "$built/$2" LICENSE README.md "$out/$1/"
+  dir=$1
+  shift
+  for bin in "$@"; do cp "$built/$bin" "$out/$dir/"; done
+  cp LICENSE README.md "$out/$dir/"
 }
 
 sum() {
@@ -49,7 +52,8 @@ sum "$name.tar.gz"
 # Built after the packing above: the same binary name, now with the window.
 cargo build --release --locked --target "$target" --features gui
 name="maccleanup-gui-$tag-$target"
-stage "$name" maccleanup
+# `maccleanup-gui` is the old name: it runs the `maccleanup` beside it with --gui
+stage "$name" maccleanup maccleanup-gui
 rm -f "$out/$name.zip" # zip would add to an old archive
 (cd "$out" && zip -qrX "$name.zip" "$name" -x '*.DS_Store')
 sum "$name.zip"

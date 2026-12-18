@@ -10,9 +10,9 @@ Cmd+click to mark. Treemap hover tooltip only if nsh has a way to show it.
 - [x] Explorer: "← Back to <page>" button when opened from a list page (`explorer.back`)
 - [x] Explorer: treemap hover tooltip in the window (an nsh `overlay().hint`: name, size, path; written, never seen on screen). The terminal has none: its boxes are text and its footer is ours
 - [ ] Menu bar items of the old Tauri app: nsh gives a default app menu; check About / Hide / Edit / Window on screen
-- [ ] Dialogs grow in (the old ones grew over `GROW_TICKS`; nsh Dialog only fades)
+- [x] Dialogs grow in in the terminal (an empty frame grows over 350 ms, then the card; `dialogs::grown`); the window fades, which is accepted
 - [x] ALL icons, both front ends: sidebar, file/folder/type icons in lists, buttons, reminders (window: the web page's SVGs `gui-web/src/icons.ts`; terminal: the old Nerd Font glyphs `reference/ratatui/glyphs.rs`, with the old `--ascii` fallback)
-- [ ] The web fonts (Bricolage Grotesque, Hanken Grotesk)
+- [x] The web fonts (Bricolage Grotesque for display text, Hanken Grotesk for the rest), embedded in `assets/fonts` and registered when the window starts; not looked at on screen
 - [x] TUI: dialog button focus visible on coloured buttons (`<Label>` around the lit one)
 - [ ] Window: Dock icon and sidebar icon checked on screen
 - [x] Docs: README, docs/development.md and docs/keys.md (docs/features.md still describes pages generally; fine)
@@ -40,3 +40,4 @@ Cmd+click to mark. Treemap hover tooltip only if nsh has a way to show it.
 - Docker: `J`/`K` scroll the details pane (the old terminal's keys) has no command in the bridge yet; the pane clips instead
 
 - [x] Progress indicators (spinner, eighths bar, sweeping bar, per-row counting, share bar, delete percent, settling line): `front/progress.rs`, one 100 ms clock that runs only while busy
+- [x] `maccleanup-gui`: a tiny launcher binary (needs `--features gui`) that runs the `maccleanup` beside it with `--gui` and its other arguments; in the gui release zip

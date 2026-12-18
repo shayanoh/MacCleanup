@@ -66,6 +66,8 @@ pub struct Ctx {
     pub confetti: Signal<Vec<super::confetti::Piece>>,
     /// 100 ms ticks that move spinners and bars; it runs only while something is busy.
     pub clock: Signal<u64>,
+    /// How far the open dialog has grown in, 0..=1 (the terminal's grow-in; 1 with no dialog or no animation).
+    pub grow: Signal<f32>,
 }
 
 impl Ctx {
@@ -141,7 +143,22 @@ pub fn txt(
     size: f32,
     color: fn(&Palette) -> u32,
 ) -> Text {
-    text(content).text_size(font(size)).text_color(ctx.c(color))
+    let t = text(content).text_size(font(size)).text_color(ctx.c(color));
+    // the window's interface font; a terminal draws with its own
+    if is_terminal() {
+        t
+    } else {
+        t.font_family(super::fonts::UI)
+    }
+}
+
+/// `t` in the display font (brand, big numbers, titles); a terminal keeps its own.
+pub fn display(t: Text) -> Text {
+    if is_terminal() {
+        t
+    } else {
+        t.font_family(super::fonts::DISPLAY)
+    }
 }
 
 /// A `btn` whose words change.

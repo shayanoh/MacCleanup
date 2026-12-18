@@ -154,12 +154,12 @@ fn gauge(ctx: Ctx) -> View {
                 .items_baseline()
                 .gap(px(3.0))
                 .child(
-                    txt(
+                    display(txt(
                         ctx,
                         move || read(ctx.snap, String::new(), |s| human(s.gauge.free_now)),
                         24.0,
                         |p| p.text,
-                    )
+                    ))
                     .font_weight(FontWeight::SEMIBOLD),
                 )
                 .child(txt(ctx, || "free".to_owned(), 13.0, |p| p.muted)),
@@ -293,7 +293,7 @@ fn sidebar(ctx: Ctx) -> View {
                     },
                 ))
                 .child(
-                    txt(ctx, || "MacCleanup".to_owned(), 17.0, |p| p.text)
+                    display(txt(ctx, || "MacCleanup".to_owned(), 17.0, |p| p.text))
                         .font_weight(FontWeight::SEMIBOLD),
                 ),
         )
@@ -401,12 +401,47 @@ pub fn App() -> impl IntoElement {
         filter_editing: signal(false),
         confetti: signal(Vec::new()),
         clock: signal(0),
+        grow: signal(0.0),
     };
+    if !is_terminal() {
+        super::fonts::register();
+    }
     super::keys::bind_all(ctx);
     if is_terminal() {
         // The terminal's own box motion: a frame about 30 times a second.
         set_interval(Duration::from_millis(33), move || {
             super::explorer::tick(ctx)
+        });
+    }
+    if is_terminal() {
+        // A dialog grows in over GROW_MS (the old app's seven 50 ms ticks), each
+        // kind of dialog on its own; with no dialog the next one starts from 0.
+        let growing = stored(None::<(&'static str, Instant)>);
+        set_interval(Duration::from_millis(33), move || {
+            let kind = super::dialogs::kind(ctx);
+            let at = if kind.is_empty() {
+                growing.with(|g| *g = None);
+                0.0
+            } else {
+                let started = growing.with(|g| match g {
+                    Some((k, t)) if *k == kind => *t,
+                    _ => {
+                        let now = Instant::now();
+                        *g = Some((kind, now));
+                        now
+                    }
+                });
+                if read(ctx.snap, true, |s| s.animate) {
+                    super::dialogs::ease_out(
+                        started.elapsed().as_secs_f32() * 1000.0 / super::dialogs::GROW_MS,
+                    )
+                } else {
+                    1.0
+                }
+            };
+            if ctx.grow.get_untracked() != at {
+                ctx.grow.set(at);
+            }
         });
     }
     // The spinners and bars: one clock, only while something is busy.

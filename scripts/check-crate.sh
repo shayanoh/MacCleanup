@@ -41,5 +41,12 @@ for features in "" "--features gui"; do
     --path "$tmp/maccleanup-$version" $features --root "$tmp/root"
   [ -x "$tmp/root/bin/maccleanup" ] || fail "maccleanup was not installed ($features)"
   "$tmp/root/bin/maccleanup" --version
+  # the old window program's name exists only with the window, and still starts the app
+  if [ -n "$features" ]; then
+    [ -x "$tmp/root/bin/maccleanup-gui" ] || fail "maccleanup-gui was not installed ($features)"
+    "$tmp/root/bin/maccleanup-gui" --version
+  elif [ -e "$tmp/root/bin/maccleanup-gui" ]; then
+    fail "maccleanup-gui was installed without the gui feature"
+  fi
 done
 echo "CRATE OK"

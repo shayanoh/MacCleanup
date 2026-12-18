@@ -278,8 +278,7 @@ fn recap_cell(
     view()
         .gap(px(1.0))
         .child(
-            text(big)
-                .text_size(font(20.0))
+            display(text(big).text_size(font(20.0)))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(move || {
                     if gain {
@@ -316,6 +315,59 @@ fn confetti_layer(ctx: Ctx) -> View {
 }
 
 /// The scrim and the sheet: a header, a body, a footer.
+/// How long a dialog takes to grow in, in a terminal: seven 50 ms ticks, as before.
+pub const GROW_MS: f32 = 350.0;
+
+/// Fast at first, then settling (the old app's `ease_out_cubic`).
+pub fn ease_out(t: f32) -> f32 {
+    let t = if t.is_nan() { 1.0 } else { t.clamp(0.0, 1.0) };
+    1.0 - (1.0 - t).powi(3)
+}
+
+/// The terminal's grow-in, as the old app drew it: an empty frame grows from
+/// three cells to the card's size, and the card (its content) appears only
+/// once it has grown. The size of each kind of dialog is remembered from the
+/// last time it was open; the first time a guess stands in.
+fn grown(ctx: Ctx, card: View) -> View {
+    if !is_terminal() {
+        return card;
+    }
+    let kind_now = kind(ctx);
+    let (w, h) = SIZES.with(|m| {
+        m.borrow()
+            .get(kind_now)
+            .copied()
+            .unwrap_or((76.0 * CELL_W, 12.0 * CELL_H))
+    });
+    let at = move |full: f32, min: f32| min + (full - min) * ctx.grow.get();
+    let slot = std::cell::RefCell::new(Some(card.on_layout(move |b: &Bounds<Points>| {
+        let size = (b.size.width.0, b.size.height.0);
+        SIZES.with(|m| m.borrow_mut().insert(kind_now, size));
+    })));
+    view()
+        .child(when(
+            move || ctx.grow.get() < 1.0,
+            move || {
+                view()
+                    .w(move || px(at(w, 3.0 * CELL_W)))
+                    .h(move || px(at(h, 3.0 * CELL_H)))
+                    .bg(ctx.c(|p| p.panel))
+                    .border_1()
+                    .border_color(ctx.c(|p| p.line))
+            },
+        ))
+        .child(when(
+            move || ctx.grow.get() >= 1.0,
+            move || slot.borrow_mut().take().unwrap_or_else(view),
+        ))
+}
+
+thread_local! {
+    /// The size each kind of dialog had when last shown fully grown.
+    static SIZES: std::cell::RefCell<std::collections::HashMap<&'static str, (f32, f32)>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
 fn sheet(
     ctx: Ctx,
     title: impl Fn() -> String + 'static,
@@ -337,7 +389,7 @@ fn sheet(
                 .pt(gy(18.0, 1.0))
                 .pb(gy(10.0, 0.0))
                 .gap(px(4.0))
-                .child(txt(ctx, title, 22.0, |p| p.text).font_weight(FontWeight::SEMIBOLD))
+                .child(display(txt(ctx, title, 22.0, |p| p.text)).font_weight(FontWeight::SEMIBOLD))
                 .child(txt(ctx, sub, 13.5, |p| p.muted)),
         );
     if let Some(body) = body {
@@ -359,7 +411,7 @@ fn sheet(
         .justify_center()
         .bg(tint(0x020510, 170))
         .child(
-            card.child(
+            grown(ctx, card.child(
                 view()
                     .flex_row()
                     .items_center()
@@ -394,6 +446,7 @@ fn sheet(
                     |p| p.muted,
                 )),
             ),
+            ),
         )
 }
 
@@ -415,7 +468,7 @@ fn review(ctx: Ctx) -> impl IntoElement {
     // only be cancelled.
     effect(move || {
         let (n, shown) = rev(ctx, (0, true), |r| (r.commands.len(), r.commands_shown));
-        if n > 0 && n <= 12 && !shown {
+        if n > 0 && n <= 12 && !shown && ctx.grow.get() >= 1.0 {
             send(Command::CommandsShown { dialog: id(ctx) });
         }
     });

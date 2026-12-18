@@ -12,7 +12,7 @@ categories = ["command-line-utilities", "filesystem"]
 default-run = "maccleanup"
 # `include` rather than `exclude`: nothing outside this list (reference code,
 # the old web page) may end up in the crate.
-include = ["/src", "/tests", "/icons", "/README.md", "/CHANGELOG.md", "/LICENSE", "!.DS_Store"]
+include = ["/src", "/tests", "/icons", "/assets", "/README.md", "/CHANGELOG.md", "/LICENSE", "!.DS_Store"]
 
 [package.metadata.docs.rs]
 # the code uses macOS system calls, so docs.rs must build for a Mac
@@ -50,4 +50,11 @@ gui = ["dep:nsh-platform-macos"]
 [[bin]]
 name = "maccleanup"
 path = "src/main.rs"
+
+# Kept so `cargo install maccleanup --features gui` still installs `maccleanup-gui`:
+# it runs the `maccleanup` beside it with `--gui`.
+[[bin]]
+name = "maccleanup-gui"
+path = "src/bin/maccleanup-gui.rs"
+required-features = ["gui"]
 
