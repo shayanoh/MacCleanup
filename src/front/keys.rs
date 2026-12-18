@@ -326,6 +326,7 @@ pub fn bind_all(ctx: Ctx) {
         );
     }
     bind(ctx, "backspace", move || up(ctx));
+    bind(ctx, "i", move || ctx.details.update(|d| *d = !*d));
     bind(ctx, "tab", move || ctx.menu_focus.update(|f| *f = !*f));
     bind(ctx, "s", move || cycle_sort(ctx));
     bind(ctx, "t", move || {

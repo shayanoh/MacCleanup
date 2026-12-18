@@ -10,6 +10,7 @@ mod explorer;
 mod gui;
 mod held;
 mod home;
+mod inspector;
 mod keys;
 mod quit;
 mod session;

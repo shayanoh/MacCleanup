@@ -327,6 +327,7 @@ pub fn App() -> impl IntoElement {
         asking: signal(None),
         dialog_focus: signal(0),
         finish_ms: signal(0.0),
+        details: signal(true),
         confetti: signal(Vec::new()),
     };
     super::keys::bind_all(ctx);
@@ -434,6 +435,10 @@ pub fn App() -> impl IntoElement {
             .child(when(
                 move || read(ctx.snap, false, |s| s.screen == "explorer"),
                 move || super::explorer::explorer(ctx),
+            ))
+            .child(when(
+                move || super::inspector::shown(ctx),
+                move || super::inspector::inspector(ctx),
             ))
             .child(when(
                 move || read(ctx.snap, false, |s| s.screen == "tobedeleted"),

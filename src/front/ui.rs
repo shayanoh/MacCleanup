@@ -58,6 +58,8 @@ pub struct Ctx {
     pub dialog_focus: Signal<usize>,
     /// Milliseconds since the finish dialog opened (drives the count-up).
     pub finish_ms: Signal<f32>,
+    /// The details pane is on (`i` toggles it).
+    pub details: Signal<bool>,
     /// The confetti falling in the finish dialog.
     pub confetti: Signal<Vec<super::confetti::Piece>>,
 }
