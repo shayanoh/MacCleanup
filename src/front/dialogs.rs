@@ -230,15 +230,26 @@ fn button(
             }
         })
         .child(
-            text(label)
-                .text_size(font(13.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(move || match look() {
-                    _ if focused() && is_terminal() => ctx.c(|p| p.accent_ink)(),
-                    Look::Plain => ctx.c(|p| p.text)(),
-                    Look::Primary => ctx.c(|p| p.accent_ink)(),
-                    Look::Danger => ctx.c(|p| p.marked)(),
-                }),
+            // a terminal marks the focused button with < > as well: a filled button
+            // is already coloured, so the fill alone does not show it
+            text(move || {
+                let words = label();
+                if !is_terminal() {
+                    words
+                } else if focused() {
+                    format!("<{words}>")
+                } else {
+                    format!(" {words} ")
+                }
+            })
+            .text_size(font(13.5))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(move || match look() {
+                _ if focused() && is_terminal() => ctx.c(|p| p.accent_ink)(),
+                Look::Plain => ctx.c(|p| p.text)(),
+                Look::Primary => ctx.c(|p| p.accent_ink)(),
+                Look::Danger => ctx.c(|p| p.marked)(),
+            }),
         )
 }
 

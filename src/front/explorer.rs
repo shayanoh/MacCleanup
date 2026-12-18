@@ -760,6 +760,27 @@ fn top_bar(ctx: Ctx) -> View {
             12.5,
             |p| p.caution,
         ))
+        .child(when(
+            move || read(ctx.snap, false, |s| s.explorer.back.is_some()),
+            move || {
+                btn_dyn(
+                    ctx,
+                    move || {
+                        let words = read(ctx.snap, "", |s| s.explorer.back.unwrap_or_default());
+                        format!(
+                            "← Back to {}",
+                            super::keys::page_named(words).map_or("", |p| p.1)
+                        )
+                    },
+                    move || {
+                        let back = read(ctx.snap, "", |s| s.explorer.back.unwrap_or_default());
+                        if let Some((page, _)) = super::keys::page_named(back) {
+                            send(Command::Show { page });
+                        }
+                    },
+                )
+            },
+        ))
         .child(btn(ctx, "Rescan", false, || {
             send(Command::Rescan { all: false })
         }))

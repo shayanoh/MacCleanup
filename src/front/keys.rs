@@ -25,6 +25,22 @@ pub const PAGES: [(&str, Option<PageName>); 9] = [
     ("To Be Deleted", Some(PageName::Tobedeleted)),
 ];
 
+/// The page a snapshot's `screen` / `back` names, and the words for it.
+pub fn page_named(name: &str) -> Option<(PageName, &'static str)> {
+    Some(match name {
+        "home" => (PageName::Home, "Home"),
+        "explorer" => (PageName::Explorer, "Explorer"),
+        "tobedeleted" => (PageName::Tobedeleted, "To Be Deleted"),
+        "caches" => (PageName::Caches, "Caches & Projects"),
+        "runtimes" => (PageName::Runtimes, "Runtimes"),
+        "uninstall" => (PageName::Uninstall, "Uninstall"),
+        "leftovers" => (PageName::Leftovers, "Leftovers"),
+        "docker" => (PageName::Docker, "Docker"),
+        "time_machine" => (PageName::TimeMachine, "Time Machine"),
+        _ => return None,
+    })
+}
+
 fn screen(ctx: Ctx) -> String {
     read(ctx.snap, String::new(), |s| s.screen.to_owned())
 }

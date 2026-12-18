@@ -142,6 +142,24 @@ pub fn txt(
     text(content).text_size(font(size)).text_color(ctx.c(color))
 }
 
+/// A `btn` whose words change.
+pub fn btn_dyn(
+    ctx: Ctx,
+    label: impl Fn() -> String + 'static,
+    on_press: impl Fn() + 'static,
+) -> View {
+    view()
+        .h(gy(32.0, 1.0))
+        .px(gx(14.0, 1.0))
+        .items_center()
+        .rounded(px(if is_terminal() { 0.0 } else { 9.0 }))
+        .border_1()
+        .border_color(ctx.c(|p| p.line))
+        .bg(ctx.c(|p| p.raise))
+        .on_press(on_press)
+        .child(txt(ctx, label, 13.5, |p| p.text).font_weight(FontWeight::SEMIBOLD))
+}
+
 /// `.btn`: a bordered, raised button; `primary` is the accent one.
 pub fn btn(ctx: Ctx, label: &'static str, primary: bool, on_press: impl Fn() + 'static) -> View {
     view()
