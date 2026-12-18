@@ -103,6 +103,71 @@ pub fn toggle_force(ctx: Ctx) {
     }
 }
 
+// ------------------------------------------------------------ button focus
+
+type Enabled = std::rc::Rc<dyn Fn() -> bool>;
+type Action = std::rc::Rc<dyn Fn()>;
+
+thread_local! {
+    /// The buttons of the dialog being built, in order: what the arrow keys
+    /// walk and Enter presses.
+    static BUTTONS: std::cell::RefCell<Vec<(Enabled, Action)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Called first by every dialog: its buttons start over.
+fn begin() {
+    BUTTONS.with(|b| b.borrow_mut().clear());
+    FIRST.with(|f| f.set(false));
+}
+
+/// Moves the focus to the next (or previous) button that can be pressed.
+pub fn move_focus(ctx: Ctx, delta: isize) {
+    let enabled: Vec<bool> = BUTTONS.with(|b| b.borrow().iter().map(|(e, _)| e()).collect());
+    let n = enabled.len() as isize;
+    if n == 0 {
+        return;
+    }
+    let mut at = ctx.dialog_focus.get_untracked() as isize;
+    for _ in 0..n {
+        at = (at + delta).rem_euclid(n);
+        if enabled[at as usize] {
+            ctx.dialog_focus.set(at as usize);
+            return;
+        }
+    }
+}
+
+/// Enter: press the button the focus is on, if it can be pressed. Enter never
+/// gives the explicit yes of a question about something irreversible by
+/// itself: the focus starts on the safe button and only the user moves it.
+pub fn press_focused(ctx: Ctx) {
+    let at = ctx.dialog_focus.get_untracked();
+    let pressed = BUTTONS.with(|b| b.borrow().get(at).map(|(e, a)| (e.clone(), a.clone())));
+    if let Some((enabled, action)) = pressed
+        && enabled()
+    {
+        action();
+    }
+}
+
+thread_local! {
+    /// The focus starts on the first button (the safe "No" of a question)
+    /// instead of the last (the dialog's own main action).
+    static FIRST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Where the focus starts once a dialog's buttons exist.
+fn start_focus(ctx: Ctx) {
+    let n = BUTTONS.with(|b| b.borrow().len());
+    let at = if FIRST.with(std::cell::Cell::get) {
+        0
+    } else {
+        n.saturating_sub(1)
+    };
+    // after the dialog is built: a signal is not written while a view is made
+    set_timeout(std::time::Duration::ZERO, move || ctx.dialog_focus.set(at));
+}
+
 // ---------------------------------------------------------------- pieces
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -119,6 +184,13 @@ fn button(
     enabled: impl Fn() -> bool + Copy + 'static,
     on_press: impl Fn() + 'static,
 ) -> View {
+    let action: Action = std::rc::Rc::new(on_press);
+    let index = BUTTONS.with(|b| {
+        let mut b = b.borrow_mut();
+        b.push((std::rc::Rc::new(enabled), action.clone()));
+        b.len() - 1
+    });
+    let focused = move || ctx.dialog_focus.get() == index;
     view()
         .h(gy(32.0, 1.0))
         .px(gx(14.0, 1.0))
@@ -126,12 +198,19 @@ fn button(
         .justify_center()
         .rounded(px(if is_terminal() { 0.0 } else { 9.0 }))
         .border_1()
-        .border_color(move || match look() {
-            Look::Plain => ctx.c(|p| p.line)(),
-            Look::Primary => tint(0, 0),
-            Look::Danger => ctx.a(|p| p.marked, 128)(),
+        .border_color(move || {
+            if focused() {
+                return ctx.c(|p| p.accent)();
+            }
+            match look() {
+                Look::Plain => ctx.c(|p| p.line)(),
+                Look::Primary => tint(0, 0),
+                Look::Danger => ctx.a(|p| p.marked, 128)(),
+            }
         })
         .bg(move || match look() {
+            // the focused button is the one band in the accent in a terminal
+            _ if focused() && is_terminal() => ctx.c(|p| p.accent)(),
             Look::Plain => ctx.c(|p| p.raise)(),
             Look::Primary => ctx.c(|p| p.accent)(),
             Look::Danger => tint(0, 0),
@@ -139,7 +218,7 @@ fn button(
         .style_when(move || !enabled(), |s| s.opacity(0.45))
         .on_press(move || {
             if enabled() {
-                on_press();
+                action();
             }
         })
         .child(
@@ -147,6 +226,7 @@ fn button(
                 .text_size(font(13.5))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(move || match look() {
+                    _ if focused() && is_terminal() => ctx.c(|p| p.accent_ink)(),
                     Look::Plain => ctx.c(|p| p.text)(),
                     Look::Primary => ctx.c(|p| p.accent_ink)(),
                     Look::Danger => ctx.c(|p| p.marked)(),
@@ -205,6 +285,7 @@ fn sheet(
     body: Option<View>,
     footer: View,
 ) -> impl IntoElement {
+    start_focus(ctx);
     let mut card = view()
         .w(gx(560.0, 76.0))
         .rounded(px(if is_terminal() { 0.0 } else { 16.0 }))
@@ -251,6 +332,25 @@ fn sheet(
                     .border_t(px(1.0))
                     .border_t_color(ctx.c(|p| p.line_soft))
                     .child(footer),
+            )
+            .child(
+                view().px(gx(20.0, 2.0)).pb(gy(8.0, 0.0)).when(!is_terminal(), |v| v.hidden()).child(txt(
+                    ctx,
+                    move || {
+                        if ctx.asking.with(Option::is_some) {
+                            "←/→ choose · Enter presses the lit button · y yes · n no · Esc no".to_owned()
+                        } else {
+                            match kind(ctx) {
+                                "review" => "←/→ choose · Enter presses the lit button · x delete for good · Esc cancels".to_owned(),
+                                "irreversible" => "←/→ choose · Enter asks for your yes · Esc cancels".to_owned(),
+                                "deleting" => "Esc cancels a running command".to_owned(),
+                                _ => "←/→ choose · Enter presses the lit button · Esc cancels".to_owned(),
+                            }
+                        }
+                    },
+                    12.0,
+                    |p| p.muted,
+                )),
             ),
         )
 }
@@ -266,6 +366,7 @@ fn footer(children: Vec<View>) -> View {
 // ---------------------------------------------------------------- the review
 
 fn review(ctx: Ctx) -> impl IntoElement {
+    begin();
     // The commands are all on show (they are never in a scrolling part), so
     // the session is told once that the last one was drawn. With more than a
     // dozen they would not all fit: they are not reported, and the review can
@@ -525,6 +626,7 @@ fn hint_view(ctx: Ctx, words: impl Fn() -> String + 'static) -> View {
 }
 
 fn deleting(ctx: Ctx) -> impl IntoElement {
+    begin();
     let get = move |f: fn(&DialogBody) -> Option<String>| dlg(ctx, String::new(), f);
     let share = move || {
         dlg(ctx, 0.0, |b| match b {
@@ -659,6 +761,7 @@ fn deleting(ctx: Ctx) -> impl IntoElement {
 }
 
 fn finish(ctx: Ctx) -> impl IntoElement {
+    begin();
     let f = move |g: fn(u64, u64, u64, u64, u64) -> String| {
         dlg(ctx, String::new(), |b| match b {
             DialogBody::Finish {
@@ -839,6 +942,7 @@ fn confirm_forever(ctx: Ctx) -> impl IntoElement {
 }
 
 fn quit_warning(ctx: Ctx) -> impl IntoElement {
+    begin();
     simple(
         ctx,
         "Items are still waiting",
@@ -872,6 +976,7 @@ fn quit_warning(ctx: Ctx) -> impl IntoElement {
 }
 
 fn notice(ctx: Ctx) -> impl IntoElement {
+    begin();
     simple(
         ctx,
         "Note",
@@ -895,6 +1000,7 @@ fn notice(ctx: Ctx) -> impl IntoElement {
 }
 
 fn manual(ctx: Ctx) -> impl IntoElement {
+    begin();
     let body = view().child(each(
         move || {
             dlg(ctx, Vec::new(), |b| {
@@ -963,6 +1069,8 @@ fn manual(ctx: Ctx) -> impl IntoElement {
 /// The explicit question: a second sheet over the dialog, with its own words
 /// from the session. Only "Yes" (or the `y` key) gives the yes.
 fn question(ctx: Ctx) -> impl IntoElement {
+    begin();
+    FIRST.with(|f| f.set(true));
     let words = move |f: fn(&NativePrompt) -> String| {
         ctx.asking.with(|a| a.as_ref().map_or_else(String::new, f))
     };
@@ -1021,45 +1129,35 @@ pub fn tray(ctx: Ctx) -> View {
     let t = move |f: fn(&crate::bridge::TrayView) -> String| {
         read(ctx.snap, String::new(), |s| f(&s.tray))
     };
+    // One text, so nothing in the bar depends on a flexible child (a terminal
+    // sizes those by their content): the gain, then what is marked.
+    let words = move || {
+        t(|tray| {
+            let mut line = format!("+{}   {} marked", maybe(tray.frees), tray.marked);
+            if tray.docker > 0 {
+                line.push_str(&format!(" · {} in Docker", count(tray.docker, "item")));
+            }
+            if tray.snapshots > 0 {
+                line.push_str(&format!(" · {}", count(tray.snapshots, "snapshot")));
+            }
+            line
+        })
+    };
     view()
         .absolute()
         .bottom(gy(18.0, 1.0))
         .left(gx(250.0, 30.0))
-        .right(gx(26.0, 2.0))
+        .when(!is_terminal(), |v| v.right(px(26.0)))
         .flex_row()
         .items_center()
-        .gap(gx(14.0, 2.0))
+        .justify_between()
+        .gap(gx(24.0, 3.0))
         .px(gx(16.0, 2.0))
         .py(gy(10.0, 0.0))
         .rounded(px(if is_terminal() { 0.0 } else { 14.0 }))
         .bg(ctx.c(|p| p.raise))
         .border_1()
         .border_color(ctx.c(|p| p.line))
-        .child(
-            txt(
-                ctx,
-                move || t(|tray| format!("+{}", maybe(tray.frees))),
-                20.0,
-                |p| p.safe,
-            )
-            .font_weight(FontWeight::SEMIBOLD),
-        )
-        .child(view().flex_1().child(txt(
-            ctx,
-            move || {
-                t(|tray| {
-                    let mut line = format!("{} marked", tray.marked);
-                    if tray.docker > 0 {
-                        line.push_str(&format!(" · {} in Docker", count(tray.docker, "item")));
-                    }
-                    if tray.snapshots > 0 {
-                        line.push_str(&format!(" · {}", count(tray.snapshots, "snapshot")));
-                    }
-                    line
-                })
-            },
-            13.5,
-            |p| p.muted,
-        )))
+        .child(txt(ctx, words, 16.0, |p| p.text).font_weight(FontWeight::SEMIBOLD))
         .child(btn(ctx, "Review", true, || send(Command::OpenReview)))
 }

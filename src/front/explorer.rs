@@ -150,9 +150,19 @@ pub fn relayout(ctx: Ctx, motion: Option<f32>) {
     }
 }
 
+/// A click puts the keyboard where the pointer is: the list has the keys, and
+/// `j`/`k` go on from the clicked row.
+fn point_at(ctx: Ctx, row_key: &str) {
+    ctx.menu_focus.set(false);
+    if let Some(i) = ctx.rows.with(|r| r.iter().position(|r| r.key == row_key)) {
+        ctx.cursor.set(i);
+    }
+}
+
 /// Click selects; clicking the selected folder opens it (the web page uses a
 /// double click, which a terminal has no good way to say).
 fn activate(ctx: Ctx, row_key: String, row_id: String, is_dir: bool) {
+    point_at(ctx, &row_key);
     if ctx.sel.with(|s| s.as_deref() == Some(row_key.as_str())) && is_dir {
         send(Command::OpenFolder { id: row_id });
     } else {
@@ -343,6 +353,7 @@ fn head_cell(
         .on_press(move || {
             // Only descending is wanted: the session turns a second click on the
             // same column around, so the same column is not asked for again.
+            ctx.menu_focus.set(false);
             if !sorted() {
                 send(Command::SetSort { by });
             }
@@ -477,6 +488,9 @@ fn table_row(ctx: Ctx, at: Position) -> View {
                 .items_center()
                 .justify_center()
                 .on_press(move || {
+                    if let Some(r) = row.get_untracked() {
+                        point_at(ctx, &r.key);
+                    }
                     if let Some(r) = row.get_untracked().filter(|_| can()) {
                         send(Command::ToggleMark {
                             page: "explorer".into(),
@@ -816,6 +830,12 @@ pub fn explorer(ctx: Ctx) -> View {
                 move || ctx.rows.with(Vec::len),
                 move |at| table_row(ctx, at),
             )
+            // identities: a sort moves a row's cell instead of rewriting it
+            .keys(move || {
+                ctx.rows
+                    .with(|r| r.iter().map(|r| r.key.clone()).collect::<Vec<_>>())
+            })
+            .element_ref(&ctx.list)
             .estimated_item_size(gy(42.0, 1.0))
             .flex_1(),
         );

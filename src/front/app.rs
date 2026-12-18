@@ -62,6 +62,9 @@ fn nav_item(
             }
         })
         .on_press(move || {
+            // a click on the menu gives the keys to the page it opens
+            ctx.menu_cursor.set(index);
+            ctx.menu_focus.set(false);
             if let Some((page, _)) = page {
                 send(Command::Show { page });
             }
@@ -239,17 +242,16 @@ fn sidebar(ctx: Ctx) -> View {
                 .gap(px(9.0))
                 .px(gx(10.0, 1.0))
                 .pb(gy(14.0, 0.0))
-                .child(
-                    view()
-                        .w(px(20.0))
-                        .h(px(20.0))
-                        .rounded(px(6.0))
-                        .when(is_terminal(), |v| v.hidden())
-                        .bg_conic(deg(210.0))
-                        .gradient_from(ctx.c(|p| p.accent))
-                        .gradient_via(ctx.c(|p| p.safe))
-                        .gradient_to(ctx.c(|p| p.caution)),
-                )
+                // the app's own icon (the window sets it; a terminal has none)
+                .child(when(
+                    || ICON_URL.get().is_some(),
+                    || {
+                        image(ICON_URL.get().cloned().unwrap_or_default())
+                            .w(px(20.0))
+                            .h(px(20.0))
+                            .rounded(px(5.0))
+                    },
+                ))
                 .child(
                     txt(ctx, || "MacCleanup".to_owned(), 17.0, |p| p.text)
                         .font_weight(FontWeight::SEMIBOLD),
@@ -318,11 +320,12 @@ pub fn App() -> impl IntoElement {
         map_h: signal(if is_terminal() { 18.0 * CELL_H } else { 292.0 }),
         list: element_ref(),
         filter_box: element_ref(),
-        menu_focus: signal(true),
+        menu_focus: signal(is_terminal()),
         menu_cursor: signal(0),
         hover: signal(None),
         toast: signal(None),
         asking: signal(None),
+        dialog_focus: signal(0),
     };
     super::keys::bind_all(ctx);
     if is_terminal() {

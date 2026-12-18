@@ -12,6 +12,9 @@ use crate::bridge::{NativePrompt, RowView, Snapshot};
 
 pub type Snap = Signal<Option<Snapshot>>;
 
+/// The app icon as a `data:` URL, set by the window's start-up (never in a terminal).
+pub static ICON_URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 /// A terminal cell is 8 x 16 points (nsh's default grid).
 pub const CELL_W: f32 = 8.0;
 pub const CELL_H: f32 = 16.0;
@@ -51,6 +54,8 @@ pub struct Ctx {
     pub toast: Signal<Option<String>>,
     /// A question that needs the user's explicit yes before the session acts.
     pub asking: Signal<Option<NativePrompt>>,
+    /// Which button of the open dialog the arrow keys are on (Enter presses it).
+    pub dialog_focus: Signal<usize>,
 }
 
 impl Ctx {

@@ -74,6 +74,8 @@ fn folder_row(ctx: Ctx, at: Position) -> View {
             }
         })
         .on_press(move || {
+            ctx.menu_focus.set(false);
+            ctx.cursor.set(at.index());
             let id = get(|f| f.id.clone());
             if !id.is_empty() {
                 send(Command::OpenFolder { id });

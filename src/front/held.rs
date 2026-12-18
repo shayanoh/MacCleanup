@@ -62,6 +62,8 @@ pub fn held(ctx: Ctx) -> View {
         };
         let act = move |make: fn(String) -> Command| {
             move || {
+                ctx.menu_focus.set(false);
+                ctx.cursor.set(at.index());
                 if let Some(i) = item.get_untracked() {
                     send(make(i.id));
                 }
@@ -148,8 +150,7 @@ pub fn held(ctx: Ctx) -> View {
                     .border_1()
                     .border_color(ctx.c(|p| p.line_soft))
                     .overflow_hidden()
-                    .child(rows)
-                    .child(txt(
+                    .child(view().p(px(14.0)).child(txt(
                         ctx,
                         move || {
                             if count() == 0 {
@@ -161,7 +162,8 @@ pub fn held(ctx: Ctx) -> View {
                         },
                         13.5,
                         |p| p.muted,
-                    )),
+                    )))
+                    .child(rows),
             ),
     )
 }

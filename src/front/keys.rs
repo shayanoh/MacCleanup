@@ -4,7 +4,7 @@
 //! fire these while a text field has the keyboard, so typing in the filter
 //! never moves the cursor.
 
-use nsh_core::element::on_key;
+use nsh_core::element::{KeyOptions, on_key, on_key_with};
 use nsh_core::prelude::*;
 
 use super::dialogs;
@@ -186,6 +186,20 @@ fn bind(ctx: Ctx, keystroke: &'static str, f: impl Fn() + 'static) {
     });
 }
 
+/// Like [`bind`], and it fires again while the key is held (moving through a
+/// list): nsh fires a held key once unless asked.
+fn bind_repeat(ctx: Ctx, keystroke: &'static str, f: impl Fn() + 'static) {
+    let options = KeyOptions {
+        repeat: true,
+        ..KeyOptions::default()
+    };
+    on_key_with(keystroke, options, move |_| {
+        if !dialogs::open(ctx) {
+            f();
+        }
+    });
+}
+
 /// A key with one meaning on the page and another in a dialog: nsh keeps one
 /// binding per keystroke, so the choice is made here.
 fn bind_both(
@@ -268,10 +282,10 @@ pub fn bind_all(ctx: Ctx) {
         bind(ctx, key, || send(Command::OpenReview));
     }
     for key in ["j", "down"] {
-        bind(ctx, key, move || step(ctx, 1));
+        bind_repeat(ctx, key, move || step(ctx, 1));
     }
     for key in ["k", "up"] {
-        bind(ctx, key, move || step(ctx, -1));
+        bind_repeat(ctx, key, move || step(ctx, -1));
     }
     for key in ["g", "home"] {
         bind(ctx, key, move || go_to(ctx, 0));
@@ -280,28 +294,38 @@ pub fn bind_all(ctx: Ctx) {
         bind(ctx, key, move || go_to(ctx, usize::MAX));
     }
     for key in ["pagedown", "ctrl+f", "ctrl+d"] {
-        bind(ctx, key, move || step(ctx, page_rows(ctx) as isize));
+        bind_repeat(ctx, key, move || step(ctx, page_rows(ctx) as isize));
     }
     for key in ["pageup", "ctrl+b", "ctrl+u"] {
-        bind(ctx, key, move || step(ctx, -(page_rows(ctx) as isize)));
+        bind_repeat(ctx, key, move || step(ctx, -(page_rows(ctx) as isize)));
     }
+    // In a dialog Enter presses the lit button and the arrows move the light;
+    // the lit button starts on the safe one, and Enter never gives the explicit
+    // yes of a question about something irreversible (that is `y`, or the
+    // user's own move to Yes).
     bind_both(
         ctx,
         "enter",
         move || open(ctx),
-        move || {
-            // Enter never gives the yes a question waits for
-            if !ctx.asking.with(Option::is_some) {
-                dialogs::confirm(ctx, false);
-            }
-        },
+        move || dialogs::press_focused(ctx),
     );
     for key in ["l", "right"] {
-        bind(ctx, key, move || open(ctx));
+        bind_both(
+            ctx,
+            key,
+            move || open(ctx),
+            move || dialogs::move_focus(ctx, 1),
+        );
     }
-    for key in ["h", "left", "backspace"] {
-        bind(ctx, key, move || up(ctx));
+    for key in ["h", "left"] {
+        bind_both(
+            ctx,
+            key,
+            move || up(ctx),
+            move || dialogs::move_focus(ctx, -1),
+        );
     }
+    bind(ctx, "backspace", move || up(ctx));
     bind(ctx, "tab", move || ctx.menu_focus.update(|f| *f = !*f));
     bind(ctx, "s", move || cycle_sort(ctx));
     bind(ctx, "t", move || {
