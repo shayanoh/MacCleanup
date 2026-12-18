@@ -31,6 +31,14 @@ fn rev<T: Clone>(ctx: Ctx, default: T, f: impl Fn(&ReviewView) -> T) -> T {
     })
 }
 
+/// What the session truly freed, while the finish dialog shows.
+pub fn finish_freed(ctx: Ctx) -> u64 {
+    dlg(ctx, 0, |b| match b {
+        DialogBody::Finish { freed, .. } => Some(*freed),
+        _ => None,
+    })
+}
+
 pub fn kind(ctx: Ctx) -> &'static str {
     dlg(ctx, "", |b| {
         Some(match b {
@@ -277,6 +285,25 @@ fn warn_line(ctx: Ctx, line: impl Fn() -> String + 'static) -> Text {
     txt(ctx, line, 13.0, |p| p.caution)
 }
 
+/// The pieces falling over the finish dialog, in the card's own corner.
+fn confetti_layer(ctx: Ctx) -> View {
+    view().absolute().left(px(0.0)).top(px(0.0)).child(each(
+        ctx.confetti,
+        |p: &super::confetti::Piece| p.i,
+        move |p, _| {
+            view()
+                .absolute()
+                .left(move || px(p.get().x))
+                .top(move || px(p.get().y))
+                .child(
+                    text(move || p.get().glyph)
+                        .text_size(font(12.0))
+                        .text_color(move || rgb(p.get().color)),
+                )
+        },
+    ))
+}
+
 /// The scrim and the sheet: a header, a body, a footer.
 fn sheet(
     ctx: Ctx,
@@ -333,6 +360,10 @@ fn sheet(
                     .border_t_color(ctx.c(|p| p.line_soft))
                     .child(footer),
             )
+            .child(when(
+                move || kind(ctx) == "finish" && ctx.confetti.with(|c| !c.is_empty()),
+                move || confetti_layer(ctx),
+            ))
             .child(
                 view().px(gx(20.0, 2.0)).pb(gy(8.0, 0.0)).when(!is_terminal(), |v| v.hidden()).child(txt(
                     ctx,
@@ -762,7 +793,7 @@ fn deleting(ctx: Ctx) -> impl IntoElement {
 
 fn finish(ctx: Ctx) -> impl IntoElement {
     begin();
-    let f = move |g: fn(u64, u64, u64, u64, u64) -> String| {
+    let f = move |g: &dyn Fn(u64, u64, u64, u64, u64) -> String| {
         dlg(ctx, String::new(), |b| match b {
             DialogBody::Finish {
                 moved,
@@ -790,9 +821,13 @@ fn finish(ctx: Ctx) -> impl IntoElement {
         .child(txt(
             ctx,
             move || {
-                f(|_, _, freed, _, _| {
+                let ms = ctx.finish_ms.get();
+                f(&move |_, _, freed, _, _| {
                     if freed > 0 {
-                        format!("Congratulations! You have freed {} this session.", human(freed))
+                        format!(
+                            "Congratulations! You have freed {} this session.",
+                            human(super::confetti::counted(freed, ms))
+                        )
                     } else {
                         "Nothing freed yet. macOS may release the space a moment later. Time Machine snapshots can also hold on to it.".to_owned()
                     }
@@ -805,8 +840,8 @@ fn finish(ctx: Ctx) -> impl IntoElement {
             view()
                 .flex_row()
                 .gap_x(gx(28.0, 3.0))
-                .child(recap_cell(ctx, move || f(|_, _, _, before, _| human(before)), "free before", false))
-                .child(recap_cell(ctx, move || f(|_, _, _, _, after| human(after)), "free now", true)),
+                .child(recap_cell(ctx, move || f(&|_, _, _, before, _| human(before)), "free before", false))
+                .child(recap_cell(ctx, move || f(&|_, _, _, _, after| human(after)), "free now", true)),
         )
         .child(warn_line(ctx, move || {
             dlg(ctx, String::new(), |b| match b {
@@ -840,7 +875,7 @@ fn finish(ctx: Ctx) -> impl IntoElement {
             if only() {
                 "Commands finished".into()
             } else {
-                f(|moved, emptied, _, _, _| {
+                f(&|moved, emptied, _, _, _| {
                     if emptied > 0 {
                         format!("Deleted {}", human(emptied))
                     } else {
@@ -853,7 +888,7 @@ fn finish(ctx: Ctx) -> impl IntoElement {
             if only() {
                 String::new()
             } else {
-                f(|_, emptied, _, _, _| {
+                f(&|_, emptied, _, _, _| {
                     if emptied > 0 {
                         "Gone for good.".to_owned()
                     } else {
@@ -865,10 +900,8 @@ fn finish(ctx: Ctx) -> impl IntoElement {
         Some(body),
         footer(vec![
             hint_view(ctx, String::new),
-            button(
-                ctx,
-                || "Retry with --force…".into(),
-                || Look::Plain,
+            // only a finish with a failed forceable command offers a retry
+            view().child(when(
                 move || {
                     dlg(ctx, false, |b| {
                         if let DialogBody::Finish { can_retry, .. } = b {
@@ -878,10 +911,16 @@ fn finish(ctx: Ctx) -> impl IntoElement {
                         }
                     })
                 },
-                || {
-                    send(Command::RetryForced);
+                move || {
+                    button(
+                        ctx,
+                        || "Retry with --force…".into(),
+                        || Look::Plain,
+                        always,
+                        || send(Command::RetryForced),
+                    )
                 },
-            ),
+            )),
             button(
                 ctx,
                 || "Done".into(),

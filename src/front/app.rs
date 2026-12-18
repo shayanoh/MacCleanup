@@ -326,6 +326,8 @@ pub fn App() -> impl IntoElement {
         toast: signal(None),
         asking: signal(None),
         dialog_focus: signal(0),
+        finish_ms: signal(0.0),
+        confetti: signal(Vec::new()),
     };
     super::keys::bind_all(ctx);
     if is_terminal() {
@@ -334,6 +336,38 @@ pub fn App() -> impl IntoElement {
             super::explorer::tick(ctx)
         });
     }
+    // The finish dialog's count-up and confetti: a frame about 30 times a second
+    // while that dialog is open, nothing otherwise.
+    let finish_since = stored(None::<Instant>);
+    set_interval(Duration::from_millis(33), move || {
+        if super::dialogs::kind(ctx) != "finish" {
+            if finish_since.with(|s| s.take()).is_some() {
+                ctx.finish_ms.set(0.0);
+                ctx.confetti.set(Vec::new());
+            }
+            return;
+        }
+        let ms = finish_since
+            .with(|s| s.get_or_insert_with(Instant::now).elapsed().as_secs_f32() * 1000.0);
+        let animate = read(ctx.snap, true, |s| s.animate);
+        if !animate {
+            // `--no-animation`: the final figure at once, no confetti
+            ctx.finish_ms.set(f32::MAX);
+            return;
+        }
+        let freed = super::dialogs::finish_freed(ctx);
+        ctx.finish_ms.set(ms.min(super::confetti::COUNT_MS));
+        let pieces = if freed == 0 {
+            Vec::new()
+        } else if is_terminal() {
+            super::confetti::terminal_pieces(ms, 76, 18)
+        } else {
+            super::confetti::window_pieces(ms, 560.0, 380.0)
+        };
+        if ctx.confetti.with(|old| *old != pieces) {
+            ctx.confetti.set(pieces);
+        }
+    });
     let last_layout = stored(Instant::now());
     let layout_due = stored(false);
     set_interval(Duration::from_millis(50), move || {

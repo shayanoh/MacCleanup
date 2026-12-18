@@ -56,6 +56,10 @@ pub struct Ctx {
     pub asking: Signal<Option<NativePrompt>>,
     /// Which button of the open dialog the arrow keys are on (Enter presses it).
     pub dialog_focus: Signal<usize>,
+    /// Milliseconds since the finish dialog opened (drives the count-up).
+    pub finish_ms: Signal<f32>,
+    /// The confetti falling in the finish dialog.
+    pub confetti: Signal<Vec<super::confetti::Piece>>,
 }
 
 impl Ctx {
