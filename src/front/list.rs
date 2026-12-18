@@ -603,7 +603,7 @@ fn table_head(ctx: Ctx) -> View {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Check {
+pub(super) enum Check {
     Off,
     On,
     Part,
@@ -651,7 +651,7 @@ fn section_items(list: &ListView, id: &str) -> usize {
     n
 }
 
-fn checkbox(
+pub(super) fn checkbox(
     ctx: Ctx,
     state: impl Fn() -> Check + Copy + 'static,
     on_press: impl Fn() + 'static,

@@ -20,7 +20,7 @@ pub const PAGES: [(&str, Option<PageName>); 9] = [
     ("Uninstall", Some(PageName::Uninstall)),
     ("Caches & Projects", Some(PageName::Caches)),
     ("Docker", None),
-    ("Time Machine", None),
+    ("Time Machine", Some(PageName::TimeMachine)),
     ("Runtimes", Some(PageName::Runtimes)),
     ("To Be Deleted", Some(PageName::Tobedeleted)),
 ];
@@ -50,6 +50,7 @@ fn len(ctx: Ctx) -> usize {
     match screen(ctx).as_str() {
         "explorer" => ctx.rows.with(Vec::len),
         s if super::list::is_list(s) => super::list::len(ctx),
+        "time_machine" => super::timemachine::len(ctx),
         // the folders, then the reminders under them
         "home" => read(ctx.snap, 0, |s| {
             s.home
@@ -334,6 +335,8 @@ pub fn bind_all(ctx: Ctx) {
     bind(ctx, "space", move || {
         if super::list::is_list(&screen(ctx)) {
             super::list::mark_cursor(ctx);
+        } else if screen(ctx) == "time_machine" {
+            super::timemachine::mark_cursor(ctx);
         } else if screen(ctx) == "explorer"
             && let Some(id) = cursor_row_id(ctx)
         {
@@ -441,9 +444,19 @@ pub fn bind_all(ctx: Ctx) {
             super::list::step_tab(ctx, 1);
         }
     });
-    bind(ctx, "m", move || {
-        if screen(ctx) == "caches" {
-            super::list::mark_related(ctx);
+    bind(ctx, "m", move || match screen(ctx).as_str() {
+        "caches" => super::list::mark_related(ctx),
+        "time_machine" => super::timemachine::measure(ctx, false),
+        _ => {}
+    });
+    bind(ctx, "shift+m", move || {
+        if screen(ctx) == "time_machine" {
+            super::timemachine::measure(ctx, true);
+        }
+    });
+    bind(ctx, "a", move || {
+        if screen(ctx) == "time_machine" {
+            super::timemachine::mark_all(ctx);
         }
     });
     bind(ctx, "i", move || ctx.details.update(|d| *d = !*d));
@@ -465,6 +478,7 @@ pub fn bind_all(ctx: Ctx) {
     bind(ctx, "r", move || match screen(ctx).as_str() {
         "home" => send(Command::Rescan { all: true }),
         "explorer" => send(Command::Rescan { all: false }),
+        "time_machine" => send(Command::Rescan { all: true }),
         "tobedeleted" => {
             if let Some(id) = held_id(ctx) {
                 send(Command::Restore { id });

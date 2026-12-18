@@ -22,7 +22,7 @@ Cmd+click to mark. Treemap hover tooltip only if nsh has a way to show it.
 - [x] Runtimes (same list component, bulk marks on headers)
 - [x] Uninstall (apps, parts, locked rows, shared vendor folders)
 - [x] Leftovers
-- [ ] Time Machine (snapshots, measure, mark all, review command)
+- [x] Time Machine (snapshots, measure, mark all, review command; window version not looked at)
 - [ ] Docker (items, folds, details, mark needed, trim, VM disk, status)
 - [ ] Docker file browser (`LookInside`, `BrowseTo`)
 - [ ] Review: scrolling for more than twelve commands, `CommandsShown` gating, force toggle

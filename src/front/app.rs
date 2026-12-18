@@ -502,6 +502,10 @@ pub fn App() -> impl IntoElement {
                 move || super::list::list_page(ctx),
             ))
             .child(when(
+                move || read(ctx.snap, false, |s| s.screen == "time_machine"),
+                move || super::timemachine::page(ctx),
+            ))
+            .child(when(
                 move || super::inspector::shown(ctx),
                 move || super::inspector::inspector(ctx),
             ))

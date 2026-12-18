@@ -95,6 +95,16 @@ fn hints(ctx: Ctx) -> String {
                 "tab menu",
                 "q quit",
             ],
+            "time_machine" => &[
+                "j/k move",
+                "space mark",
+                "a mark all",
+                "m/M measure",
+                "d review & delete",
+                "r reread",
+                "tab menu",
+                "q quit",
+            ],
             "tobedeleted" => &[
                 "j/k move",
                 "r restore",

@@ -18,6 +18,7 @@ mod list;
 mod quit;
 mod session;
 mod theme;
+mod timemachine;
 mod treemap;
 mod tui;
 mod tui_input;
