@@ -9,46 +9,39 @@ cargo fmt                                   # format
 cargo clippy --all-targets -- -D warnings   # lint
 cargo test                                  # unit and integration tests
 cargo build && python3 -I scripts/smoke_pty.py target/debug/maccleanup   # end-to-end run in a pseudo-terminal
-RUSTUP_TOOLCHAIN=1.95 scripts/check-crate.sh --allow-dirty                # the packed crate installs, with and without the GUI (minutes)
+RUSTUP_TOOLCHAIN=1.100 scripts/check-crate.sh --allow-dirty                # the packed crate installs, with and without the GUI (minutes)
 ```
 
 The smoke script drives the real binary in a throwaway `HOME` (explorer, filter, mark, review, soft delete, restore, rescan, the Caches & Projects screen, the irreversible path, quit); set `DUMP=1` to print the screens it sees. A few slow checks only run on request, for example `cargo test --release stress_ -- --ignored --nocapture` (timing on a clone-heavy tree) and `cargo test real_uv -- --ignored --nocapture` (cancelling the real `uv` while it waits on a held cache lock, in a throwaway cache).
 
-## The desktop app (`maccleanup-gui`)
+## The window (`--features gui`)
 
-Built with `--features gui`; a default build compiles no Tauri crate and needs
-no Node.
+One program: `maccleanup` draws the terminal app, and when it was built with
+`--features gui`, `maccleanup --gui` draws a native AppKit window from the same
+code ([Native Shell](https://nsh.dev) 0.9, plain `cargo`; never the `nsh`
+command). A default build compiles no window crate and needs no Node.
 
 ```bash
-(cd gui-web && pnpm install && pnpm build)              # the page; gui-web/dist is committed
-(cd gui-web && pnpm check && pnpm format:check && pnpm test) # types, format, Playwright
-cargo run --release --features gui --bin maccleanup-gui # the real window
+cargo run --release                          # the terminal app
+cargo run --release --features gui -- --gui  # the window
 cargo clippy --all-targets --features gui -- -D warnings && cargo test --features gui
-node scripts/make-icons.mjs                             # icons/ from icons/icon.svg
+MACCLEANUP_LOG_FILE=/tmp/m.log RUST_LOG=maccleanup=debug cargo run   # the terminal is drawn over stderr: log to a file
 ```
 
-`pnpm test` runs against the built `gui-web/dist`: run `pnpm build` first, or it tests the old page.
+`src/front/` is the whole front end: `mod.rs` opens the session; `app.rs` the
+root, sidebar and the 50 ms loop; one file per page (`home`, `explorer`,
+`list` for the four cleanup lists, `docker`, `browse`, `timemachine`, `held`);
+`dialogs`, `footer`, `keys`, `icons`, `theme`, `treemap`; `tui*.rs` is our own
+small terminal host and `gui.rs` the window. A snapshot is built on its own
+thread (`session.rs`) because a long list takes longer than one tick. The
+terminal draws on an 8x16-point grid: sizes go through `ui::gx` and `ui::gy`
+(points in a window, cells in a terminal). `--ascii` swaps the Nerd Font icons
+for plain letters. Only a real window shows threading, the macOS alert, the
+Dock icon and the quit handling; check those by hand, always with a throwaway
+`HOME`. The old terminal and Tauri code is in `reference/` (never compiled) and
+`gui-web/` until the switch is final.
 
-Run pnpm from inside `gui-web` (as above): from the repository root Corepack picks another pnpm version than the one `gui-web/package.json` pins and refuses.
-
-Format the web files with `pnpm format` (inside `gui-web`); CI runs `pnpm format:check`, which covers the `.svelte` files too.
-
-Playwright runs in Chromium; the window is WebKit, so after changing motion or layout also run `pnpm exec playwright install webkit && pnpm exec playwright test --browser webkit`.
-
-Under heavy machine load the timing test `catalog::command::tests::the_last_line_of_output_is_available_while_the_command_runs` can fail with the default thread count; run `cargo test -- --test-threads=4` then. In WebKit, Playwright's own waits before a click or double click take about 135 ms, longer than some of the page's delays: a test of a pending timer must use `dispatchEvent`.
-
-Only a real window shows threading, the macOS alert, the Dock icon and the security policy as the app applies it; the tests use a fake asker and a browser. Check those by hand after changing `src/bin/maccleanup-gui/` or the policy, always with a throwaway `HOME`.
-
-The page calls the held folder “To Be Deleted”; the terminal app and `~/ToBeDeleted` keep the one-word name.
-
-A single click on a folder row or box waits 500 ms (the macOS default double-click time) for a second click before it shows the details, so a double click does not flash them. The motion between folders (`gui-web/src/navigate.ts`, 600 ms) animates lifeless copies: the list slides, and in the treemap boxes with the same name in both folders move, resize and crossfade while the others fade and zoom. It reads box positions from their inline styles (the targets, not a place half way there) and waits two frames so the map knows its new width. It is off with `--no-animation` or reduced motion. While a scan runs, boxes also glide to their new sizes.
-
-The window always loads the committed `gui-web/dist`, so rebuild it after
-changing the page (CI fails when it differs from a rebuild).
-
-A snapshot arrives up to ten times a second, so drawing it must stay cheap: the page keeps it in `$state.raw`, `gui-web/src/share.ts` reuses every unchanged part (list items by `id`), and nothing per row may build a formatter or similar. An id names a thing, never its position. A list page is destroyed when another page is shown: what must survive (selection and scroll per page and tab) lives in `List.svelte`'s (or `Docker.svelte`'s) module script, filter and inspected line in the bridge (`Bridge::places`). What comes and goes while reading must not move the page: on the Docker page and its file browser `Reading.svelte` appears after 200 ms on the totals line, which has a height of its own (beside the totals in the browser, in their place on the Docker page). `Grip.svelte` is the resize handle of the details column (width in `--details`, 300 to 560 px).
-
-Home and Time Machine are small components of their own (`Home.svelte`, `TimeMachine.svelte`) on the shared styles, `Tray` and `Reading`; their clickable mockups are `gui-web/mockups/home.html`. A figure about snapshots is never added to the Mac's: the tray, the sidebar gauge and the review keep it apart.
+The page calls the held folder “To Be Deleted”; `~/ToBeDeleted` keeps the one-word name.
 
 Rules the front end must keep:
 

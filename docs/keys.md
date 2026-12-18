@@ -26,6 +26,9 @@ Press `1` to `9` to open a page; `Tab` switches between the menu and the list.
 | `m` / `M` / `a` (Time Machine) | Measure the selected snapshot / every snapshot / mark all snapshots |
 | `r` / `D` / `E` (ToBeDeleted screen) | Restore / delete for good / empty all |
 | `q`, `Esc` | Quit (`Esc` first clears an active filter, then goes up a folder; quitting asks first if ToBeDeleted still holds items). While a tool command runs, `Esc` cancels it and `q` / `Ctrl-C` cancel it and quit |
+| `,` / `.` | The previous / next part of a page that has tabs (Caches & Projects, Docker) |
+| `i` | Show or hide the details pane |
+| `Cmd-F`, `Cmd-R`, `Shift-Cmd-R`, `Cmd-1` to `Cmd-9` (window) | Focus the filter, rescan, rescan everything, open the page at that position |
 | mouse | Click rows, menu entries, and treemap boxes or bars (a click on the graph selects that row in the list); scroll with the wheel; hover a graph box for a tooltip |
 
 In the review dialog the list is one scrolling list: the folders first, then the tool commands at its end. It scrolls with `j`/`k`, the arrows, `PageUp`/`PageDown`, `Ctrl-F`/`Ctrl-B`, `Home`/`End` or the mouse wheel (a line under the list says which lines you are looking at, e.g. `lines 11-20 of 57`). Nothing is ever cut for a short terminal. When the list scrolls and contains commands, `y` stays off until you have scrolled to the end (`End` jumps there), so a command you never saw cannot run. `Enter` moves items to ToBeDeleted, `x` offers "move, then empty now" (irreversible), `f` switches a command that has a force form (`uv cache clean`) to `--force`, `Esc` cancels. Irreversible actions need an explicit `y`; `Enter` never confirms them. When the review contains tool commands, only `y` runs it.

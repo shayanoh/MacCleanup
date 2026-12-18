@@ -32,7 +32,7 @@ Details: [docs/safety.md](docs/safety.md).
 
 MacCleanup is macOS only. One program, `maccleanup`, drawn by [Native Shell](https://nsh.dev): in the terminal by default, and in a window with `maccleanup --gui` when it was built with the `gui` feature. Both show the same pages from the same code.
 
-> **On the `nsh-ui` branch** only Home and Explorer exist in the new front end so far, and it cannot delete yet. The pages before that are on `main`.
+> **On the `nsh-ui` branch** every page is ported to the new front end; the window version has had less hands-on testing than the terminal one. The last released versions are on `main`.
 
 Docker, Time Machine and the other tools are only needed for their own pages.
 
@@ -43,7 +43,7 @@ Each [release](https://github.com/shayanoh/MacCleanup/releases) has these files 
 | File | Holds |
 |---|---|
 | `maccleanup-vX.Y.Z-<target>.tar.gz` | the terminal app, `maccleanup` |
-| `maccleanup-gui-vX.Y.Z-<target>.zip` | the desktop app, `maccleanup-gui` |
+| `maccleanup-gui-vX.Y.Z-<target>.zip` | the same program built with the window, `maccleanup` (run it with `--gui`) |
 
 Check a download against its `.sha256` file, unpack it, and remove the quarantine flag (the programs are not signed or notarized, so macOS blocks one downloaded in a browser). If your browser already unpacked the download (Safari does), skip to the `xattr` line. With Apple Silicon and version `X.Y.Z`:
 
@@ -54,11 +54,11 @@ tar -xzf maccleanup-vX.Y.Z-aarch64-apple-darwin.tar.gz
 xattr -dr com.apple.quarantine maccleanup-vX.Y.Z-aarch64-apple-darwin
 ./maccleanup-vX.Y.Z-aarch64-apple-darwin/maccleanup
 
-# the desktop app: start it from a terminal too (it is a program, not a .app)
+# with the window: start it from a terminal too (it is a program, not a .app)
 shasum -a 256 -c maccleanup-gui-vX.Y.Z-aarch64-apple-darwin.zip.sha256
 unzip maccleanup-gui-vX.Y.Z-aarch64-apple-darwin.zip
 xattr -dr com.apple.quarantine maccleanup-gui-vX.Y.Z-aarch64-apple-darwin
-./maccleanup-gui-vX.Y.Z-aarch64-apple-darwin/maccleanup-gui
+./maccleanup-gui-vX.Y.Z-aarch64-apple-darwin/maccleanup --gui
 ```
 
 ### With cargo

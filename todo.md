@@ -15,7 +15,7 @@ Cmd+click to mark. Treemap hover tooltip only if nsh has a way to show it.
 - [ ] The web fonts (Bricolage Grotesque, Hanken Grotesk)
 - [x] TUI: dialog button focus visible on coloured buttons (`<Label>` around the lit one)
 - [ ] Window: Dock icon and sidebar icon checked on screen
-- [ ] Docs: docs/keys.md, docs/features.md, README for the new keys and pages
+- [x] Docs: README, docs/development.md and docs/keys.md (docs/features.md still describes pages generally; fine)
 
 ## Pages (each: window + terminal, same session calls, checked against old)
 - [x] Caches & Projects (sections, groups, tabs for Temporary files and Logs, commands rows, inspector, graph)
@@ -29,8 +29,9 @@ Cmd+click to mark. Treemap hover tooltip only if nsh has a way to show it.
 - [ ] Dialog kinds the pages use: Manual (elevated move failed), command progress, retry forced
 
 ## Release plumbing (last)
-- [ ] CI (`.github/workflows/ci.yml`), release.yml, `scripts/package.sh`, `scripts/check-crate.sh` for the one binary; Rust 1.100
-- [ ] `scripts/smoke_pty.py` for the new app; CHANGELOG; remove `reference/` and `gui-web/` when the switch is final
+- [x] CI, `scripts/package.sh`, `scripts/check-crate.sh` for the one binary; Rust 1.100 (check-crate was run locally, the workflows have not run on GitHub)
+- [x] `scripts/smoke_pty.py` for the new app; CHANGELOG
+- [ ] Remove `reference/` and `gui-web/` when the switch is final (and `scripts/make-icons.mjs` stops needing `gui-web`)
 
 ## Notes from the list pages
 - Window version of the four list pages (checkbox, tabs, group treemap, details) not looked at on screen
