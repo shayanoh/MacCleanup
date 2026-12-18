@@ -276,6 +276,7 @@ fn sidebar(ctx: Ctx) -> View {
         .child(gauge(ctx))
         .child(view().mx(gx(4.0, 0.0)).mt(gy(10.0, 1.0)).child(seg(
             ctx,
+            true,
             &["Night", "Day"],
             move |i| (ctx.theme.get() == Theme::Night) == (i == 0),
             move |i| {

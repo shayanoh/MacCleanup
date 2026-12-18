@@ -49,11 +49,10 @@ fn key(
 }
 
 fn folder_row(ctx: Ctx, at: Position) -> View {
-    let i = at.index();
     let folder = computed(move || {
         ctx.snap.with(|s| {
             s.as_ref()
-                .and_then(|s| s.home.as_ref()?.folders.get(i).cloned())
+                .and_then(|s| s.home.as_ref()?.folders.get(at.index()).cloned())
         })
     });
     let get = move |f: fn(&HomeFolderView) -> String| {
@@ -68,7 +67,7 @@ fn folder_row(ctx: Ctx, at: Position) -> View {
         .border_t(px(1.0))
         .border_t_color(ctx.c(|p| p.line_soft))
         .bg(move || {
-            if !ctx.menu_focus.get() && ctx.cursor.get() == i {
+            if !ctx.menu_focus.get() && ctx.cursor.get() == at.index() {
                 ctx.c(|p| p.hover)()
             } else {
                 tint(0, 0)

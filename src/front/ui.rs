@@ -168,6 +168,7 @@ pub fn btn(ctx: Ctx, label: &'static str, primary: bool, on_press: impl Fn() + '
 /// `.seg`: a row of toggle buttons; `on(i)` says which one is pressed.
 pub fn seg(
     ctx: Ctx,
+    fill: bool,
     labels: &'static [&'static str],
     on: impl Fn(usize) -> bool + Copy + 'static,
     pick: impl Fn(usize) + Copy + 'static,
@@ -182,9 +183,12 @@ pub fn seg(
     for (i, label) in labels.iter().enumerate() {
         row = row.child(
             view()
+                .flex_row()
                 .h(gy(24.0, 1.0))
                 .px(gx(10.0, 1.0))
                 .items_center()
+                .justify_center()
+                .when(fill, |v| v.flex_1())
                 .rounded(px(if is_terminal() { 0.0 } else { 7.0 }))
                 .bg(move || {
                     if on(i) {

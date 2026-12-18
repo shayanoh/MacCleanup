@@ -390,10 +390,11 @@ fn table_head(ctx: Ctx) -> View {
 }
 
 fn table_row(ctx: Ctx, at: Position) -> View {
-    let i = at.index();
     // A computed row: equal rows stop here, so a scan that changes one
     // folder redraws one row.
-    let row = computed(move || ctx.rows.with(|rows| rows.get(i).cloned()));
+    // The position is read here, where it is used: a cell is reused for other
+    // rows (a sort moves them), and a copy would stay the first row's.
+    let row = computed(move || ctx.rows.with(|rows| rows.get(at.index()).cloned()));
     let get = move |f: fn(&RowView) -> String| row.with(|r| r.as_ref().map_or_else(String::new, f));
     let selected = move || {
         ctx.sel.with(|s| {
@@ -600,6 +601,7 @@ fn top_bar(ctx: Ctx) -> View {
         )
         .child(seg(
             ctx,
+            false,
             &["Treemap", "Bars", "Off"],
             move |i| graph.get() == i,
             move |i| graph.set(i),
@@ -631,46 +633,61 @@ fn graph_view(ctx: Ctx) -> View {
             ))
     };
 
+    // The bars have the map's height and show the rows that fit, as the map
+    // does: more of them would push everything below off the screen.
+    let bar_rows = move || {
+        let row = if is_terminal() { CELL_H } else { 20.0 };
+        ((ctx.map_h.get() - 2.0 * row) / row).max(1.0) as usize
+    };
     let bars = move || {
-        view().gap(px(6.0)).p(px(10.0)).child(each(
-            move || {
-                ctx.rows
-                    .with(|r| r.iter().take(40).cloned().collect::<Vec<_>>())
-            },
-            |r: &RowView| r.key.clone(),
-            move |r, _| {
-                view()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(10.0))
-                    .child(
-                        view().w(gx(160.0, 20.0)).child(
+        view()
+            .h(move || px(ctx.map_h.get()))
+            .overflow_hidden()
+            .rounded(px(if is_terminal() { 0.0 } else { 14.0 }))
+            .bg(ctx.c(|p| p.panel))
+            .border_1()
+            .border_color(ctx.c(|p| p.line_soft))
+            .gap(px(6.0))
+            .p(px(10.0))
+            .child(each(
+                move || {
+                    let fit = bar_rows();
+                    ctx.rows
+                        .with(|r| r.iter().take(fit).cloned().collect::<Vec<_>>())
+                },
+                |r: &RowView| r.key.clone(),
+                move |r, _| {
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(view().w(gx(160.0, 20.0)).child(
                             txt(ctx, move || r.get().name.clone(), 12.5, |p| p.text).truncate(),
-                        ),
-                    )
-                    .child(
-                        view().flex_1().child(
-                            view()
-                                .h(px(10.0))
-                                .rounded(px(5.0))
-                                .bg(ctx.c(|p| p.line_soft))
-                                .child(
-                                    view()
-                                        .h_full()
-                                        .rounded(px(5.0))
-                                        .w(move || {
-                                            relative(fraction(
-                                                r.get().disk,
-                                                ctx.rows.with(|v| v.first().map_or(0, |f| f.disk)),
-                                            ))
-                                        })
-                                        .bg(move || rgb(ctx.pal().safety(r.get().safety))),
-                                ),
-                        ),
-                    )
-                    .child(txt(ctx, move || human(r.get().disk), 12.5, |p| p.muted))
-            },
-        ))
+                        ))
+                        .child(
+                            view().flex_1().child(
+                                view()
+                                    .h(px(10.0))
+                                    .rounded(px(5.0))
+                                    .bg(ctx.c(|p| p.line_soft))
+                                    .child(
+                                        view()
+                                            .h_full()
+                                            .rounded(px(5.0))
+                                            .w(move || {
+                                                relative(fraction(
+                                                    r.get().disk,
+                                                    ctx.rows
+                                                        .with(|v| v.first().map_or(0, |f| f.disk)),
+                                                ))
+                                            })
+                                            .bg(move || rgb(ctx.pal().safety(r.get().safety))),
+                                    ),
+                            ),
+                        )
+                        .child(txt(ctx, move || human(r.get().disk), 12.5, |p| p.muted))
+                },
+            ))
     };
 
     view()

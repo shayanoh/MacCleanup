@@ -30,6 +30,7 @@ pub fn step() -> Option<Snapshot> {
 
 /// Ask the session for something; a refusal is its rule talking, not an error.
 pub fn send(command: Command) {
+    log::debug!("command {command:?}");
     if let Some(Err(e)) = lock().map(|mut b| b.handle(command)) {
         log::warn!("the session refused: {e:?}");
     }
