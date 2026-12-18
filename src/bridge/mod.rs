@@ -40,7 +40,7 @@ pub use docker::{
 };
 pub use home::{HomeFolderView, HomeView, ReminderView};
 pub use lists::{
-    DetailView, GraphGroupView, HolderView, LINE_CAP, LineView, ListView, SpaceViewOut,
+    DetailView, GraphGroupView, HolderView, LINE_CAP, LineView, ListView, SpaceViewOut, TabView,
 };
 pub use snapshot::{
     ExplorerDetail, ExplorerView, Focus, GaugeView, HeldItemView, HeldView, KidView, MarkView,

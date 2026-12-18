@@ -115,11 +115,15 @@ pub fn relayout(ctx: Ctx, motion: Option<f32>) {
             .filter(|s| s.screen == "explorer")
             .map(|s| s.explorer.path.clone())
     });
+    let on_list = ctx
+        .snap
+        .with(|s| s.as_ref().is_some_and(|s| super::list::is_list(s.screen)));
     let tiles = match path {
         Some(path) if w > 0.0 && h > 0.0 => {
             let metrics = if is_terminal() { &TERMINAL } else { &WINDOW };
             ctx.rows.with(|rows| layout(metrics, &path, rows, w, h))
         }
+        _ if on_list && w > 0.0 && h > 0.0 => super::list::tiles_for(ctx, w, h),
         _ => Vec::new(),
     };
     let animate = ctx.snap.with(|s| s.as_ref().is_none_or(|s| s.animate));
@@ -724,6 +728,36 @@ fn table_row(ctx: Ctx, at: Position) -> View {
         )
 }
 
+/// The filter text box: the session filters, this only says what was typed.
+pub fn filter_box(ctx: Ctx) -> View {
+    view()
+        .w(gx(200.0, 20.0))
+        .h(gy(30.0, 1.0))
+        .px(gx(10.0, 1.0))
+        .justify_center()
+        .rounded(px(if is_terminal() { 0.0 } else { 9.0 }))
+        .border_1()
+        .border_color(ctx.c(|p| p.line))
+        .bg(ctx.c(|p| p.panel))
+        .child(
+            nsh_base::input()
+                .value(ctx.filter)
+                .element_ref(&ctx.filter_box)
+                .placeholder("Filter")
+                .text_color(ctx.c(|p| p.text))
+                .on_focus(move || ctx.filter_editing.set(true))
+                .on_blur(move || ctx.filter_editing.set(false))
+                // Enter accepts the filter and gives the keys back to the list
+                .on_submit(move |_: &str| ctx.filter_box.blur())
+                .on_change(move |text: &str| {
+                    ctx.filter.set(text.to_owned());
+                    send(Command::SetFilter {
+                        text: text.to_owned(),
+                    })
+                }),
+        )
+}
+
 /// `.top`: the way up, the path, the scan's progress and the tools.
 fn top_bar(ctx: Ctx) -> View {
     let graph = ctx.graph;
@@ -787,34 +821,7 @@ fn top_bar(ctx: Ctx) -> View {
         .child(btn(ctx, "Rescan all", false, || {
             send(Command::Rescan { all: true })
         }))
-        .child(
-            view()
-                .w(gx(200.0, 20.0))
-                .h(gy(30.0, 1.0))
-                .px(gx(10.0, 1.0))
-                .justify_center()
-                .rounded(px(if is_terminal() { 0.0 } else { 9.0 }))
-                .border_1()
-                .border_color(ctx.c(|p| p.line))
-                .bg(ctx.c(|p| p.panel))
-                .child(
-                    nsh_base::input()
-                        .value(ctx.filter)
-                        .element_ref(&ctx.filter_box)
-                        .placeholder("Filter")
-                        .text_color(ctx.c(|p| p.text))
-                        .on_focus(move || ctx.filter_editing.set(true))
-                        .on_blur(move || ctx.filter_editing.set(false))
-                        // Enter accepts the filter and gives the keys back to the list
-                        .on_submit(move |_: &str| ctx.filter_box.blur())
-                        .on_change(move |text: &str| {
-                            ctx.filter.set(text.to_owned());
-                            send(Command::SetFilter {
-                                text: text.to_owned(),
-                            })
-                        }),
-                ),
-        )
+        .child(filter_box(ctx))
         .child(seg(
             ctx,
             false,
@@ -825,7 +832,7 @@ fn top_bar(ctx: Ctx) -> View {
 }
 
 /// The map's boxes, or the bars, or nothing.
-fn graph_view(ctx: Ctx) -> View {
+pub fn graph_view(ctx: Ctx, list_bars: Option<fn(Ctx) -> View>) -> View {
     let graph = ctx.graph;
     let map = move || {
         view()
@@ -908,7 +915,13 @@ fn graph_view(ctx: Ctx) -> View {
 
     view()
         .child(when(move || graph.get() == 0, map))
-        .child(when(move || graph.get() == 1, bars))
+        .child(when(
+            move || graph.get() == 1,
+            move || match list_bars {
+                Some(f) => f(ctx),
+                None => bars(),
+            },
+        ))
 }
 
 pub fn explorer(ctx: Ctx) -> View {
@@ -971,7 +984,7 @@ pub fn explorer(ctx: Ctx) -> View {
                 .pb(gy(14.0, 1.0))
                 .child(warnings(ctx, || 0))
                 .child(stats)
-                .child(graph_view(ctx))
+                .child(graph_view(ctx, None))
                 .child(legend)
                 .child(table),
         )

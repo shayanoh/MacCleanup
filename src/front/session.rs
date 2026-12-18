@@ -13,6 +13,13 @@ static BRIDGE: OnceLock<Mutex<Bridge>> = OnceLock::new();
 pub fn install(bridge: Bridge) {
     if BRIDGE.set(Mutex::new(bridge)).is_err() {
         log::warn!("the session was installed twice; the first one stays");
+        return;
+    }
+    if let Err(e) = std::thread::Builder::new()
+        .name("maccleanup-snapshots".into())
+        .spawn(build_snapshots)
+    {
+        log::error!("cannot start the snapshot thread: {e}");
     }
 }
 
@@ -21,11 +28,28 @@ fn lock() -> Option<MutexGuard<'static, Bridge>> {
     Some(BRIDGE.get()?.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-/// What the session says now: one poll step, then a snapshot if it changed.
+/// The newest snapshot the builder thread made and the page has not taken yet.
+static LATEST: Mutex<Option<Snapshot>> = Mutex::new(None);
+
+/// What the session says now, if it changed since the last call. Cheap: the
+/// work is done by the builder thread, because building a list's snapshot can
+/// take longer than the page's 50 ms tick and the page must keep answering keys.
 pub fn step() -> Option<Snapshot> {
-    let mut b = lock()?;
-    b.tick();
-    b.snapshot_if_changed()
+    LATEST.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// One poll step every 50 ms and a snapshot when something changed (the old
+/// Tauri shell did the same on its own thread).
+fn build_snapshots() {
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let Some(mut b) = lock() else { continue };
+        b.tick();
+        if let Some(snap) = b.snapshot_if_changed() {
+            drop(b);
+            *LATEST.lock().unwrap_or_else(|e| e.into_inner()) = Some(snap);
+        }
+    }
 }
 
 /// Ask the session for something; a refusal is its rule talking, not an error.

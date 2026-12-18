@@ -16,12 +16,12 @@ use crate::bridge::{Command, PageName, SortKey};
 pub const PAGES: [(&str, Option<PageName>); 9] = [
     ("Home", Some(PageName::Home)),
     ("Explorer", Some(PageName::Explorer)),
-    ("Leftovers", None),
-    ("Uninstall", None),
-    ("Caches & Projects", None),
+    ("Leftovers", Some(PageName::Leftovers)),
+    ("Uninstall", Some(PageName::Uninstall)),
+    ("Caches & Projects", Some(PageName::Caches)),
     ("Docker", None),
     ("Time Machine", None),
-    ("Runtimes", None),
+    ("Runtimes", Some(PageName::Runtimes)),
     ("To Be Deleted", Some(PageName::Tobedeleted)),
 ];
 
@@ -49,6 +49,7 @@ fn screen(ctx: Ctx) -> String {
 fn len(ctx: Ctx) -> usize {
     match screen(ctx).as_str() {
         "explorer" => ctx.rows.with(Vec::len),
+        s if super::list::is_list(s) => super::list::len(ctx),
         // the folders, then the reminders under them
         "home" => read(ctx.snap, 0, |s| {
             s.home
@@ -66,6 +67,10 @@ fn go_to(ctx: Ctx, to: usize) {
         return;
     }
     let to = to.min(n - 1);
+    if super::list::is_list(&screen(ctx)) {
+        super::list::go_to(ctx, to);
+        return;
+    }
     ctx.cursor.set(to);
     if screen(ctx) == "explorer" {
         let row = ctx
@@ -145,6 +150,7 @@ fn open(ctx: Ctx) {
     }
     let at = ctx.cursor.get_untracked();
     match screen(ctx).as_str() {
+        s if super::list::is_list(s) => super::list::enter_cursor(ctx),
         "explorer" => {
             let row = ctx
                 .rows
@@ -178,6 +184,17 @@ fn open(ctx: Ctx) {
 fn up(ctx: Ctx) {
     if screen(ctx) == "explorer" {
         send(Command::Up);
+    } else if super::list::is_list(&screen(ctx)) {
+        super::list::fold_cursor(ctx, false);
+    }
+}
+
+/// `l` / right: into a folder; on a list page open the group or show the row.
+fn into(ctx: Ctx) {
+    if super::list::is_list(&screen(ctx)) && !ctx.menu_focus.get_untracked() {
+        super::list::fold_cursor(ctx, true);
+    } else {
+        open(ctx);
     }
 }
 
@@ -201,7 +218,13 @@ fn cycle_sort(ctx: Ctx) {
         ("frees", SortKey::Frees),
         ("modified", SortKey::Modified),
     ];
-    let now = read(ctx.snap, "disk", |s| s.explorer.sort);
+    let now = read(ctx.snap, "disk", |s| {
+        if super::list::is_list(s.screen) {
+            s.list.as_ref().map_or("disk", |l| l.sort)
+        } else {
+            s.explorer.sort
+        }
+    });
     let at = ORDER.iter().position(|(n, _)| *n == now).unwrap_or(2);
     send(Command::SetSort {
         by: ORDER[(at + 1) % ORDER.len()].1,
@@ -309,7 +332,9 @@ pub fn bind_all(ctx: Ctx) {
     bind_modal(ctx, "x", move || dialogs::to_irreversible(ctx));
     bind_modal(ctx, "f", move || dialogs::toggle_force(ctx));
     bind(ctx, "space", move || {
-        if screen(ctx) == "explorer"
+        if super::list::is_list(&screen(ctx)) {
+            super::list::mark_cursor(ctx);
+        } else if screen(ctx) == "explorer"
             && let Some(id) = cursor_row_id(ctx)
         {
             send(Command::ToggleMark {
@@ -382,7 +407,7 @@ pub fn bind_all(ctx: Ctx) {
         bind_both(
             ctx,
             key,
-            move || open(ctx),
+            move || into(ctx),
             move || dialogs::move_focus(ctx, 1),
         );
     }
@@ -395,6 +420,32 @@ pub fn bind_all(ctx: Ctx) {
         );
     }
     bind(ctx, "backspace", move || up(ctx));
+    // lists: H / L fold every group / open every group, m marks what shares data
+    bind(ctx, "shift+h", move || {
+        if super::list::is_list(&screen(ctx)) {
+            send(Command::FoldAll { open: false });
+        }
+    });
+    bind(ctx, "shift+l", move || {
+        if super::list::is_list(&screen(ctx)) {
+            send(Command::FoldAll { open: true });
+        }
+    });
+    bind(ctx, ",", move || {
+        if super::list::is_list(&screen(ctx)) {
+            super::list::step_tab(ctx, -1);
+        }
+    });
+    bind(ctx, ".", move || {
+        if super::list::is_list(&screen(ctx)) {
+            super::list::step_tab(ctx, 1);
+        }
+    });
+    bind(ctx, "m", move || {
+        if screen(ctx) == "caches" {
+            super::list::mark_related(ctx);
+        }
+    });
     bind(ctx, "i", move || ctx.details.update(|d| *d = !*d));
     bind(ctx, "tab", move || ctx.menu_focus.update(|f| *f = !*f));
     bind(ctx, "s", move || cycle_sort(ctx));

@@ -474,7 +474,12 @@ pub fn App() -> impl IntoElement {
             last_layout.with(|t| *t = Instant::now());
             layout_due.with(|d| *d = false);
         } else {
+            let on_list = super::list::is_list(next.screen);
             ctx.snap.set(Some(next));
+            if on_list {
+                // equal boxes notify nobody, so a quiet snapshot redraws nothing
+                super::explorer::relayout(ctx, None);
+            }
         }
     });
 
@@ -491,6 +496,10 @@ pub fn App() -> impl IntoElement {
             .child(when(
                 move || read(ctx.snap, false, |s| s.screen == "explorer"),
                 move || super::explorer::explorer(ctx),
+            ))
+            .child(when(
+                move || read(ctx.snap, false, |s| super::list::is_list(s.screen)),
+                move || super::list::list_page(ctx),
             ))
             .child(when(
                 move || super::inspector::shown(ctx),

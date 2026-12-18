@@ -15,8 +15,8 @@ pub struct Rect {
 /// The numbers the layout depends on: points in a window, cells in a terminal.
 #[derive(Clone, Copy, Debug)]
 pub struct Metrics {
-    pad: f32,
-    gap: f32,
+    pub pad: f32,
+    pub gap: f32,
     /// A sliver draws as a stray edge; the list still has the row.
     pub min_w: f32,
     pub min_h: f32,
