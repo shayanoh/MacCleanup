@@ -248,7 +248,7 @@ pub fn seg(
     row
 }
 
-fn warn_bar(ctx: Ctx, words: Box<dyn Fn() -> String>) -> View {
+pub fn warn_bar(ctx: Ctx, words: Box<dyn Fn() -> String>) -> View {
     view()
         .px(gx(12.0, 1.0))
         .py(gy(8.0, 0.0))

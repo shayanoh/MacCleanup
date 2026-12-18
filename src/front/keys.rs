@@ -19,7 +19,7 @@ pub const PAGES: [(&str, Option<PageName>); 9] = [
     ("Leftovers", Some(PageName::Leftovers)),
     ("Uninstall", Some(PageName::Uninstall)),
     ("Caches & Projects", Some(PageName::Caches)),
-    ("Docker", None),
+    ("Docker", Some(PageName::Docker)),
     ("Time Machine", Some(PageName::TimeMachine)),
     ("Runtimes", Some(PageName::Runtimes)),
     ("To Be Deleted", Some(PageName::Tobedeleted)),
@@ -42,7 +42,13 @@ pub fn page_named(name: &str) -> Option<(PageName, &'static str)> {
 }
 
 fn screen(ctx: Ctx) -> String {
-    read(ctx.snap, String::new(), |s| s.screen.to_owned())
+    read(ctx.snap, String::new(), |s| {
+        if s.browse.is_some() {
+            "browse".to_owned()
+        } else {
+            s.screen.to_owned()
+        }
+    })
 }
 
 /// How many lines the keyboard moves through on the page shown.
@@ -51,6 +57,8 @@ fn len(ctx: Ctx) -> usize {
         "explorer" => ctx.rows.with(Vec::len),
         s if super::list::is_list(s) => super::list::len(ctx),
         "time_machine" => super::timemachine::len(ctx),
+        "docker" => super::docker::len(ctx),
+        "browse" => super::browse::len(ctx),
         // the folders, then the reminders under them
         "home" => read(ctx.snap, 0, |s| {
             s.home
@@ -70,6 +78,14 @@ fn go_to(ctx: Ctx, to: usize) {
     let to = to.min(n - 1);
     if super::list::is_list(&screen(ctx)) {
         super::list::go_to(ctx, to);
+        return;
+    }
+    if screen(ctx) == "docker" {
+        super::docker::go_to(ctx, to);
+        return;
+    }
+    if screen(ctx) == "browse" {
+        super::browse::go_to(ctx, to);
         return;
     }
     ctx.cursor.set(to);
@@ -152,6 +168,8 @@ fn open(ctx: Ctx) {
     let at = ctx.cursor.get_untracked();
     match screen(ctx).as_str() {
         s if super::list::is_list(s) => super::list::enter_cursor(ctx),
+        "docker" => super::docker::enter_cursor(ctx),
+        "browse" => super::browse::enter_cursor(ctx),
         "explorer" => {
             let row = ctx
                 .rows
@@ -187,6 +205,10 @@ fn up(ctx: Ctx) {
         send(Command::Up);
     } else if super::list::is_list(&screen(ctx)) {
         super::list::fold_cursor(ctx, false);
+    } else if screen(ctx) == "docker" {
+        super::docker::fold_cursor(ctx, false);
+    } else if screen(ctx) == "browse" {
+        super::browse::up(ctx);
     }
 }
 
@@ -194,6 +216,10 @@ fn up(ctx: Ctx) {
 fn into(ctx: Ctx) {
     if super::list::is_list(&screen(ctx)) && !ctx.menu_focus.get_untracked() {
         super::list::fold_cursor(ctx, true);
+    } else if screen(ctx) == "docker" && !ctx.menu_focus.get_untracked() {
+        super::docker::fold_cursor(ctx, true);
+    } else if screen(ctx) == "browse" && !ctx.menu_focus.get_untracked() {
+        super::browse::enter_cursor(ctx);
     } else {
         open(ctx);
     }
@@ -212,23 +238,51 @@ fn clear_filter(ctx: Ctx) -> bool {
 
 /// `s`: the next column in header order.
 fn cycle_sort(ctx: Ctx) {
-    const ORDER: [(&str, SortKey); 5] = [
-        ("name", SortKey::Name),
-        ("size", SortKey::Size),
-        ("disk", SortKey::Disk),
-        ("frees", SortKey::Frees),
-        ("modified", SortKey::Modified),
-    ];
-    let now = read(ctx.snap, "disk", |s| {
-        if super::list::is_list(s.screen) {
-            s.list.as_ref().map_or("disk", |l| l.sort)
+    // Docker and its file browser have their own columns, in the order drawn
+    let (order, now): (&[(&str, SortKey)], &str) = read(ctx.snap, (&[], ""), |s| {
+        if s.browse.is_some() {
+            (
+                &[
+                    ("name", SortKey::Name),
+                    ("size", SortKey::Size),
+                    ("modified", SortKey::Modified),
+                ],
+                s.browse.as_ref().map_or("", |b| b.sort),
+            )
+        } else if let Some(d) = &s.docker {
+            (
+                &[
+                    ("name", SortKey::Name),
+                    ("size", SortKey::Size),
+                    ("frees", SortKey::Frees),
+                    ("last_used", SortKey::LastUsed),
+                    ("created", SortKey::Created),
+                ],
+                d.sort,
+            )
         } else {
-            s.explorer.sort
+            (
+                &[
+                    ("name", SortKey::Name),
+                    ("size", SortKey::Size),
+                    ("disk", SortKey::Disk),
+                    ("frees", SortKey::Frees),
+                    ("modified", SortKey::Modified),
+                ],
+                if super::list::is_list(s.screen) {
+                    s.list.as_ref().map_or("disk", |l| l.sort)
+                } else {
+                    s.explorer.sort
+                },
+            )
         }
     });
-    let at = ORDER.iter().position(|(n, _)| *n == now).unwrap_or(2);
+    if order.is_empty() {
+        return;
+    }
+    let at = order.iter().position(|(n, _)| *n == now).unwrap_or(0);
     send(Command::SetSort {
-        by: ORDER[(at + 1) % ORDER.len()].1,
+        by: order[(at + 1) % order.len()].1,
     });
 }
 
@@ -310,6 +364,8 @@ pub fn bind_all(ctx: Ctx) {
             } else if clear_filter(ctx) {
             } else if screen(ctx) == "explorer" && read(ctx.snap, false, |s| s.explorer.can_go_up) {
                 send(Command::Up);
+            } else if screen(ctx) == "browse" {
+                super::browse::leave();
             } else {
                 request_quit();
             }
@@ -337,6 +393,8 @@ pub fn bind_all(ctx: Ctx) {
             super::list::mark_cursor(ctx);
         } else if screen(ctx) == "time_machine" {
             super::timemachine::mark_cursor(ctx);
+        } else if screen(ctx) == "docker" {
+            super::docker::mark_cursor(ctx);
         } else if screen(ctx) == "explorer"
             && let Some(id) = cursor_row_id(ctx)
         {
@@ -425,28 +483,38 @@ pub fn bind_all(ctx: Ctx) {
     bind(ctx, "backspace", move || up(ctx));
     // lists: H / L fold every group / open every group, m marks what shares data
     bind(ctx, "shift+h", move || {
-        if super::list::is_list(&screen(ctx)) {
+        if super::list::is_list(&screen(ctx)) || screen(ctx) == "docker" {
             send(Command::FoldAll { open: false });
         }
     });
     bind(ctx, "shift+l", move || {
-        if super::list::is_list(&screen(ctx)) {
+        if super::list::is_list(&screen(ctx)) || screen(ctx) == "docker" {
             send(Command::FoldAll { open: true });
         }
     });
     bind(ctx, ",", move || {
         if super::list::is_list(&screen(ctx)) {
             super::list::step_tab(ctx, -1);
+        } else if screen(ctx) == "docker" {
+            super::docker::step_tab(ctx, -1);
         }
     });
     bind(ctx, ".", move || {
         if super::list::is_list(&screen(ctx)) {
             super::list::step_tab(ctx, 1);
+        } else if screen(ctx) == "docker" {
+            super::docker::step_tab(ctx, 1);
+        }
+    });
+    bind(ctx, "b", move || {
+        if screen(ctx) == "docker" {
+            super::docker::look_cursor(ctx);
         }
     });
     bind(ctx, "m", move || match screen(ctx).as_str() {
         "caches" => super::list::mark_related(ctx),
         "time_machine" => super::timemachine::measure(ctx, false),
+        "docker" => super::docker::mark_needed(ctx),
         _ => {}
     });
     bind(ctx, "shift+m", move || {
@@ -478,7 +546,8 @@ pub fn bind_all(ctx: Ctx) {
     bind(ctx, "r", move || match screen(ctx).as_str() {
         "home" => send(Command::Rescan { all: true }),
         "explorer" => send(Command::Rescan { all: false }),
-        "time_machine" => send(Command::Rescan { all: true }),
+        "time_machine" | "docker" => send(Command::Rescan { all: true }),
+        "browse" => send(Command::Rescan { all: false }),
         "tobedeleted" => {
             if let Some(id) = held_id(ctx) {
                 send(Command::Restore { id });

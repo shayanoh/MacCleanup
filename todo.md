@@ -23,8 +23,8 @@ Cmd+click to mark. Treemap hover tooltip only if nsh has a way to show it.
 - [x] Uninstall (apps, parts, locked rows, shared vendor folders)
 - [x] Leftovers
 - [x] Time Machine (snapshots, measure, mark all, review command; window version not looked at)
-- [ ] Docker (items, folds, details, mark needed, trim, VM disk, status)
-- [ ] Docker file browser (`LookInside`, `BrowseTo`)
+- [x] Docker (items, folds, details, mark needed, trim, VM disk, status; tried in the terminal against a fake socket built from tests/fixtures/docker, the window not looked at)
+- [x] Docker file browser (`LookInside`, `BrowseTo`; written, not run: it needs a real Docker to list files)
 - [ ] Review: scrolling for more than twelve commands, `CommandsShown` gating, force toggle
 - [ ] Dialog kinds the pages use: Manual (elevated move failed), command progress, retry forced
 
@@ -36,3 +36,4 @@ Cmd+click to mark. Treemap hover tooltip only if nsh has a way to show it.
 - Window version of the four list pages (checkbox, tabs, group treemap, details) not looked at on screen
 - Caches tabs: terminal switches them with `,` and `.` (the old terminal showed all parts in one list)
 - Snapshots are built on a thread now (`front/session.rs`): a list's snapshot took 170 ms in a debug build and starved the UI
+- Docker: `J`/`K` scroll the details pane (the old terminal's keys) has no command in the bridge yet; the pane clips instead

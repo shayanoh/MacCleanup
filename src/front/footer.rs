@@ -11,7 +11,13 @@ use super::ui::*;
 /// (`render_footer` in `reference/ratatui/ui/mod.rs`). `i details` is the one
 /// key this front end has that it did not.
 fn hints(ctx: Ctx) -> String {
-    let screen = read(ctx.snap, String::new(), |s| s.screen.to_owned());
+    let screen = read(ctx.snap, String::new(), |s| {
+        if s.browse.is_some() {
+            "browse".to_owned()
+        } else {
+            s.screen.to_owned()
+        }
+    });
     let filtered = ctx.filter.with(|f| !f.is_empty());
     let list: &[&str] = if ctx.asking.with(Option::is_some) {
         &["←/→ choose", "enter press", "y yes", "n no", "esc no"]
@@ -92,6 +98,32 @@ fn hints(ctx: Ctx) -> String {
                 "r rescan",
                 "t graph type",
                 "s sort",
+                "tab menu",
+                "q quit",
+            ],
+            "browse" => &[
+                "j/k move",
+                "l/enter open folder",
+                "h up",
+                "/ filter",
+                "s sort",
+                "t graph type",
+                "[ ] resize",
+                "r reread",
+                "esc back",
+                "q quit",
+            ],
+            "docker" => &[
+                "j/k move",
+                "h/l fold/open",
+                "H/L fold/open all",
+                ", . part",
+                "/ filter",
+                "space mark",
+                "d review",
+                "b look inside",
+                "m mark needed",
+                "r reread",
                 "tab menu",
                 "q quit",
             ],

@@ -115,9 +115,11 @@ pub fn relayout(ctx: Ctx, motion: Option<f32>) {
             .filter(|s| s.screen == "explorer")
             .map(|s| s.explorer.path.clone())
     });
-    let on_list = ctx
-        .snap
-        .with(|s| s.as_ref().is_some_and(|s| super::list::is_list(s.screen)));
+    let on_list = ctx.snap.with(|s| {
+        s.as_ref().is_some_and(|s| {
+            super::list::is_list(s.screen) || s.docker.is_some() || s.browse.is_some()
+        })
+    });
     let tiles = match path {
         Some(path) if w > 0.0 && h > 0.0 => {
             let metrics = if is_terminal() { &TERMINAL } else { &WINDOW };

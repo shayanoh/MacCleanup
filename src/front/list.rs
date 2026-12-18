@@ -230,32 +230,51 @@ pub fn layout_groups(m: &Metrics, groups: &[GraphGroupView], width: f32, height:
     tiles
 }
 
-pub fn tiles_for(ctx: Ctx, width: f32, height: f32) -> Vec<Tile> {
-    let metrics = if is_terminal() { &TERMINAL } else { &WINDOW };
+/// The group graph of the page shown: a list page's or Docker's.
+pub fn graph_groups(ctx: Ctx) -> Vec<GraphGroupView> {
     ctx.snap.with(|s| {
-        s.as_ref()
-            .and_then(|s| s.list.as_ref())
-            .map_or_else(Vec::new, |l| {
-                layout_groups(metrics, &l.graph, width, height)
-            })
+        let Some(s) = s.as_ref() else {
+            return Vec::new();
+        };
+        match (&s.list, &s.docker, &s.browse) {
+            (Some(l), _, _) => l.graph.clone(),
+            (_, Some(d), _) => d.graph.clone(),
+            // a folder of an image or volume: one level, one colour
+            (_, _, Some(b)) => b
+                .entries
+                .iter()
+                .map(|e| GraphGroupView {
+                    id: e.id.clone(),
+                    label: e.name.clone(),
+                    size: e.size,
+                    disk: e.size,
+                    frees: None,
+                    weight: e.size,
+                    safety: "caution",
+                    marked: false,
+                    selected: false,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
     })
 }
 
-fn bars(ctx: Ctx) -> View {
+pub fn tiles_for(ctx: Ctx, width: f32, height: f32) -> Vec<Tile> {
+    let metrics = if is_terminal() { &TERMINAL } else { &WINDOW };
+    layout_groups(metrics, &graph_groups(ctx), width, height)
+}
+
+pub fn bars(ctx: Ctx) -> View {
     let fit = move || {
         let row = if is_terminal() { CELL_H } else { 20.0 };
         ((ctx.map_h.get() - 2.0 * row) / row).max(1.0) as usize
     };
     let groups = move || {
-        let n = fit();
-        read(ctx.snap, Vec::new(), |s| {
-            s.list.as_ref().map_or_else(Vec::new, |l| {
-                let mut g: Vec<GraphGroupView> = l.graph.clone();
-                g.sort_by_key(|g| std::cmp::Reverse(g.weight));
-                g.truncate(n);
-                g
-            })
-        })
+        let mut g = graph_groups(ctx);
+        g.sort_by_key(|g| std::cmp::Reverse(g.weight));
+        g.truncate(fit());
+        g
     };
     view()
         .h(move || px(ctx.map_h.get()))
@@ -294,15 +313,11 @@ fn bars(ctx: Ctx) -> View {
                                         .h_full()
                                         .rounded(px(5.0))
                                         .w(move || {
-                                            let top = read(ctx.snap, 0, |s| {
-                                                s.list.as_ref().map_or(0, |l| {
-                                                    l.graph
-                                                        .iter()
-                                                        .map(|g| g.weight)
-                                                        .max()
-                                                        .unwrap_or(0)
-                                                })
-                                            });
+                                            let top = graph_groups(ctx)
+                                                .iter()
+                                                .map(|g| g.weight)
+                                                .max()
+                                                .unwrap_or(0);
                                             relative(fraction(g.get().weight, top))
                                         })
                                         .bg(move || rgb(ctx.pal().safety(g.get().safety))),

@@ -474,7 +474,8 @@ pub fn App() -> impl IntoElement {
             last_layout.with(|t| *t = Instant::now());
             layout_due.with(|d| *d = false);
         } else {
-            let on_list = super::list::is_list(next.screen);
+            let on_list =
+                super::list::is_list(next.screen) || next.docker.is_some() || next.browse.is_some();
             ctx.snap.set(Some(next));
             if on_list {
                 // equal boxes notify nobody, so a quiet snapshot redraws nothing
@@ -500,6 +501,14 @@ pub fn App() -> impl IntoElement {
             .child(when(
                 move || read(ctx.snap, false, |s| super::list::is_list(s.screen)),
                 move || super::list::list_page(ctx),
+            ))
+            .child(when(
+                move || read(ctx.snap, false, |s| s.browse.is_some()),
+                move || super::browse::page(ctx),
+            ))
+            .child(when(
+                move || read(ctx.snap, false, |s| s.docker.is_some()),
+                move || super::docker::page(ctx),
             ))
             .child(when(
                 move || read(ctx.snap, false, |s| s.screen == "time_machine"),
