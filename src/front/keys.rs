@@ -89,6 +89,13 @@ fn go_to(ctx: Ctx, to: usize) {
         return;
     }
     ctx.cursor.set(to);
+    if screen(ctx) == "time_machine" {
+        // the band is stop 0 and sits above the list
+        let row = to.saturating_sub(super::timemachine::offset(ctx));
+        ctx.list
+            .scroll_to_index(row as u32, percentage(0.5), px(0.0), false);
+        return;
+    }
     if screen(ctx) == "explorer" {
         let row = ctx
             .rows
@@ -315,6 +322,22 @@ fn bind_repeat(ctx: Ctx, keystroke: &'static str, f: impl Fn() + 'static) {
     });
 }
 
+/// [`bind_both`] that also fires again while the key is held.
+fn bind_repeat_both(
+    ctx: Ctx,
+    keystroke: &'static str,
+    page: impl Fn() + 'static,
+    dialog: impl Fn() + 'static,
+) {
+    let options = KeyOptions {
+        repeat: true,
+        ..KeyOptions::default()
+    };
+    on_key_with(keystroke, options, move |_| {
+        if dialogs::open(ctx) { dialog() } else { page() }
+    });
+}
+
 /// A key with one meaning on the page and another in a dialog: nsh keeps one
 /// binding per keystroke, so the choice is made here.
 fn bind_both(
@@ -352,6 +375,9 @@ fn cursor_row_id(ctx: Ctx) -> Option<String> {
 }
 
 pub fn bind_all(ctx: Ctx) {
+    // J/K scroll the details pane of the page shown
+    bind_repeat(ctx, "shift+j", move || scroll_details(ctx, 2.0));
+    bind_repeat(ctx, "shift+k", move || scroll_details(ctx, -2.0));
     // `q` quits whatever is open: the session warns or waits when it must.
     bind_both(ctx, "q", request_quit, request_quit);
     bind_both(
@@ -436,23 +462,55 @@ pub fn bind_all(ctx: Ctx) {
     for key in ["d", "mod+d"] {
         bind(ctx, key, || send(Command::OpenReview));
     }
+    // In a review the same keys scroll its body, so the last command can be
+    // reached (the review cannot be confirmed before it was drawn).
     for key in ["j", "down"] {
-        bind_repeat(ctx, key, move || step(ctx, 1));
+        bind_repeat_both(
+            ctx,
+            key,
+            move || step(ctx, 1),
+            move || scroll_review(ctx, 1.0),
+        );
     }
     for key in ["k", "up"] {
-        bind_repeat(ctx, key, move || step(ctx, -1));
+        bind_repeat_both(
+            ctx,
+            key,
+            move || step(ctx, -1),
+            move || scroll_review(ctx, -1.0),
+        );
     }
     for key in ["g", "home"] {
-        bind(ctx, key, move || go_to(ctx, 0));
+        bind_both(
+            ctx,
+            key,
+            move || go_to(ctx, 0),
+            move || scroll_review(ctx, -100_000.0),
+        );
     }
     for key in ["shift+g", "end"] {
-        bind(ctx, key, move || go_to(ctx, usize::MAX));
+        bind_both(
+            ctx,
+            key,
+            move || go_to(ctx, usize::MAX),
+            move || scroll_review(ctx, 100_000.0),
+        );
     }
     for key in ["pagedown", "ctrl+f", "ctrl+d"] {
-        bind_repeat(ctx, key, move || step(ctx, page_rows(ctx) as isize));
+        bind_repeat_both(
+            ctx,
+            key,
+            move || step(ctx, page_rows(ctx) as isize),
+            move || scroll_review(ctx, 8.0),
+        );
     }
     for key in ["pageup", "ctrl+b"] {
-        bind_repeat(ctx, key, move || step(ctx, -(page_rows(ctx) as isize)));
+        bind_repeat_both(
+            ctx,
+            key,
+            move || step(ctx, -(page_rows(ctx) as isize)),
+            move || scroll_review(ctx, -8.0),
+        );
     }
     // In a dialog Enter presses the lit button and the arrows move the light;
     // the lit button starts on the safe one, and Enter never gives the explicit
@@ -528,7 +586,10 @@ pub fn bind_all(ctx: Ctx) {
         }
     });
     bind(ctx, "i", move || ctx.details.update(|d| *d = !*d));
-    bind(ctx, "tab", move || ctx.menu_focus.update(|f| *f = !*f));
+    // the terminal host sends Tab as F24 (see `tui_input.rs`)
+    for key in ["tab", "f24"] {
+        bind(ctx, key, move || ctx.menu_focus.update(|f| *f = !*f));
+    }
     bind(ctx, "s", move || cycle_sort(ctx));
     bind(ctx, "t", move || {
         // treemap, hidden, bars

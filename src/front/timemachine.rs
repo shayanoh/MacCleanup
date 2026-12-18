@@ -26,9 +26,25 @@ fn row_at(ctx: Ctx, at: usize) -> Option<SnapRowView> {
     with_tm(ctx, None, |v| ordered(v).get(at).map(|r| (*r).clone()))
 }
 
-/// How many lines the keyboard moves through.
-pub fn len(ctx: Ctx) -> usize {
+/// The band is the keyboard's first stop (it marks every snapshot), pinned above the list.
+pub fn offset(ctx: Ctx) -> usize {
+    usize::from(with_tm(ctx, false, |v| v.count > 0))
+}
+
+/// How many lines the list holds.
+fn rows_len(ctx: Ctx) -> usize {
     with_tm(ctx, 0, |v| v.rows.len())
+}
+
+/// How many stops the keyboard moves through: the band, then the lines.
+pub fn len(ctx: Ctx) -> usize {
+    rows_len(ctx) + offset(ctx)
+}
+
+/// The line the keyboard is on (`None` on the band).
+fn cursor_row(ctx: Ctx) -> Option<SnapRowView> {
+    let at = ctx.cursor.get_untracked();
+    at.checked_sub(offset(ctx)).and_then(|i| row_at(ctx, i))
 }
 
 fn id_at(ctx: Ctx, at: usize) -> Option<String> {
@@ -44,7 +60,9 @@ fn toggle(id: String) {
 
 /// `space` on the line under the cursor.
 pub fn mark_cursor(ctx: Ctx) {
-    if let Some(r) = row_at(ctx, ctx.cursor.get_untracked())
+    if offset(ctx) == 1 && ctx.cursor.get_untracked() == 0 {
+        mark_all(ctx);
+    } else if let Some(r) = cursor_row(ctx)
         && r.markable
     {
         toggle(r.id);
@@ -62,8 +80,10 @@ pub fn measure(ctx: Ctx, all: bool) {
     let id = if all {
         None
     } else {
-        match row_at(ctx, ctx.cursor.get_untracked()) {
+        match cursor_row(ctx) {
             Some(r) if r.markable => Some(r.id),
+            // on the band `m` measures them all
+            None if offset(ctx) == 1 && ctx.cursor.get_untracked() == 0 => None,
             _ => return,
         }
     };
@@ -169,10 +189,20 @@ fn band(ctx: Ctx) -> View {
         .items_center()
         .h(gy(38.0, 1.0))
         .pl(gx(8.0, 0.0))
-        .bg(ctx.c(|p| p.raise))
+        .bg(move || {
+            if !ctx.menu_focus.get() && ctx.cursor.get() == 0 {
+                ctx.c(|p| p.hover)()
+            } else {
+                ctx.c(|p| p.raise)()
+            }
+        })
         .border_t(px(1.0))
         .border_t_color(ctx.c(|p| p.line_soft))
-        .child(checkbox(ctx, state, move || mark_all(ctx)))
+        .child(checkbox(ctx, state, move || {
+            ctx.menu_focus.set(false);
+            ctx.cursor.set(0);
+            mark_all(ctx)
+        }))
         .child(
             txt(ctx, || "TIME MACHINE".to_owned(), 12.5, |p| p.text)
                 .font_weight(FontWeight::SEMIBOLD),
@@ -218,7 +248,7 @@ fn line(ctx: Ctx, at: Position) -> View {
         .border_t(px(1.0))
         .border_t_color(ctx.c(|p| p.line_soft))
         .bg(move || {
-            if !ctx.menu_focus.get() && ctx.cursor.get() == at.index() {
+            if !ctx.menu_focus.get() && ctx.cursor.get() == at.index() + offset(ctx) {
                 ctx.c(|p| p.hover)()
             } else {
                 tint(0, 0)
@@ -226,11 +256,11 @@ fn line(ctx: Ctx, at: Position) -> View {
         })
         .on_press(move || {
             ctx.menu_focus.set(false);
-            ctx.cursor.set(at.index());
+            ctx.cursor.set(at.index() + offset(ctx));
         })
         .child(checkbox(ctx, state, move || {
             ctx.menu_focus.set(false);
-            ctx.cursor.set(at.index());
+            ctx.cursor.set(at.index() + offset(ctx));
             if let Some(id) = id_at(ctx, at.index()) {
                 toggle(id);
             }
@@ -306,7 +336,7 @@ pub fn page(ctx: Ctx) -> View {
             move || band(ctx),
         ))
         .child(
-            list(move || len(ctx), move |at| line(ctx, at))
+            list(move || rows_len(ctx), move |at| line(ctx, at))
                 .keys(move || {
                     read(ctx.snap, Vec::new(), |s| {
                         s.time_machine.as_ref().map_or_else(Vec::new, |v| {

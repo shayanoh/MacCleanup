@@ -53,7 +53,14 @@ fn nav_item(
         .px(gx(10.0, 1.0))
         .rounded(px(if is_terminal() { 0.0 } else { 8.0 }))
         .bg(move || {
-            if active() {
+            if is_terminal() {
+                // one highlight: the cursor while the menu has the keys, else the open page
+                if under_cursor() || (!ctx.menu_focus.get() && active()) {
+                    ctx.a(|p| p.accent, ctx.pal().accent_soft_alpha)()
+                } else {
+                    tint(0, 0)
+                }
+            } else if active() {
                 ctx.a(|p| p.accent, ctx.pal().accent_soft_alpha)()
             } else if under_cursor() {
                 ctx.c(|p| p.hover)()
@@ -402,6 +409,14 @@ pub fn App() -> impl IntoElement {
         confetti: signal(Vec::new()),
         clock: signal(0),
         grow: signal(0.0),
+        detail_scroll: element_ref(),
+        detail_y: signal(0.0),
+        detail_view_h: signal(0.0),
+        detail_content_h: signal(0.0),
+        review_scroll: element_ref(),
+        review_y: signal(0.0),
+        review_view_h: signal(0.0),
+        review_content_h: signal(0.0),
     };
     if !is_terminal() {
         super::fonts::register();

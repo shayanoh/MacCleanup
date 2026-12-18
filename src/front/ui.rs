@@ -68,6 +68,16 @@ pub struct Ctx {
     pub clock: Signal<u64>,
     /// How far the open dialog has grown in, 0..=1 (the terminal's grow-in; 1 with no dialog or no animation).
     pub grow: Signal<f32>,
+    /// The details pane's scroll view, where it is (points) and how big its viewport and content are.
+    pub detail_scroll: ElementRef,
+    pub detail_y: Signal<f32>,
+    pub detail_view_h: Signal<f32>,
+    pub detail_content_h: Signal<f32>,
+    /// The review dialog's scrolling body: the same four things.
+    pub review_scroll: ElementRef,
+    pub review_y: Signal<f32>,
+    pub review_view_h: Signal<f32>,
+    pub review_content_h: Signal<f32>,
 }
 
 impl Ctx {
@@ -171,6 +181,7 @@ pub fn btn_dyn(
         .h(gy(32.0, 1.0))
         .px(gx(14.0, 1.0))
         .items_center()
+        .justify_center()
         .rounded(px(if is_terminal() { 0.0 } else { 9.0 }))
         .border_1()
         .border_color(ctx.c(|p| p.line))
@@ -320,4 +331,198 @@ pub fn warnings(ctx: Ctx, denied: impl Fn() -> usize + Copy + 'static) -> View {
             move || read(ctx.snap, false, |s| s.status.root_note.is_some()),
             move || bar(Box::new(move || read(ctx.snap, String::new(), |s| s.status.root_note.clone().unwrap_or_default()))),
         ))
+}
+
+/// `.tabs`: the tab strip. A window draws the web page's bar (a line under the
+/// whole strip, the active tab underlined in the accent colour); a terminal a
+/// row of boxes.
+pub fn tab_strip(ctx: Ctx, children: impl IntoElement) -> View {
+    let strip = view().flex_row().pb(gy(10.0, 0.0));
+    if is_terminal() {
+        strip.gap(gx(8.0, 1.0)).child(children)
+    } else {
+        strip.gap(px(6.0)).child(
+            view()
+                .flex_row()
+                .flex_1()
+                .gap(px(6.0))
+                .border_b(px(1.0))
+                .border_b_color(ctx.c(|p| p.line))
+                .child(children),
+        )
+    }
+}
+
+/// One tab: its title, a muted line of figures and, in the marked colour, what
+/// is marked in it.
+pub fn tab_cell(
+    ctx: Ctx,
+    on: impl Fn() -> bool + Copy + 'static,
+    title: impl Fn() -> String + 'static,
+    figures: impl Fn() -> String + 'static,
+    marked: impl Fn() -> String + 'static,
+    press: impl Fn() + 'static,
+) -> View {
+    if is_terminal() {
+        return view()
+            .flex_1()
+            .px(gx(12.0, 1.0))
+            .py(gy(8.0, 0.0))
+            .border_1()
+            .border_color(move || {
+                if on() {
+                    ctx.c(|p| p.accent)()
+                } else {
+                    ctx.c(|p| p.line_soft)()
+                }
+            })
+            .bg(move || {
+                if on() {
+                    ctx.a(|p| p.accent, ctx.pal().accent_soft_alpha)()
+                } else {
+                    ctx.c(|p| p.panel)()
+                }
+            })
+            .on_press(press)
+            .child(txt(ctx, title, 13.5, |p| p.text).font_weight(FontWeight::SEMIBOLD))
+            .child(txt(
+                ctx,
+                move || {
+                    let m = marked();
+                    format!("{}{m}", figures())
+                },
+                12.0,
+                |p| p.muted,
+            ));
+    }
+    view()
+        .flex_row()
+        .items_baseline()
+        .gap(px(8.0))
+        .px(px(12.0))
+        .pt(px(7.0))
+        .pb(px(9.0))
+        .border_b(px(3.0))
+        .border_b_color(move || {
+            if on() {
+                ctx.c(|p| p.accent)()
+            } else {
+                tint(0, 0)
+            }
+        })
+        .on_press(press)
+        .child(
+            display(txt(ctx, title, 15.0, |p| p.muted))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || {
+                    if on() {
+                        ctx.c(|p| p.text)()
+                    } else {
+                        ctx.c(|p| p.muted)()
+                    }
+                }),
+        )
+        .child(txt(ctx, figures, 12.0, |p| p.muted))
+        .child(txt(ctx, marked, 12.0, |p| p.marked).font_weight(FontWeight::SEMIBOLD))
+}
+
+/// How far the details pane can scroll (points), 0 when everything fits.
+pub fn detail_room(ctx: Ctx) -> f32 {
+    (ctx.detail_content_h.get_untracked() - ctx.detail_view_h.get_untracked()).max(0.0)
+}
+
+/// `J`/`K` on a page with a details pane: scrolls it by `lines` text lines.
+pub fn scroll_details(ctx: Ctx, lines: f32) {
+    let y = (ctx.detail_y.get_untracked() + lines * 16.0).clamp(0.0, detail_room(ctx));
+    ctx.detail_y.set(y);
+    ctx.detail_scroll.scroll_to(point(px(0.0), px(y)), true);
+}
+
+/// A details pane that scrolls: `body` is its column (it gets the pane's
+/// padding), `subject` changes when another thing is shown (back to the top).
+/// A terminal shows `…` at the foot while there is more below (`J`/`K` scroll).
+pub fn scroll_pane(ctx: Ctx, subject: impl Fn() -> String + 'static, body: View) -> View {
+    // back to the top when another thing is shown (not on every snapshot)
+    let last = std::cell::RefCell::new(String::new());
+    effect(move || {
+        let now = subject();
+        if *last.borrow() != now {
+            *last.borrow_mut() = now;
+            ctx.detail_y.set(0.0);
+            ctx.detail_scroll.scroll_to(point(px(0.0), px(0.0)), false);
+        }
+    });
+    let more = move || {
+        ctx.detail_content_h.get() - ctx.detail_view_h.get() > 1.0
+            && ctx.detail_y.get() + 1.0 < ctx.detail_content_h.get() - ctx.detail_view_h.get()
+    };
+    view()
+        .w(gx(300.0, 38.0))
+        .bg(ctx.c(|p| p.side))
+        .border_l(px(1.0))
+        .border_l_color(ctx.c(|p| p.line_soft))
+        .child(
+            scroll()
+                .element_ref(&ctx.detail_scroll)
+                .flex_1()
+                .on_scroll(move |e: &ScrollEvent| {
+                    ctx.detail_y.set(e.offset.y.0);
+                    ctx.detail_view_h.set(e.size.height.0);
+                    ctx.detail_content_h.set(e.content_size.height.0);
+                })
+                .on_layout(move |b: &Bounds<Points>| {
+                    if ctx.detail_view_h.get_untracked() != b.size.height.0 {
+                        ctx.detail_view_h.set(b.size.height.0);
+                    }
+                })
+                .child(
+                    body.p(gx(20.0, 2.0))
+                        .pt(gy(64.0, 2.0))
+                        .gap(gy(10.0, 0.0))
+                        .on_layout(move |b: &Bounds<Points>| {
+                            if ctx.detail_content_h.get_untracked() != b.size.height.0 {
+                                ctx.detail_content_h.set(b.size.height.0);
+                            }
+                        }),
+                ),
+        )
+        .child(when(
+            move || is_terminal() && more(),
+            move || {
+                view()
+                    .absolute()
+                    .bottom(px(0.0))
+                    .left(px(0.0))
+                    .px(gx(20.0, 2.0))
+                    .bg(ctx.c(|p| p.side))
+                    .child(txt(
+                        ctx,
+                        || "\u{2026}  J/K scroll".to_owned(),
+                        12.0,
+                        |p| p.muted,
+                    ))
+            },
+        ))
+}
+
+/// How far the review's body can scroll (points).
+pub fn review_room(ctx: Ctx) -> f32 {
+    (ctx.review_content_h.get_untracked() - ctx.review_view_h.get_untracked()).max(0.0)
+}
+
+/// Has the review's body been scrolled to its end (or does it all fit)?
+pub fn review_at_end(ctx: Ctx) -> bool {
+    // not measured yet: nothing was drawn, so nothing was seen
+    ctx.review_view_h.get() > 0.0
+        && ctx.review_content_h.get() > 0.0
+        && (ctx.review_content_h.get() - ctx.review_view_h.get() < 1.0
+            || ctx.review_y.get() + 1.0 >= ctx.review_content_h.get() - ctx.review_view_h.get())
+}
+
+/// Scrolls the review's body by `lines` text lines (negative: up); `lines` of
+/// 1000 or -1000 go to the end or the start.
+pub fn scroll_review(ctx: Ctx, lines: f32) {
+    let y = (ctx.review_y.get_untracked() + lines * 16.0).clamp(0.0, review_room(ctx));
+    ctx.review_y.set(y);
+    ctx.review_scroll.scroll_to(point(px(0.0), px(y)), true);
 }

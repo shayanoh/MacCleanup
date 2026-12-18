@@ -187,6 +187,21 @@ fn activate(ctx: Ctx, row_key: String, row_id: String, is_dir: bool) {
     }
 }
 
+/// `.tile.marked`: stripes of the marked colour (38%) over the box, as the web
+/// page's `repeating-linear-gradient(135deg, .. 0 7px, transparent 7px 14px)`.
+fn hatch(marked: bool, color: u32) -> nsh_core::element::Style {
+    use nsh_core::{StyleKey, StyleValue};
+    if !marked {
+        return nsh_core::element::Style::default();
+    }
+    let css =
+        format!("repeating-linear-gradient(135deg, #{color:06x}61 0 7px, transparent 7px 14px)");
+    match StyleKey::BackgroundImage.parse_value(StyleValue::Str(&css)) {
+        Ok(value) => nsh_core::element::Style::default().with(StyleKey::BackgroundImage, value),
+        Err(_) => nsh_core::element::Style::default(),
+    }
+}
+
 fn ring(color: Rgba, spread: f32) -> BoxShadow {
     BoxShadow {
         spread: px(spread),
@@ -198,7 +213,9 @@ fn ring(color: Rgba, spread: f32) -> BoxShadow {
 
 /// Whether the pointer is on the row `key` (in the list or on the map).
 fn hovered(ctx: Ctx, key: &str) -> bool {
-    ctx.hover.with(|h| h.as_deref() == Some(key))
+    // a terminal's pointer stays where it was while the keys move the cursor:
+    // the old app had one highlight, the cursor's
+    !is_terminal() && ctx.hover.with(|h| h.as_deref() == Some(key))
 }
 
 /// One box of the map: `.tile` (depth 0) or `.kid` (depth 1).
@@ -256,12 +273,12 @@ fn window_tile(ctx: Ctx, t: ReadSignal<Tile>) -> View {
             };
             rgb(super::theme::mix(own, p.panel, pct))
         })
+        .inline_style(move || hatch(t.get().marked, ctx.pal().marked))
         .style_with(move |s| {
             let p = ctx.pal();
             let own = hue(&p);
             let shadows = if t.get().marked && !is_selected() {
-                // `.tile.marked`: the web page hatches the box; a ring says the same
-                vec![ring(rgb(p.marked), 3.0)]
+                Vec::new()
             } else if !is_selected() && hovered(ctx, &t.get().row_key) {
                 // `.tile:hover, .tile.hov`
                 vec![ring(rgb(p.accent), 2.0)]
@@ -760,6 +777,8 @@ fn table_row(ctx: Ctx, at: Position) -> View {
                 .w(gx(40.0, 5.0))
                 .items_center()
                 .justify_center()
+                // a click must not leave the terminal's focus highlight on it
+                .focusable(false)
                 .on_press(move || {
                     let Some(r) = row.get_untracked() else { return };
                     let shown = ctx.details.get_untracked()
@@ -772,7 +791,18 @@ fn table_row(ctx: Ctx, at: Position) -> View {
                     }
                 })
                 .child(if is_terminal() {
-                    view().child(txt(ctx, || "[i]".to_owned(), 13.5, |p| p.muted))
+                    view().child(txt(ctx, || "[i]".to_owned(), 13.5, |p| p.muted).text_color(
+                        move || {
+                            let on = ctx.details.get()
+                                && row.with(|r| {
+                                    r.as_ref().is_some_and(|r| {
+                                        ctx.sel.with(|s| s.as_deref() == Some(r.key.as_str()))
+                                    })
+                                });
+                            let p = ctx.pal();
+                            rgb(if on { p.accent } else { p.muted })
+                        },
+                    ))
                 } else {
                     icon(ctx, Icon::Info, 18.0, move |p| {
                         let on = ctx.details.get()
@@ -1126,5 +1156,18 @@ fn tile_view(ctx: Ctx, t: ReadSignal<Tile>) -> View {
         terminal_tile(ctx, t)
     } else {
         window_tile(ctx, t)
+    }
+}
+
+#[cfg(test)]
+mod hatch_tests {
+    use super::*;
+
+    #[test]
+    fn a_marked_box_gets_stripes_and_an_unmarked_one_none() {
+        let none = nsh_core::element::Style::default();
+        assert_eq!(hatch(false, 0xff7b7b), none);
+        // the CSS must parse: an invalid value would leave the style empty
+        assert_ne!(hatch(true, 0xff7b7b), none);
     }
 }

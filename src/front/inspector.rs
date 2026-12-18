@@ -59,14 +59,7 @@ pub fn inspector(ctx: Ctx) -> View {
     let guard = move || current(ctx).is_some_and(|r| r.safety == "guard");
     let hue =
         move |p: &super::theme::Palette| current(ctx).map_or(p.caution, |r| p.safety(r.safety));
-    view()
-        .w(gx(300.0, 38.0))
-        .p(gx(20.0, 2.0))
-        .pt(gy(64.0, 2.0))
-        .gap(gy(10.0, 0.0))
-        .bg(ctx.c(|p| p.side))
-        .border_l(px(1.0))
-        .border_l_color(ctx.c(|p| p.line_soft))
+    let body = view()
         .child(
             txt(ctx, move || get(|r| r.name.clone()), 22.0, |p| p.text)
                 .font_weight(FontWeight::SEMIBOLD),
@@ -166,5 +159,10 @@ pub fn inspector(ctx: Ctx) -> View {
                     id: r.id,
                 });
             }
-        })))
+        })));
+    scroll_pane(
+        ctx,
+        move || current(ctx).map(|r| r.key).unwrap_or_default(),
+        body,
+    )
 }

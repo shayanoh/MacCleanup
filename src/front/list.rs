@@ -404,71 +404,48 @@ fn progress(ctx: Ctx) -> View {
 }
 
 fn tabs(ctx: Ctx) -> View {
-    view()
-        .flex_row()
-        .gap(gx(8.0, 1.0))
-        .pb(gy(10.0, 0.0))
-        .child(each(
+    tab_strip(
+        ctx,
+        each(
             move || with_list(ctx, Vec::new(), |l| l.tabs.clone()),
             |t: &crate::bridge::TabView| t.key,
             move |t, _| {
                 let key = move || t.get().key;
-                let on = move || {
-                    read(ctx.snap, false, |s| {
-                        s.list.as_ref().is_some_and(|l| l.tab == Some(key()))
-                    })
-                };
-                view()
-                    .flex_1()
-                    .px(gx(12.0, 1.0))
-                    .py(gy(8.0, 0.0))
-                    .rounded(px(if is_terminal() { 0.0 } else { 10.0 }))
-                    .border_1()
-                    .border_color(move || {
-                        if on() {
-                            ctx.c(|p| p.accent)()
+                tab_cell(
+                    ctx,
+                    move || {
+                        read(ctx.snap, false, |s| {
+                            s.list.as_ref().is_some_and(|l| l.tab == Some(key()))
+                        })
+                    },
+                    move || t.get().title.to_owned(),
+                    move || {
+                        let t = t.get();
+                        format!(
+                            "{} {} \u{b7} {}",
+                            t.items,
+                            if t.items == 1 { "item" } else { "items" },
+                            human(t.disk)
+                        )
+                    },
+                    move || {
+                        let m = t.get().marked;
+                        if m > 0 {
+                            format!(" \u{b7} {m} marked")
                         } else {
-                            ctx.c(|p| p.line_soft)()
+                            String::new()
                         }
-                    })
-                    .bg(move || {
-                        if on() {
-                            ctx.a(|p| p.accent, ctx.pal().accent_soft_alpha)()
-                        } else {
-                            ctx.c(|p| p.panel)()
-                        }
-                    })
-                    .on_press(move || {
+                    },
+                    move || {
                         ctx.menu_focus.set(false);
                         send(Command::SetTab {
                             tab: key().to_owned(),
                         })
-                    })
-                    .child(
-                        txt(ctx, move || t.get().title.to_owned(), 13.5, |p| p.text)
-                            .font_weight(FontWeight::SEMIBOLD),
-                    )
-                    .child(txt(
-                        ctx,
-                        move || {
-                            let t = t.get();
-                            format!(
-                                "{} {} · {}{}",
-                                t.items,
-                                if t.items == 1 { "item" } else { "items" },
-                                human(t.disk),
-                                if t.marked > 0 {
-                                    format!(" · {} marked", t.marked)
-                                } else {
-                                    String::new()
-                                }
-                            )
-                        },
-                        12.0,
-                        |p| p.muted,
-                    ))
+                    },
+                )
             },
-        ))
+        ),
+    )
 }
 
 fn stat(ctx: Ctx, label: &'static str, value: impl Fn() -> String + 'static) -> View {
@@ -1173,14 +1150,7 @@ fn space_facts(ctx: Ctx) -> View {
 pub fn inspector(ctx: Ctx) -> View {
     let get = move |f: fn(&DetailView) -> String| detail(ctx).as_ref().map_or_else(String::new, f);
     let hue = move |p: &Palette| detail(ctx).map_or(p.caution, |d| p.safety(d.safety));
-    view()
-        .w(gx(300.0, 38.0))
-        .p(gx(20.0, 2.0))
-        .pt(gy(64.0, 2.0))
-        .gap(gy(10.0, 0.0))
-        .bg(ctx.c(|p| p.side))
-        .border_l(px(1.0))
-        .border_l_color(ctx.c(|p| p.line_soft))
+    let body = view()
         .child(
             txt(ctx, move || get(|d| d.name.clone()), 20.0, |p| p.text)
                 .font_weight(FontWeight::SEMIBOLD),
@@ -1334,7 +1304,12 @@ pub fn inspector(ctx: Ctx) -> View {
             if let Some(d) = detail(ctx) {
                 send(Command::ShowInExplorer { id: d.id });
             }
-        }))
+        }));
+    scroll_pane(
+        ctx,
+        move || detail(ctx).map(|d| d.name).unwrap_or_default(),
+        body,
+    )
 }
 
 // ---------- the page ----------

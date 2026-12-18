@@ -68,15 +68,36 @@ fn key(
         .flex_row()
         .items_center()
         .gap(px(6.0))
-        .child(
-            view()
-                .w(px(10.0))
-                .h(px(10.0))
-                .rounded(px(3.0))
-                .border_1()
-                .border_color(ctx.c(|p| p.line))
-                .bg(ctx.c(color)),
-        )
+        // a terminal draws a colored cell of text: a box this small would be a plain surface
+        .child(when(is_terminal, move || {
+            text(move || {
+                if color(&ctx.pal()) == ctx.pal().raise {
+                    "\u{25a1}"
+                } else {
+                    "\u{25a0}"
+                }
+            })
+            .text_color(move || {
+                let p = ctx.pal();
+                rgb(if color(&p) == p.raise {
+                    p.muted
+                } else {
+                    color(&p)
+                })
+            })
+        }))
+        .child(when(
+            || !is_terminal(),
+            move || {
+                view()
+                    .w(px(10.0))
+                    .h(px(10.0))
+                    .rounded(px(3.0))
+                    .border_1()
+                    .border_color(ctx.c(|p| p.line))
+                    .bg(ctx.c(color))
+            },
+        ))
         .child(txt(ctx, move || home_text(ctx, &words), 12.5, |p| p.muted))
 }
 
@@ -230,17 +251,13 @@ pub fn home(ctx: Ctx) -> View {
             |p| p.accent,
             |h| format!("{} {}", h.yours_label, human(h.yours)),
         ))
-        .child(key(
-            ctx,
-            |p| p.accent,
-            |h| {
-                if h.also > 0 {
-                    format!("of it also in snapshots {}", human(h.also))
-                } else {
-                    String::new()
-                }
-            },
-        ))
+        .child(key(ctx, also_color, |h| {
+            if h.also > 0 {
+                format!("of it also in snapshots {}", human(h.also))
+            } else {
+                String::new()
+            }
+        }))
         .child(key(
             ctx,
             |p| p.guard,

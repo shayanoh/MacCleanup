@@ -12,6 +12,14 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 - Progress shows where the old apps showed it: a spinner and a sweeping or filling bar beside the scan, list reads, Docker and Time Machine reads and the delete dialog, a spinner and file count on each folder being counted, a share bar on every Explorer row in the terminal, and "space is being released" on the finish dialog.
 - The release's `maccleanup-gui-…zip` holds the same `maccleanup` program built with the window (run it with `--gui`), plus `maccleanup-gui`, a tiny launcher kept for backwards compatibility that runs the `maccleanup` beside it with `--gui` and its other arguments. `cargo install maccleanup --features gui` installs it too.
 
+### Fixed
+
+- Terminal: only one row, menu item or tab is lit at a time (the mouse's last position no longer keeps a second highlight), and `[i]` no longer stays lit after a click.
+- Terminal: `Tab` only switches between the menu and the list; the Time Machine check-all band is the keyboard's first stop (`Space` marks every snapshot).
+- A review with more than twelve commands scrolls, and the commands can be run once the last one has been shown.
+- The details panes scroll (`J`/`K`, the wheel) on every page; the Home legend has colored swatches in the terminal.
+- Window: the Back and Unmark buttons centre their text, the Docker share bar sits under the name, the tabs look like a tab bar with their figures, and marked treemap boxes are hatched like the web page.
+
 ### Removed
 
 - The Tauri desktop app (`maccleanup-gui`), its web page and the old terminal drawing code. They stay in `reference/` and `gui-web/` on this branch only for comparison.

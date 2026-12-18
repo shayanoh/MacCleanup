@@ -462,14 +462,24 @@ fn footer(children: Vec<View>) -> View {
 
 fn review(ctx: Ctx) -> impl IntoElement {
     begin();
-    // The commands are all on show (they are never in a scrolling part), so
-    // the session is told once that the last one was drawn. With more than a
-    // dozen they would not all fit: they are not reported, and the review can
-    // only be cancelled.
+    // The body scrolls (j/k, PageUp/PageDown, g/G, the wheel). The session is
+    // told once that the last command was drawn: when the end of the body is
+    // in view, as the old app did (`review_end_drawn`); until then the review
+    // can only be cancelled or scrolled.
     effect(move || {
         let (n, shown) = rev(ctx, (0, true), |r| (r.commands.len(), r.commands_shown));
-        if n > 0 && n <= 12 && !shown && ctx.grow.get() >= 1.0 {
+        if n > 0 && !shown && ctx.grow.get() >= 1.0 && review_at_end(ctx) {
             send(Command::CommandsShown { dialog: id(ctx) });
+        }
+    });
+    // a new review starts at the top
+    let last = std::cell::Cell::new(None);
+    effect(move || {
+        let now = id(ctx);
+        if last.get() != Some(now) {
+            last.set(Some(now));
+            ctx.review_y.set(0.0);
+            ctx.review_scroll.scroll_to(point(px(0.0), px(0.0)), false);
         }
     });
     let is_review = move || kind(ctx) == "review";
@@ -566,7 +576,7 @@ fn review(ctx: Ctx) -> impl IntoElement {
                 },
             )
             .estimated_item_size(gy(28.0, 1.0))
-            .h(gy(180.0, 8.0)),
+            .h(gy(180.0, 6.0)),
         )
         .child(txt(
             ctx,
@@ -623,16 +633,28 @@ fn review(ctx: Ctx) -> impl IntoElement {
                     }))
             },
         ));
-    let body = view()
-        .child(recap)
-        .child(problems)
-        .child(items)
-        .child(commands);
+    let body = scroll()
+        .element_ref(&ctx.review_scroll)
+        .max_h(gy(380.0, 13.0))
+        .on_scroll(move |e: &ScrollEvent| {
+            ctx.review_y.set(e.offset.y.0);
+            ctx.review_view_h.set(e.size.height.0);
+            ctx.review_content_h.set(e.content_size.height.0);
+        })
+        .child(
+            view()
+                .gap(gy(10.0, 0.0))
+                .on_layout(move |b: &Bounds<Points>| ctx.review_content_h.set(b.size.height.0))
+                .child(recap)
+                .child(problems)
+                .child(items)
+                .child(commands),
+        );
     let hint = move || {
         if blocked() {
             "Cancel, then mark what it needs"
         } else if unseen() {
-            "Too many commands to show here: cancel"
+            "Scroll to the end (j/k, PageDown) to run"
         } else {
             ""
         }
@@ -653,7 +675,7 @@ fn review(ctx: Ctx) -> impl IntoElement {
                 "This erases everything listed right away. It cannot be undone.".into()
             }
         },
-        Some(body),
+        Some(view().child(body)),
         footer(vec![
             hint_view(ctx, move || hint().to_owned()),
             // only a review that holds a command with a force form shows it

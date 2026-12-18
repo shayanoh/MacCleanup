@@ -345,67 +345,44 @@ fn strip(ctx: Ctx) -> View {
 }
 
 fn tabs(ctx: Ctx) -> View {
-    view()
-        .flex_row()
-        .gap(gx(8.0, 1.0))
-        .pb(gy(10.0, 0.0))
-        .child(each(
+    tab_strip(
+        ctx,
+        each(
             move || with_d(ctx, Vec::new(), |d| d.tabs.clone()),
             |t: &crate::bridge::DockerTabView| t.key,
             move |t, _| {
                 let key = move || t.get().key;
-                let on = move || with_d(ctx, false, |d| d.tab == key());
-                view()
-                    .flex_1()
-                    .px(gx(12.0, 1.0))
-                    .py(gy(8.0, 0.0))
-                    .rounded(px(if is_terminal() { 0.0 } else { 10.0 }))
-                    .border_1()
-                    .border_color(move || {
-                        if on() {
-                            ctx.c(|p| p.accent)()
+                tab_cell(
+                    ctx,
+                    move || with_d(ctx, false, |d| d.tab == key()),
+                    move || t.get().title.to_owned(),
+                    move || {
+                        let t = t.get();
+                        format!(
+                            "{} {} \u{b7} {}",
+                            t.items,
+                            if t.items == 1 { "item" } else { "items" },
+                            human(t.size)
+                        )
+                    },
+                    move || {
+                        let m = t.get().marked;
+                        if m > 0 {
+                            format!(" {m} marked")
                         } else {
-                            ctx.c(|p| p.line_soft)()
+                            String::new()
                         }
-                    })
-                    .bg(move || {
-                        if on() {
-                            ctx.a(|p| p.accent, ctx.pal().accent_soft_alpha)()
-                        } else {
-                            ctx.c(|p| p.panel)()
-                        }
-                    })
-                    .on_press(move || {
+                    },
+                    move || {
                         ctx.menu_focus.set(false);
                         send(Command::SetTab {
                             tab: key().to_owned(),
                         })
-                    })
-                    .child(
-                        txt(ctx, move || t.get().title.to_owned(), 13.5, |p| p.text)
-                            .font_weight(FontWeight::SEMIBOLD),
-                    )
-                    .child(txt(
-                        ctx,
-                        move || {
-                            let t = t.get();
-                            let marked = if t.marked > 0 {
-                                format!(" \u{b7} {} marked", t.marked)
-                            } else {
-                                String::new()
-                            };
-                            format!(
-                                "{} {} \u{b7} {}{marked}",
-                                t.items,
-                                if t.items == 1 { "item" } else { "items" },
-                                human(t.size)
-                            )
-                        },
-                        12.0,
-                        |p| p.muted,
-                    ))
+                    },
+                )
             },
-        ))
+        ),
+    )
 }
 
 fn stat(ctx: Ctx, label: &'static str, value: impl Fn() -> String + 'static) -> View {
@@ -695,8 +672,43 @@ fn row(ctx: Ctx, at: Position) -> View {
         }))
 }
 
-/// The name part of a line: indent, fold button, dot, icon, name, tags.
+/// The name part of a line: the name row and, in a window, its share of the
+/// tab as a bar the length of the name column under it (the web page's `.share`).
 fn line_name(ctx: Ctx, e: nsh_core::element::Memo<Option<Entry>>) -> View {
+    let share = move || {
+        e.with(|e| match e {
+            Some(Entry::Line(l)) => l.share,
+            _ => None,
+        })
+    };
+    let hue = move |p: &super::theme::Palette| {
+        p.safety(e.with(|e| match e {
+            Some(Entry::Line(l)) => l.safety,
+            _ => "caution",
+        }))
+    };
+    view().child(line_top(ctx, e)).child(when(
+        move || !is_terminal() && share().is_some(),
+        move || {
+            view()
+                .h(px(3.0))
+                .mt(px(5.0))
+                .rounded(px(3.0))
+                .bg(ctx.c(|p| p.line_soft))
+                .overflow_hidden()
+                .child(
+                    view()
+                        .h_full()
+                        .rounded(px(3.0))
+                        .w(move || relative(share().unwrap_or(0.0).clamp(0.0, 1.0) as f32))
+                        .bg(move || rgb(hue(&ctx.pal()))),
+                )
+        },
+    ))
+}
+
+/// The top row of a line: indent, fold button, dot, icon, name, tags.
+fn line_top(ctx: Ctx, e: nsh_core::element::Memo<Option<Entry>>) -> View {
     let l = move |f: &dyn Fn(&DockerLineView) -> String| {
         e.with(|e| match e {
             Some(Entry::Line(l)) => f(l),
@@ -774,7 +786,9 @@ fn line_name(ctx: Ctx, e: nsh_core::element::Memo<Option<Entry>>) -> View {
         }))
         // its part of the tab, as the old pages' share bar showed
         .child(when(
-            move || e.with(|e| matches!(e, Some(Entry::Line(l)) if l.share.is_some())),
+            move || {
+                is_terminal() && e.with(|e| matches!(e, Some(Entry::Line(l)) if l.share.is_some()))
+            },
             move || {
                 super::progress::bar(ctx, 6, move || {
                     e.with(|e| match e {
@@ -805,14 +819,7 @@ pub fn shown(ctx: Ctx) -> bool {
 fn inspector(ctx: Ctx) -> View {
     let get =
         move |f: fn(&DockerDetailView) -> String| detail(ctx).as_ref().map_or_else(String::new, f);
-    view()
-        .w(gx(300.0, 38.0))
-        .p(gx(20.0, 2.0))
-        .pt(gy(64.0, 2.0))
-        .gap(gy(10.0, 0.0))
-        .bg(ctx.c(|p| p.side))
-        .border_l(px(1.0))
-        .border_l_color(ctx.c(|p| p.line_soft))
+    let body = view()
         .child(
             txt(ctx, move || get(|d| d.title.clone()), 20.0, |p| p.text)
                 .font_weight(FontWeight::SEMIBOLD),
@@ -906,7 +913,12 @@ fn inspector(ctx: Ctx) -> View {
                     }
                 })
             },
-        ))
+        ));
+    scroll_pane(
+        ctx,
+        move || detail(ctx).map(|d| d.title).unwrap_or_default(),
+        body,
+    )
 }
 
 // ---------- the page ----------

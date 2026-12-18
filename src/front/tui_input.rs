@@ -84,8 +84,12 @@ fn key_name(code: &event::KeyCode) -> String {
         K::Char(c) => c.to_string(),
         K::Enter => "Enter".into(),
         K::Esc => "Escape".into(),
-        // Shift+Tab, which the terminal has a code of its own for.
-        K::Tab | K::BackTab => "Tab".into(),
+        // Tab is the app's own (menu or list), as it was in the old terminal app.
+        // Under the name Tab nsh would also move its focus to the next control, and
+        // the next Space would press that control instead of marking the row; so it
+        // is sent as a key of its own, which `keys.rs` binds. (Shift+Tab, which the
+        // terminal has a code of its own for, is the same.)
+        K::Tab | K::BackTab => "F24".into(),
         K::Backspace => "Backspace".into(),
         K::Delete => "Delete".into(),
         K::Insert => "Insert".into(),
