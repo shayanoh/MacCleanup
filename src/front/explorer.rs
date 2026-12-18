@@ -9,7 +9,7 @@ use super::session::send;
 use super::theme::Palette;
 use super::treemap::{Rect, TERMINAL, Tile, WINDOW, label_for, layout};
 use super::ui::*;
-use crate::bridge::{Command, RowView, SortKey};
+use crate::bridge::{Command, MarkView, RowView, SortKey};
 
 /// The terminal's own motion between two sets of boxes. nsh animates frames
 /// but sizes a text box by its content, so the boxes are tweened here: the
@@ -233,7 +233,10 @@ fn window_tile(ctx: Ctx, t: ReadSignal<Tile>) -> View {
         .style_with(move |s| {
             let p = ctx.pal();
             let own = hue(&p);
-            let shadows = if !is_selected() && hovered(ctx, &t.get().row_key) {
+            let shadows = if t.get().marked && !is_selected() {
+                // `.tile.marked`: the web page hatches the box; a ring says the same
+                vec![ring(rgb(p.marked), 3.0)]
+            } else if !is_selected() && hovered(ctx, &t.get().row_key) {
                 // `.tile:hover, .tile.hov`
                 vec![ring(rgb(p.accent), 2.0)]
             } else if is_selected() {
@@ -464,7 +467,75 @@ fn table_row(ctx: Ctx, at: Position) -> View {
             let Some(r) = row.get_untracked() else { return };
             activate(ctx, r.key, r.id, r.is_dir);
         })
-        .child(view().w(gx(34.0, 3.0)))
+        .child({
+            // The checkbox: marks the row (the session decides whether it may be
+            // marked: a protected row cannot, one inside a marked folder goes with it).
+            let state = move || row.with(|r| r.as_ref().map(|r| (r.mark, r.safety == "guard")));
+            let can = move || state().is_some_and(|(m, guard)| !guard && m != MarkView::Covered);
+            view()
+                .w(gx(34.0, 4.0))
+                .items_center()
+                .justify_center()
+                .on_press(move || {
+                    if let Some(r) = row.get_untracked().filter(|_| can()) {
+                        send(Command::ToggleMark {
+                            page: "explorer".into(),
+                            id: r.id,
+                        });
+                    }
+                })
+                .child(if is_terminal() {
+                    view().child(
+                        text(move || match state() {
+                            Some((MarkView::Marked, _)) => "[x]",
+                            Some((MarkView::Covered, _)) => "[-]",
+                            Some((_, true)) => "   ",
+                            _ => "[ ]",
+                        })
+                        .text_color(move || {
+                            if matches!(state(), Some((MarkView::Marked, _))) {
+                                ctx.c(|p| p.marked)()
+                            } else {
+                                ctx.c(|p| p.muted)()
+                            }
+                        }),
+                    )
+                } else {
+                    view()
+                        .w(px(18.0))
+                        .h(px(18.0))
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.0))
+                        .border(px(1.5))
+                        .border_color(move || {
+                            if matches!(state(), Some((MarkView::Marked, _))) {
+                                ctx.c(|p| p.marked)()
+                            } else {
+                                ctx.c(|p| p.faint)()
+                            }
+                        })
+                        .bg(move || {
+                            if matches!(state(), Some((MarkView::Marked, _))) {
+                                ctx.c(|p| p.marked)()
+                            } else {
+                                tint(0, 0)
+                            }
+                        })
+                        .style_when(move || !can(), |s| s.opacity(0.3))
+                        .child(
+                            text(move || {
+                                if matches!(state(), Some((MarkView::Marked, _))) {
+                                    "✓"
+                                } else {
+                                    ""
+                                }
+                            })
+                            .text_size(px(11.0))
+                            .text_color(rgb(0xffffff)),
+                        )
+                })
+        })
         .child(
             view()
                 .flex_1()

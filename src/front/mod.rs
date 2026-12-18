@@ -3,9 +3,11 @@
 //! session core (`crate::session`, `crate::bridge`) knows nothing of it.
 
 mod app;
+mod dialogs;
 mod explorer;
 #[cfg(feature = "gui")]
 mod gui;
+mod held;
 mod home;
 mod keys;
 mod quit;

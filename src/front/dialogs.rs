@@ -1,0 +1,1065 @@
+//! The tray and every dialog, from `gui-web/src/Tray.svelte` and
+//! `Dialog.svelte`. A dialog is a view model the session builds (`bridge`);
+//! this only draws it and sends back what was pressed. The session decides
+//! what may be confirmed: a dialog that needs an explicit yes answers
+//! `Outcome::AskNative`, and only a second, deliberate yes (a click on "Yes", or
+//! the `y` key) reaches `confirm_native`. Enter never gives it.
+
+use nsh_core::prelude::*;
+
+use super::session::{ask, confirm_native, send};
+use super::ui::*;
+use crate::bridge::{Command, DialogBody, NativePrompt, Outcome, ReviewView};
+
+// ---------------------------------------------------------------- reading
+
+/// Something out of the dialog showing, or `default` when another kind shows.
+fn dlg<T: Clone>(ctx: Ctx, default: T, f: impl Fn(&DialogBody) -> Option<T>) -> T {
+    ctx.snap
+        .with(|s| {
+            s.as_ref()
+                .and_then(|s| s.dialog.as_ref())
+                .and_then(|d| f(&d.body))
+        })
+        .unwrap_or(default)
+}
+
+fn rev<T: Clone>(ctx: Ctx, default: T, f: impl Fn(&ReviewView) -> T) -> T {
+    dlg(ctx, default, |b| match b {
+        DialogBody::Review(r) | DialogBody::Irreversible(r) => Some(f(r)),
+        _ => None,
+    })
+}
+
+pub fn kind(ctx: Ctx) -> &'static str {
+    dlg(ctx, "", |b| {
+        Some(match b {
+            DialogBody::Review(_) => "review",
+            DialogBody::Irreversible(_) => "irreversible",
+            DialogBody::ConfirmForever { .. } => "confirm_forever",
+            DialogBody::Deleting { .. } => "deleting",
+            DialogBody::Finish { .. } => "finish",
+            DialogBody::Notice { .. } => "notice",
+            DialogBody::Manual { .. } => "manual",
+            DialogBody::QuitWarning { .. } => "quit_warning",
+        })
+    })
+}
+
+/// A dialog, or a question waiting for its yes, is open: the keys belong to it.
+pub fn open(ctx: Ctx) -> bool {
+    ctx.asking.with(Option::is_some) || !kind(ctx).is_empty()
+}
+
+fn id(ctx: Ctx) -> u64 {
+    read(ctx.snap, 0, |s| s.dialog.as_ref().map_or(0, |d| d.id))
+}
+
+fn count(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+// ---------------------------------------------------------------- actions
+
+/// Confirm the dialog. `explicit` is the user's own deliberate yes (the `y`
+/// key); a click goes through the question first, and Enter never confirms
+/// what needs a yes.
+pub fn confirm(ctx: Ctx, explicit: bool) {
+    match ask(Command::Confirm { dialog: id(ctx) }) {
+        Some(Outcome::AskNative(prompt)) if explicit => confirm_native(&prompt),
+        Some(Outcome::AskNative(prompt)) => ctx.asking.set(Some(prompt)),
+        _ => {}
+    }
+}
+
+/// The answer to an open question.
+pub fn answer(ctx: Ctx, yes: bool) {
+    if let Some(prompt) = ctx.asking.get_untracked() {
+        ctx.asking.set(None);
+        if yes {
+            confirm_native(&prompt);
+        }
+    }
+}
+
+/// Escape: the question first, then the dialog (a running command is cancelled).
+pub fn cancel(ctx: Ctx) {
+    if ctx.asking.with(Option::is_some) {
+        ctx.asking.set(None);
+    } else if !kind(ctx).is_empty() {
+        send(Command::Cancel);
+    }
+}
+
+pub fn to_irreversible(ctx: Ctx) {
+    if kind(ctx) == "review" {
+        send(Command::ToIrreversible { dialog: id(ctx) });
+    }
+}
+
+pub fn toggle_force(ctx: Ctx) {
+    if kind(ctx) == "review" {
+        send(Command::ToggleForce);
+    }
+}
+
+// ---------------------------------------------------------------- pieces
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    Plain,
+    Primary,
+    Danger,
+}
+
+fn button(
+    ctx: Ctx,
+    label: impl Fn() -> String + 'static,
+    look: impl Fn() -> Look + Copy + 'static,
+    enabled: impl Fn() -> bool + Copy + 'static,
+    on_press: impl Fn() + 'static,
+) -> View {
+    view()
+        .h(gy(32.0, 1.0))
+        .px(gx(14.0, 1.0))
+        .items_center()
+        .justify_center()
+        .rounded(px(if is_terminal() { 0.0 } else { 9.0 }))
+        .border_1()
+        .border_color(move || match look() {
+            Look::Plain => ctx.c(|p| p.line)(),
+            Look::Primary => tint(0, 0),
+            Look::Danger => ctx.a(|p| p.marked, 128)(),
+        })
+        .bg(move || match look() {
+            Look::Plain => ctx.c(|p| p.raise)(),
+            Look::Primary => ctx.c(|p| p.accent)(),
+            Look::Danger => tint(0, 0),
+        })
+        .style_when(move || !enabled(), |s| s.opacity(0.45))
+        .on_press(move || {
+            if enabled() {
+                on_press();
+            }
+        })
+        .child(
+            text(label)
+                .text_size(font(13.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || match look() {
+                    Look::Plain => ctx.c(|p| p.text)(),
+                    Look::Primary => ctx.c(|p| p.accent_ink)(),
+                    Look::Danger => ctx.c(|p| p.marked)(),
+                }),
+        )
+}
+
+fn always() -> bool {
+    true
+}
+
+/// `.cmdbox`: a command line in the page's monospace.
+fn code_box(ctx: Ctx, line: impl Fn() -> String + 'static) -> View {
+    view()
+        .px(gx(12.0, 1.0))
+        .py(gy(8.0, 0.0))
+        .rounded(px(if is_terminal() { 0.0 } else { 8.0 }))
+        .bg(ctx.c(|p| p.bg))
+        .border_1()
+        .border_color(ctx.c(|p| p.line_soft))
+        .child(txt(ctx, line, 12.5, |p| p.text).font_family("ui-monospace"))
+}
+
+fn recap_cell(
+    ctx: Ctx,
+    big: impl Fn() -> String + 'static,
+    small: &'static str,
+    gain: bool,
+) -> View {
+    view()
+        .gap(px(1.0))
+        .child(
+            text(big)
+                .text_size(font(20.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || {
+                    if gain {
+                        ctx.c(|p| p.safe)()
+                    } else {
+                        ctx.c(|p| p.text)()
+                    }
+                }),
+        )
+        .child(txt(ctx, move || small.to_owned(), 12.0, |p| p.muted))
+}
+
+fn warn_line(ctx: Ctx, line: impl Fn() -> String + 'static) -> Text {
+    txt(ctx, line, 13.0, |p| p.caution)
+}
+
+/// The scrim and the sheet: a header, a body, a footer.
+fn sheet(
+    ctx: Ctx,
+    title: impl Fn() -> String + 'static,
+    sub: impl Fn() -> String + 'static,
+    body: Option<View>,
+    footer: View,
+) -> impl IntoElement {
+    let mut card = view()
+        .w(gx(560.0, 76.0))
+        .rounded(px(if is_terminal() { 0.0 } else { 16.0 }))
+        .bg(ctx.c(|p| p.panel))
+        .border_1()
+        .border_color(ctx.c(|p| p.line))
+        .overflow_hidden()
+        .child(
+            view()
+                .px(gx(20.0, 2.0))
+                .pt(gy(18.0, 1.0))
+                .pb(gy(10.0, 0.0))
+                .gap(px(4.0))
+                .child(txt(ctx, title, 22.0, |p| p.text).font_weight(FontWeight::SEMIBOLD))
+                .child(txt(ctx, sub, 13.5, |p| p.muted)),
+        );
+    if let Some(body) = body {
+        card = card.child(body.px(gx(20.0, 2.0)).py(gy(8.0, 0.0)).gap(gy(10.0, 0.0)));
+    }
+    // nsh's own dialog: a layer over the window (a framed box over a faded
+    // screen in a terminal). It never takes the focus (Enter must not press its
+    // first button) and Escape or a press outside go to the session, which
+    // decides what a cancel means.
+    nsh_base::dialog()
+        .animation(ModalAnimation::Fade)
+        .auto_focus(false)
+        .close_on_escape(false)
+        .close_on_backdrop_press(false)
+        .on_cancel(move || cancel(ctx))
+        .w_full()
+        .h_full()
+        .items_center()
+        .justify_center()
+        .bg(tint(0x020510, 170))
+        .child(
+            card.child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(8.0))
+                    .px(gx(20.0, 2.0))
+                    .py(gy(14.0, 1.0))
+                    .border_t(px(1.0))
+                    .border_t_color(ctx.c(|p| p.line_soft))
+                    .child(footer),
+            ),
+        )
+}
+
+fn footer(children: Vec<View>) -> View {
+    let mut row = view().flex_row().items_center().gap(px(8.0));
+    for c in children {
+        row = row.child(c);
+    }
+    row
+}
+
+// ---------------------------------------------------------------- the review
+
+fn review(ctx: Ctx) -> impl IntoElement {
+    // The commands are all on show (they are never in a scrolling part), so
+    // the session is told once that the last one was drawn. With more than a
+    // dozen they would not all fit: they are not reported, and the review can
+    // only be cancelled.
+    effect(move || {
+        let (n, shown) = rev(ctx, (0, true), |r| (r.commands.len(), r.commands_shown));
+        if n > 0 && n <= 12 && !shown {
+            send(Command::CommandsShown { dialog: id(ctx) });
+        }
+    });
+    let is_review = move || kind(ctx) == "review";
+    let blocked = move || rev(ctx, false, |r| !r.problems.is_empty());
+    let unseen = move || rev(ctx, false, |r| !r.commands.is_empty() && !r.commands_shown);
+    let go = move || !blocked() && !unseen();
+    let recap = view()
+        .flex_row()
+        .gap_x(gx(28.0, 3.0))
+        .child(recap_cell(
+            ctx,
+            move || format!("+{}", maybe(rev(ctx, None, |r| r.frees))),
+            "free after cleaning",
+            true,
+        ))
+        .child(recap_cell(
+            ctx,
+            move || human(rev(ctx, 0, |r| r.disk)),
+            "on disk",
+            false,
+        ))
+        .child(recap_cell(
+            ctx,
+            move || {
+                let n = rev(ctx, 0, |r| r.items.len() + r.more);
+                format!(
+                    "{n} {}",
+                    if n == 1 {
+                        "folder or file"
+                    } else {
+                        "folders and files"
+                    }
+                )
+            },
+            "",
+            false,
+        ));
+    let problems = view().child(each(
+        move || rev(ctx, Vec::new(), |r| r.problems.clone()),
+        |p: &String| p.clone(),
+        move |p, _| warn_line(ctx, move || p.get().clone()),
+    ));
+    let items = view()
+        .child(
+            txt(ctx, || "To move".to_owned(), 12.0, |p| p.faint).font_weight(FontWeight::SEMIBOLD),
+        )
+        .child(
+            list(
+                move || rev(ctx, 0, |r| r.items.len()),
+                move |at| {
+                    let item =
+                        computed(move || rev(ctx, None, |r| r.items.get(at.index()).cloned()));
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .min_h(gy(28.0, 1.0))
+                        .border_t(px(1.0))
+                        .border_t_color(ctx.c(|p| p.line_soft))
+                        .child(
+                            view().flex_1().child(
+                                txt(
+                                    ctx,
+                                    move || {
+                                        item.with(|i| {
+                                            i.as_ref().map_or_else(String::new, |i| {
+                                                format!(
+                                                    "{}{}",
+                                                    i.path,
+                                                    if i.needs_admin {
+                                                        " (asks for your password)"
+                                                    } else {
+                                                        ""
+                                                    }
+                                                )
+                                            })
+                                        })
+                                    },
+                                    13.0,
+                                    |p| p.text,
+                                )
+                                .truncate(),
+                            ),
+                        )
+                        .child(txt(
+                            ctx,
+                            move || {
+                                item.with(|i| {
+                                    i.as_ref().map_or_else(String::new, |i| human(i.disk))
+                                })
+                            },
+                            13.0,
+                            |p| p.muted,
+                        ))
+                },
+            )
+            .estimated_item_size(gy(28.0, 1.0))
+            .h(gy(180.0, 8.0)),
+        )
+        .child(txt(
+            ctx,
+            move || {
+                let more = rev(ctx, 0, |r| r.more);
+                if more > 0 {
+                    format!("and {}", count(more, "more item"))
+                } else {
+                    String::new()
+                }
+            },
+            12.5,
+            |p| p.muted,
+        ));
+    let commands = view()
+        .gap(px(6.0))
+        .child(
+            txt(
+                ctx,
+                move || {
+                    if rev(ctx, false, |r| !r.commands.is_empty()) {
+                        "Commands to run, in this order".to_owned()
+                    } else {
+                        String::new()
+                    }
+                },
+                12.0,
+                |p| p.faint,
+            )
+            .font_weight(FontWeight::SEMIBOLD),
+        )
+        .child(each(
+            move || rev(ctx, Vec::new(), |r| r.commands.clone()),
+            |c: &crate::bridge::CommandView| format!("{}{}", c.program, c.line),
+            move |c, _| {
+                view()
+                    .gap(px(3.0))
+                    .child(code_box(ctx, move || c.get().line.clone()))
+                    .child(txt(
+                        ctx,
+                        move || {
+                            let c = c.get();
+                            let figure = c
+                                .figure
+                                .clone()
+                                .unwrap_or_else(|| format!("frees up to {}", human(c.up_to)));
+                            format!("{}: {figure}, via {}", c.tool, c.program)
+                        },
+                        12.5,
+                        |p| p.muted,
+                    ))
+                    .child(warn_line(ctx, move || {
+                        c.get().warn.clone().unwrap_or_default()
+                    }))
+            },
+        ));
+    let body = view()
+        .child(recap)
+        .child(problems)
+        .child(items)
+        .child(commands);
+    let hint = move || {
+        if blocked() {
+            "Cancel, then mark what it needs"
+        } else if unseen() {
+            "Too many commands to show here: cancel"
+        } else {
+            ""
+        }
+    };
+    sheet(
+        ctx,
+        move || {
+            if is_review() {
+                "Review before anything moves".into()
+            } else {
+                "Delete for good?".into()
+            }
+        },
+        move || {
+            if is_review() {
+                "Everything marked is listed here. Nothing happens until you confirm.".into()
+            } else {
+                "This erases everything listed right away. It cannot be undone.".into()
+            }
+        },
+        Some(body),
+        footer(vec![
+            hint_view(ctx, move || hint().to_owned()),
+            // only a review that holds a command with a force form shows it
+            view().child(when(
+                move || is_review() && rev(ctx, false, |r| r.commands.iter().any(|c| c.can_force)),
+                move || {
+                    button(
+                        ctx,
+                        move || {
+                            if rev(ctx, false, |r| r.commands.iter().any(|c| c.force)) {
+                                "Without --force".to_owned()
+                            } else {
+                                "Use --force".to_owned()
+                            }
+                        },
+                        || Look::Plain,
+                        always,
+                        move || toggle_force(ctx),
+                    )
+                },
+            )),
+            button(
+                ctx,
+                || "Delete for good…".into(),
+                || Look::Danger,
+                move || is_review() && go(),
+                move || to_irreversible(ctx),
+            ),
+            button(
+                ctx,
+                || "Cancel".into(),
+                || Look::Plain,
+                always,
+                move || cancel(ctx),
+            ),
+            button(
+                ctx,
+                move || {
+                    if !is_review() {
+                        "Delete for good".into()
+                    } else if rev(ctx, false, |r| !r.items.is_empty()) {
+                        "Move to “To Be Deleted”".into()
+                    } else {
+                        "Run commands".into()
+                    }
+                },
+                move || {
+                    if is_review() {
+                        Look::Primary
+                    } else {
+                        Look::Danger
+                    }
+                },
+                go,
+                move || confirm(ctx, false),
+            ),
+        ]),
+    )
+}
+
+// ---------------------------------------------------------------- the rest
+
+fn hint_view(ctx: Ctx, words: impl Fn() -> String + 'static) -> View {
+    view().flex_1().child(txt(ctx, words, 12.0, |p| p.muted))
+}
+
+fn deleting(ctx: Ctx) -> impl IntoElement {
+    let get = move |f: fn(&DialogBody) -> Option<String>| dlg(ctx, String::new(), f);
+    let share = move || {
+        dlg(ctx, 0.0, |b| match b {
+            DialogBody::Deleting {
+                done,
+                total,
+                disk,
+                of,
+                ..
+            } => Some(if *of > 0 {
+                fraction(*disk, *of)
+            } else {
+                fraction(*done as u64, (*total).max(1) as u64)
+            }),
+            _ => None,
+        })
+    };
+    let body = view()
+        .child(
+            view()
+                .h(px(8.0))
+                .rounded(px(99.0))
+                .overflow_hidden()
+                .bg(ctx.c(|p| p.raise))
+                .child(
+                    view()
+                        .h_full()
+                        .w(move || relative(share()))
+                        .bg(ctx.c(|p| p.safe)),
+                ),
+        )
+        .child(txt(
+            ctx,
+            move || {
+                get(|b| {
+                    if let DialogBody::Deleting { current, .. } = b {
+                        Some(current.clone())
+                    } else {
+                        None
+                    }
+                })
+            },
+            13.0,
+            |p| p.muted,
+        ))
+        .child(code_box(ctx, move || {
+            get(|b| {
+                if let DialogBody::Deleting { last_line, .. } = b {
+                    last_line.clone()
+                } else {
+                    None
+                }
+            })
+        }))
+        .child(warn_line(ctx, move || {
+            get(|b| {
+                if let DialogBody::Deleting { hint, .. } = b {
+                    hint.map(str::to_owned)
+                } else {
+                    None
+                }
+            })
+        }));
+    let phase = move || {
+        dlg(ctx, "", |b| {
+            if let DialogBody::Deleting { phase, .. } = b {
+                Some(*phase)
+            } else {
+                None
+            }
+        })
+    };
+    sheet(
+        ctx,
+        move || match phase() {
+            "moving" => "Moving to “To Be Deleted”".into(),
+            "deleting" => "Deleting for good".into(),
+            _ => "Running commands".into(),
+        },
+        move || {
+            dlg(ctx, String::new(), |b| match b {
+                DialogBody::Deleting {
+                    done,
+                    total,
+                    running,
+                    ..
+                } => Some(if running.is_none() {
+                    format!("{done} of {total}")
+                } else {
+                    format!(
+                        "command {} of {}, running",
+                        (*done + 1).min((*total).max(1)),
+                        (*total).max(1)
+                    )
+                }),
+                _ => None,
+            })
+        },
+        Some(body),
+        footer(vec![
+            hint_view(ctx, move || {
+                if dlg(ctx, false, |b| {
+                    if let DialogBody::Deleting { cancelling, .. } = b {
+                        Some(*cancelling)
+                    } else {
+                        None
+                    }
+                }) {
+                    "Cancelling…".into()
+                } else {
+                    "Working".into()
+                }
+            }),
+            button(
+                ctx,
+                || "Cancel".into(),
+                || Look::Plain,
+                move || {
+                    phase() == "command"
+                        && !dlg(ctx, false, |b| {
+                            if let DialogBody::Deleting { cancelling, .. } = b {
+                                Some(*cancelling)
+                            } else {
+                                None
+                            }
+                        })
+                },
+                move || cancel(ctx),
+            ),
+        ]),
+    )
+}
+
+fn finish(ctx: Ctx) -> impl IntoElement {
+    let f = move |g: fn(u64, u64, u64, u64, u64) -> String| {
+        dlg(ctx, String::new(), |b| match b {
+            DialogBody::Finish {
+                moved,
+                emptied,
+                freed,
+                free_before,
+                free_after,
+                ..
+            } => Some(g(*moved, *emptied, *freed, *free_before, *free_after)),
+            _ => None,
+        })
+    };
+    let only = move || {
+        dlg(ctx, false, |b| match b {
+            DialogBody::Finish {
+                emptied,
+                moved,
+                commands,
+                ..
+            } => Some(*emptied == 0 && *moved == 0 && !commands.is_empty()),
+            _ => None,
+        })
+    };
+    let body = view()
+        .child(txt(
+            ctx,
+            move || {
+                f(|_, _, freed, _, _| {
+                    if freed > 0 {
+                        format!("Congratulations! You have freed {} this session.", human(freed))
+                    } else {
+                        "Nothing freed yet. macOS may release the space a moment later. Time Machine snapshots can also hold on to it.".to_owned()
+                    }
+                })
+            },
+            13.5,
+            |p| p.text,
+        ))
+        .child(
+            view()
+                .flex_row()
+                .gap_x(gx(28.0, 3.0))
+                .child(recap_cell(ctx, move || f(|_, _, _, before, _| human(before)), "free before", false))
+                .child(recap_cell(ctx, move || f(|_, _, _, _, after| human(after)), "free now", true)),
+        )
+        .child(warn_line(ctx, move || {
+            dlg(ctx, String::new(), |b| match b {
+                DialogBody::Finish { failures, first_failure, .. } if *failures > 0 => {
+                    Some(format!("{} could not be moved. {}", count(*failures, "item"), first_failure.clone().unwrap_or_default()))
+                }
+                _ => None,
+            })
+        }))
+        .child(each(
+            move || dlg(ctx, Vec::new(), |b| if let DialogBody::Finish { commands, .. } = b { Some(commands.clone()) } else { None }),
+            |c: &crate::bridge::OutcomeView| c.line.clone(),
+            move |c, _| {
+                view()
+                    .gap(px(3.0))
+                    .child(code_box(ctx, move || c.get().line.clone()))
+                    .child(txt(
+                        ctx,
+                        move || {
+                            let c = c.get();
+                            format!("{}. {}", if c.ok { "Done" } else if c.cancelled { "Cancelled" } else { "Failed" }, c.note)
+                        },
+                        12.5,
+                        |p| p.muted,
+                    ))
+            },
+        ));
+    sheet(
+        ctx,
+        move || {
+            if only() {
+                "Commands finished".into()
+            } else {
+                f(|moved, emptied, _, _, _| {
+                    if emptied > 0 {
+                        format!("Deleted {}", human(emptied))
+                    } else {
+                        format!("Moved {}", human(moved))
+                    }
+                })
+            }
+        },
+        move || {
+            if only() {
+                String::new()
+            } else {
+                f(|_, emptied, _, _, _| {
+                    if emptied > 0 {
+                        "Gone for good.".to_owned()
+                    } else {
+                        "It is in “To Be Deleted”. Nothing is erased yet.".to_owned()
+                    }
+                })
+            }
+        },
+        Some(body),
+        footer(vec![
+            hint_view(ctx, String::new),
+            button(
+                ctx,
+                || "Retry with --force…".into(),
+                || Look::Plain,
+                move || {
+                    dlg(ctx, false, |b| {
+                        if let DialogBody::Finish { can_retry, .. } = b {
+                            Some(*can_retry)
+                        } else {
+                            None
+                        }
+                    })
+                },
+                || {
+                    send(Command::RetryForced);
+                },
+            ),
+            button(
+                ctx,
+                || "Done".into(),
+                || Look::Primary,
+                always,
+                move || confirm(ctx, false),
+            ),
+        ]),
+    )
+}
+
+fn simple(
+    ctx: Ctx,
+    title: &'static str,
+    sub: impl Fn() -> String + 'static,
+    buttons: Vec<View>,
+) -> impl IntoElement {
+    let mut row = vec![hint_view(ctx, String::new)];
+    row.extend(buttons);
+    sheet(ctx, move || title.to_owned(), sub, None, footer(row))
+}
+
+fn confirm_forever(ctx: Ctx) -> impl IntoElement {
+    simple(
+        ctx,
+        "Delete for good?",
+        move || {
+            dlg(ctx, String::new(), |b| match b {
+                DialogBody::ConfirmForever {
+                    name,
+                    count: n,
+                    disk,
+                } => Some(format!(
+                    "{}, {} on disk. It cannot be undone.",
+                    name.clone().unwrap_or_else(|| count(*n, "item")),
+                    human(*disk)
+                )),
+                _ => None,
+            })
+        },
+        vec![
+            button(
+                ctx,
+                || "Cancel".into(),
+                || Look::Plain,
+                always,
+                move || cancel(ctx),
+            ),
+            button(
+                ctx,
+                || "Delete for good".into(),
+                || Look::Danger,
+                always,
+                move || confirm(ctx, false),
+            ),
+        ],
+    )
+}
+
+fn quit_warning(ctx: Ctx) -> impl IntoElement {
+    simple(
+        ctx,
+        "Items are still waiting",
+        move || {
+            dlg(ctx, String::new(), |b| match b {
+                DialogBody::QuitWarning { count: n, disk } => Some(format!(
+                    "{}, {}, in “To Be Deleted” still take up space. They stay there if you quit.",
+                    count(*n, "item"),
+                    human(*disk)
+                )),
+                _ => None,
+            })
+        },
+        vec![
+            button(
+                ctx,
+                || "Stay".into(),
+                || Look::Plain,
+                always,
+                move || cancel(ctx),
+            ),
+            button(
+                ctx,
+                || "Quit anyway".into(),
+                || Look::Primary,
+                always,
+                move || confirm(ctx, false),
+            ),
+        ],
+    )
+}
+
+fn notice(ctx: Ctx) -> impl IntoElement {
+    simple(
+        ctx,
+        "Note",
+        move || {
+            dlg(ctx, String::new(), |b| {
+                if let DialogBody::Notice { text } = b {
+                    Some(text.clone())
+                } else {
+                    None
+                }
+            })
+        },
+        vec![button(
+            ctx,
+            || "OK".into(),
+            || Look::Primary,
+            always,
+            move || confirm(ctx, false),
+        )],
+    )
+}
+
+fn manual(ctx: Ctx) -> impl IntoElement {
+    let body = view().child(each(
+        move || {
+            dlg(ctx, Vec::new(), |b| {
+                if let DialogBody::Manual { lines, .. } = b {
+                    Some(lines.clone())
+                } else {
+                    None
+                }
+            })
+        },
+        |l: &String| l.clone(),
+        move |l, _| code_box(ctx, move || l.get().clone()),
+    ));
+    sheet(
+        ctx,
+        || "Run these yourself".into(),
+        move || {
+            dlg(ctx, String::new(), |b| {
+                if let DialogBody::Manual { reason, .. } = b {
+                    Some(reason.clone())
+                } else {
+                    None
+                }
+            })
+        },
+        Some(body),
+        footer(vec![
+            hint_view(ctx, move || {
+                if dlg(ctx, false, |b| {
+                    if let DialogBody::Manual { copied, .. } = b {
+                        Some(*copied)
+                    } else {
+                        None
+                    }
+                }) {
+                    "Copied".into()
+                } else {
+                    String::new()
+                }
+            }),
+            button(
+                ctx,
+                || "Cancel".into(),
+                || Look::Plain,
+                always,
+                move || cancel(ctx),
+            ),
+            button(
+                ctx,
+                || "Copy".into(),
+                || Look::Plain,
+                always,
+                || send(Command::ManualCopy),
+            ),
+            button(
+                ctx,
+                || "I ran the commands".into(),
+                || Look::Primary,
+                always,
+                || send(Command::ManualRan),
+            ),
+        ]),
+    )
+}
+
+/// The explicit question: a second sheet over the dialog, with its own words
+/// from the session. Only "Yes" (or the `y` key) gives the yes.
+fn question(ctx: Ctx) -> impl IntoElement {
+    let words = move |f: fn(&NativePrompt) -> String| {
+        ctx.asking.with(|a| a.as_ref().map_or_else(String::new, f))
+    };
+    sheet(
+        ctx,
+        move || words(|p| p.title.clone()),
+        move || words(|p| p.body.lines().next().unwrap_or("").to_owned()),
+        None,
+        footer(vec![
+            hint_view(ctx, || "Press y for yes, n or Esc for no".into()),
+            button(
+                ctx,
+                || "No".into(),
+                || Look::Plain,
+                always,
+                move || answer(ctx, false),
+            ),
+            button(
+                ctx,
+                || "Yes".into(),
+                || Look::Danger,
+                always,
+                move || answer(ctx, true),
+            ),
+        ]),
+    )
+}
+
+/// Every dialog, each shown while its kind is the one open.
+pub fn overlay(ctx: Ctx) -> View {
+    let when_kind = move |kinds: &'static [&'static str]| move || kinds.contains(&kind(ctx));
+    view()
+        .child(when(when_kind(&["review", "irreversible"]), move || {
+            review(ctx)
+        }))
+        .child(when(when_kind(&["deleting"]), move || deleting(ctx)))
+        .child(when(when_kind(&["finish"]), move || finish(ctx)))
+        .child(when(when_kind(&["confirm_forever"]), move || {
+            confirm_forever(ctx)
+        }))
+        .child(when(when_kind(&["quit_warning"]), move || {
+            quit_warning(ctx)
+        }))
+        .child(when(when_kind(&["notice"]), move || notice(ctx)))
+        .child(when(when_kind(&["manual"]), move || manual(ctx)))
+        .child(when(
+            move || ctx.asking.with(Option::is_some),
+            move || question(ctx),
+        ))
+}
+
+// ---------------------------------------------------------------- the tray
+
+/// `.tray`: what is marked and what it frees, with the way to the review.
+pub fn tray(ctx: Ctx) -> View {
+    let t = move |f: fn(&crate::bridge::TrayView) -> String| {
+        read(ctx.snap, String::new(), |s| f(&s.tray))
+    };
+    view()
+        .absolute()
+        .bottom(gy(18.0, 1.0))
+        .left(gx(250.0, 30.0))
+        .right(gx(26.0, 2.0))
+        .flex_row()
+        .items_center()
+        .gap(gx(14.0, 2.0))
+        .px(gx(16.0, 2.0))
+        .py(gy(10.0, 0.0))
+        .rounded(px(if is_terminal() { 0.0 } else { 14.0 }))
+        .bg(ctx.c(|p| p.raise))
+        .border_1()
+        .border_color(ctx.c(|p| p.line))
+        .child(
+            txt(
+                ctx,
+                move || t(|tray| format!("+{}", maybe(tray.frees))),
+                20.0,
+                |p| p.safe,
+            )
+            .font_weight(FontWeight::SEMIBOLD),
+        )
+        .child(view().flex_1().child(txt(
+            ctx,
+            move || {
+                t(|tray| {
+                    let mut line = format!("{} marked", tray.marked);
+                    if tray.docker > 0 {
+                        line.push_str(&format!(" · {} in Docker", count(tray.docker, "item")));
+                    }
+                    if tray.snapshots > 0 {
+                        line.push_str(&format!(" · {}", count(tray.snapshots, "snapshot")));
+                    }
+                    line
+                })
+            },
+            13.5,
+            |p| p.muted,
+        )))
+        .child(btn(ctx, "Review", true, || send(Command::OpenReview)))
+}

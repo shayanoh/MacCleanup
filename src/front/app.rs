@@ -271,7 +271,12 @@ fn sidebar(ctx: Ctx) -> View {
         .child(planned(6, "Time Machine"))
         .child(planned(7, "Runtimes"))
         .child(nav_group(ctx, "Kept for now"))
-        .child(planned(8, "To Be Deleted"))
+        .child(nav_item(
+            ctx,
+            8,
+            "To Be Deleted",
+            Some((PageName::Tobedeleted, "tobedeleted")),
+        ))
         .child(view().flex_1())
         .child(gauge(ctx))
         .child(view().mx(gx(4.0, 0.0)).mt(gy(10.0, 1.0)).child(seg(
@@ -317,6 +322,7 @@ pub fn App() -> impl IntoElement {
         menu_cursor: signal(0),
         hover: signal(None),
         toast: signal(None),
+        asking: signal(None),
     };
     super::keys::bind_all(ctx);
     if is_terminal() {
@@ -391,6 +397,18 @@ pub fn App() -> impl IntoElement {
             .child(when(
                 move || read(ctx.snap, false, |s| s.screen == "explorer"),
                 move || super::explorer::explorer(ctx),
+            ))
+            .child(when(
+                move || read(ctx.snap, false, |s| s.screen == "tobedeleted"),
+                move || super::held::held(ctx),
+            ))
+            .child(when(
+                move || read(ctx.snap, false, |s| s.tray.marked > 0 && s.dialog.is_none()),
+                move || super::dialogs::tray(ctx),
+            ))
+            .child(when(
+                move || super::dialogs::open(ctx),
+                move || super::dialogs::overlay(ctx),
             ))
             .child(when(
                 move || ctx.toast.with(Option::is_some),

@@ -8,7 +8,7 @@ use nsh_core::prelude::*;
 
 use super::theme::{Palette, Theme};
 use super::treemap::Tile;
-use crate::bridge::{RowView, Snapshot};
+use crate::bridge::{NativePrompt, RowView, Snapshot};
 
 pub type Snap = Signal<Option<Snapshot>>;
 
@@ -49,6 +49,8 @@ pub struct Ctx {
     pub hover: Signal<Option<String>>,
     /// A short notice (an unbuilt page), cleared by a timer.
     pub toast: Signal<Option<String>>,
+    /// A question that needs the user's explicit yes before the session acts.
+    pub asking: Signal<Option<NativePrompt>>,
 }
 
 impl Ctx {

@@ -5,7 +5,7 @@
 
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-use crate::bridge::{Bridge, Command, Snapshot};
+use crate::bridge::{Bridge, Command, NativePrompt, Outcome, Snapshot};
 
 static BRIDGE: OnceLock<Mutex<Bridge>> = OnceLock::new();
 
@@ -30,9 +30,28 @@ pub fn step() -> Option<Snapshot> {
 
 /// Ask the session for something; a refusal is its rule talking, not an error.
 pub fn send(command: Command) {
+    ask(command);
+}
+
+/// [`send`], with what the session answered: `Some(Outcome::AskNative(..))`
+/// means it wants the user's explicit yes before it acts. Ask in words (see
+/// `dialogs`) and answer with [`confirm_native`].
+pub fn ask(command: Command) -> Option<Outcome> {
     log::debug!("command {command:?}");
-    if let Some(Err(e)) = lock().map(|mut b| b.handle(command)) {
-        log::warn!("the session refused: {e:?}");
+    match lock().map(|mut b| b.handle(command))? {
+        Ok(outcome) => Some(outcome),
+        Err(e) => {
+            log::warn!("the session refused: {e:?}");
+            None
+        }
+    }
+}
+
+/// The user said yes to what `prompt` asked. The session refuses it if what it
+/// would run changed while the question was open.
+pub fn confirm_native(prompt: &NativePrompt) {
+    if let Some(Err(e)) = lock().map(|mut b| b.confirm_after_native(prompt)) {
+        log::warn!("the session refused the yes: {e:?}");
     }
 }
 

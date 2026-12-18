@@ -162,6 +162,8 @@ pub struct Tile {
     pub name: String,
     pub disk: u64,
     pub safety: &'static str,
+    /// Marked for deletion, or inside a folder that is.
+    pub marked: bool,
     pub rect: Rect,
     pub depth: u8,
     /// What the box has room to say: 0 nothing, 1 its name, 2 name and size.
@@ -237,6 +239,7 @@ pub fn layout(m: &Metrics, path: &str, rows: &[RowView], width: f32, height: f32
             name: row.name.clone(),
             disk: row.disk,
             safety: row.safety,
+            marked: row.mark != crate::bridge::MarkView::Unmarked,
             rect,
             depth: 0,
             label: label_for(m, 0, &rect),
@@ -278,6 +281,7 @@ pub fn layout(m: &Metrics, path: &str, rows: &[RowView], width: f32, height: f32
                 name: kid.name.clone(),
                 disk: kid.disk,
                 safety: kid.safety,
+                marked: row.mark != crate::bridge::MarkView::Unmarked,
                 rect: kid_rect,
                 depth: 1,
                 label: label_for(m, 1, &kid_rect),

@@ -7,6 +7,7 @@
 use nsh_core::element::on_key;
 use nsh_core::prelude::*;
 
+use super::dialogs;
 use super::session::{request_quit, send};
 use super::ui::*;
 use crate::bridge::{Command, PageName, SortKey};
@@ -21,7 +22,7 @@ pub const PAGES: [(&str, Option<PageName>); 9] = [
     ("Docker", None),
     ("Time Machine", None),
     ("Runtimes", None),
-    ("To Be Deleted", None),
+    ("To Be Deleted", Some(PageName::Tobedeleted)),
 ];
 
 fn screen(ctx: Ctx) -> String {
@@ -175,78 +176,182 @@ fn page_rows(ctx: Ctx) -> usize {
     (ctx.map_h.get_untracked() / CELL_H).max(8.0) as usize
 }
 
-/// Binds `keystroke`; one that nsh refuses is logged, never a panic.
-fn bind(keystroke: &'static str, f: impl Fn() + 'static) {
-    on_key(keystroke, move |_| f());
+/// Binds `keystroke`. While a dialog is open the page's keys do nothing
+/// (`bind_modal` is for the keys a dialog uses).
+fn bind(ctx: Ctx, keystroke: &'static str, f: impl Fn() + 'static) {
+    on_key(keystroke, move |_| {
+        if !dialogs::open(ctx) {
+            f();
+        }
+    });
+}
+
+/// A key with one meaning on the page and another in a dialog: nsh keeps one
+/// binding per keystroke, so the choice is made here.
+fn bind_both(
+    ctx: Ctx,
+    keystroke: &'static str,
+    page: impl Fn() + 'static,
+    dialog: impl Fn() + 'static,
+) {
+    on_key(keystroke, move |_| {
+        if dialogs::open(ctx) { dialog() } else { page() }
+    });
+}
+
+/// A key only a dialog uses.
+fn bind_modal(ctx: Ctx, keystroke: &'static str, f: impl Fn() + 'static) {
+    on_key(keystroke, move |_| {
+        if dialogs::open(ctx) {
+            f();
+        }
+    });
+}
+
+/// The held item the keyboard is on.
+fn held_id(ctx: Ctx) -> Option<String> {
+    let at = ctx.cursor.get_untracked();
+    read(ctx.snap, None, |s| {
+        s.held.items.get(at).map(|i| i.id.clone())
+    })
+}
+
+/// The row the keyboard is on, as the session names it.
+fn cursor_row_id(ctx: Ctx) -> Option<String> {
+    let at = ctx.cursor.get_untracked();
+    ctx.rows.with(|r| r.get(at).map(|r| r.id.clone()))
 }
 
 pub fn bind_all(ctx: Ctx) {
-    bind("q", request_quit);
-    bind("escape", move || {
-        if clear_filter(ctx) {
-        } else if screen(ctx) == "explorer" && read(ctx.snap, false, |s| s.explorer.can_go_up) {
-            send(Command::Up);
+    // `q` quits whatever is open: the session warns or waits when it must.
+    bind_both(ctx, "q", request_quit, request_quit);
+    bind_both(
+        ctx,
+        "escape",
+        move || {
+            if clear_filter(ctx) {
+            } else if screen(ctx) == "explorer" && read(ctx.snap, false, |s| s.explorer.can_go_up) {
+                send(Command::Up);
+            } else {
+                request_quit();
+            }
+        },
+        move || dialogs::cancel(ctx),
+    );
+    // In a dialog: Enter confirms what needs no yes, `y` is the user's own
+    // yes, `n` says no, `x` asks to delete for good, `f` toggles --force.
+    bind_modal(ctx, "y", move || {
+        if ctx.asking.with(Option::is_some) {
+            dialogs::answer(ctx, true);
         } else {
-            request_quit();
+            dialogs::confirm(ctx, true);
         }
     });
+    bind_modal(ctx, "n", move || {
+        if ctx.asking.with(Option::is_some) {
+            dialogs::answer(ctx, false)
+        }
+    });
+    bind_modal(ctx, "x", move || dialogs::to_irreversible(ctx));
+    bind_modal(ctx, "f", move || dialogs::toggle_force(ctx));
+    bind(ctx, "space", move || {
+        if screen(ctx) == "explorer"
+            && let Some(id) = cursor_row_id(ctx)
+        {
+            send(Command::ToggleMark {
+                page: "explorer".into(),
+                id,
+            });
+        }
+    });
+    for key in ["d", "mod+d"] {
+        bind(ctx, key, || send(Command::OpenReview));
+    }
     for key in ["j", "down"] {
-        bind(key, move || step(ctx, 1));
+        bind(ctx, key, move || step(ctx, 1));
     }
     for key in ["k", "up"] {
-        bind(key, move || step(ctx, -1));
+        bind(ctx, key, move || step(ctx, -1));
     }
     for key in ["g", "home"] {
-        bind(key, move || go_to(ctx, 0));
+        bind(ctx, key, move || go_to(ctx, 0));
     }
     for key in ["shift+g", "end"] {
-        bind(key, move || go_to(ctx, usize::MAX));
+        bind(ctx, key, move || go_to(ctx, usize::MAX));
     }
     for key in ["pagedown", "ctrl+f", "ctrl+d"] {
-        bind(key, move || step(ctx, page_rows(ctx) as isize));
+        bind(ctx, key, move || step(ctx, page_rows(ctx) as isize));
     }
     for key in ["pageup", "ctrl+b", "ctrl+u"] {
-        bind(key, move || step(ctx, -(page_rows(ctx) as isize)));
+        bind(ctx, key, move || step(ctx, -(page_rows(ctx) as isize)));
     }
-    for key in ["enter", "l", "right"] {
-        bind(key, move || open(ctx));
+    bind_both(
+        ctx,
+        "enter",
+        move || open(ctx),
+        move || {
+            // Enter never gives the yes a question waits for
+            if !ctx.asking.with(Option::is_some) {
+                dialogs::confirm(ctx, false);
+            }
+        },
+    );
+    for key in ["l", "right"] {
+        bind(ctx, key, move || open(ctx));
     }
     for key in ["h", "left", "backspace"] {
-        bind(key, move || up(ctx));
+        bind(ctx, key, move || up(ctx));
     }
-    bind("tab", move || ctx.menu_focus.update(|f| *f = !*f));
-    bind("s", move || cycle_sort(ctx));
-    bind("t", move || {
+    bind(ctx, "tab", move || ctx.menu_focus.update(|f| *f = !*f));
+    bind(ctx, "s", move || cycle_sort(ctx));
+    bind(ctx, "t", move || {
         // treemap, hidden, bars
         ctx.graph.update(|g| *g = [2, 0, 1][*g % 3]);
     });
-    bind("[", move || {
+    bind(ctx, "[", move || {
         ctx.map_h
             .update(|h| *h = (*h + 2.0 * CELL_H).min(40.0 * CELL_H))
     });
-    bind("]", move || {
+    bind(ctx, "]", move || {
         ctx.map_h
             .update(|h| *h = (*h - 2.0 * CELL_H).max(4.0 * CELL_H))
     });
-    bind("r", move || {
-        if screen(ctx) == "explorer" {
-            send(Command::Rescan { all: false });
+    // `r` rescans the folder shown; on To Be Deleted it restores the line.
+    bind(ctx, "r", move || match screen(ctx).as_str() {
+        "explorer" => send(Command::Rescan { all: false }),
+        "tobedeleted" => {
+            if let Some(id) = held_id(ctx) {
+                send(Command::Restore { id });
+            }
+        }
+        _ => {}
+    });
+    bind(ctx, "shift+d", move || {
+        if screen(ctx) == "tobedeleted"
+            && let Some(id) = held_id(ctx)
+        {
+            send(Command::AskDeleteForever { id });
         }
     });
-    bind("shift+r", move || send(Command::Rescan { all: true }));
-    bind("/", move || {
+    bind(ctx, "shift+e", move || {
+        if screen(ctx) == "tobedeleted" {
+            send(Command::AskEmptyAll);
+        }
+    });
+    bind(ctx, "shift+r", move || send(Command::Rescan { all: true }));
+    bind(ctx, "/", move || {
         if screen(ctx) == "explorer" {
             ctx.menu_focus.set(false);
             ctx.filter_box.focus();
         }
     });
-    bind("1", move || open_menu_page(ctx, 0));
-    bind("2", move || open_menu_page(ctx, 1));
-    bind("3", move || open_menu_page(ctx, 2));
-    bind("4", move || open_menu_page(ctx, 3));
-    bind("5", move || open_menu_page(ctx, 4));
-    bind("6", move || open_menu_page(ctx, 5));
-    bind("7", move || open_menu_page(ctx, 6));
-    bind("8", move || open_menu_page(ctx, 7));
-    bind("9", move || open_menu_page(ctx, 8));
+    bind(ctx, "1", move || open_menu_page(ctx, 0));
+    bind(ctx, "2", move || open_menu_page(ctx, 1));
+    bind(ctx, "3", move || open_menu_page(ctx, 2));
+    bind(ctx, "4", move || open_menu_page(ctx, 3));
+    bind(ctx, "5", move || open_menu_page(ctx, 4));
+    bind(ctx, "6", move || open_menu_page(ctx, 5));
+    bind(ctx, "7", move || open_menu_page(ctx, 6));
+    bind(ctx, "8", move || open_menu_page(ctx, 7));
+    bind(ctx, "9", move || open_menu_page(ctx, 8));
 }
