@@ -361,7 +361,7 @@ pub fn App() -> impl IntoElement {
         map_h: signal(if is_terminal() { 18.0 * CELL_H } else { 292.0 }),
         list: element_ref(),
         filter_box: element_ref(),
-        menu_focus: signal(is_terminal()),
+        menu_focus: signal(false),
         menu_cursor: signal(0),
         hover: signal(None),
         toast: signal(None),

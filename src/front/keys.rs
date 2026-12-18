@@ -33,8 +33,11 @@ fn screen(ctx: Ctx) -> String {
 fn len(ctx: Ctx) -> usize {
     match screen(ctx).as_str() {
         "explorer" => ctx.rows.with(Vec::len),
+        // the folders, then the reminders under them
         "home" => read(ctx.snap, 0, |s| {
-            s.home.as_ref().map_or(0, |h| h.folders.len())
+            s.home
+                .as_ref()
+                .map_or(0, |h| h.folders.len() + h.reminders.len())
         }),
         _ => 0,
     }
@@ -97,6 +100,17 @@ fn open_menu_page(ctx: Ctx, index: usize) {
     }
 }
 
+/// Opens `page` if this front end has it, else says it is coming.
+pub fn open_page(ctx: Ctx, page: PageName) {
+    match PAGES.iter().find(|(_, p)| *p == Some(page)) {
+        Some(_) => {
+            send(Command::Show { page });
+            ctx.menu_focus.set(false);
+        }
+        None => notice(ctx, "That page is coming in a later release".to_owned()),
+    }
+}
+
 /// A short notice that goes by itself.
 pub fn notice(ctx: Ctx, text: String) {
     ctx.toast.set(Some(text.clone()));
@@ -124,14 +138,21 @@ fn open(ctx: Ctx) {
             }
         }
         "home" => {
-            let id = read(ctx.snap, None, |s| {
-                s.home
-                    .as_ref()
-                    .and_then(|h| h.folders.get(at))
-                    .map(|f| f.id.clone())
+            let (folder, page) = read(ctx.snap, (None, None), |s| {
+                let Some(h) = s.home.as_ref() else {
+                    return (None, None);
+                };
+                (
+                    h.folders.get(at).map(|f| f.id.clone()),
+                    at.checked_sub(h.folders.len())
+                        .and_then(|i| h.reminders.get(i))
+                        .map(|r| r.page),
+                )
             });
-            if let Some(id) = id {
-                send(Command::OpenFolder { id });
+            if let Some(id) = folder {
+                send(Command::OpenHomeFolder { id });
+            } else if let Some(page) = page {
+                super::home::open_reminder(ctx, page);
             }
         }
         _ => {}

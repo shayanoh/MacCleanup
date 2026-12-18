@@ -5,13 +5,13 @@ Tick an item when it is done AND checked against the old terminal app
 Cmd+click to mark. Treemap hover tooltip only if nsh has a way to show it.
 
 ## Home and Explorer parity
-- [ ] Home: Enter / click on a biggest folder opens it in the Explorer (`OpenHomeFolder`)
-- [ ] Home: reminders show the page they lead to ("Time Machine", ...), compact file count, scan spinner, empty-list words
+- [x] Home: Enter / click on a biggest folder opens it in the Explorer (`OpenHomeFolder`)
+- [x] Home: reminders show the page they lead to ("Time Machine", ...), compact file count, scan spinner, empty-list words (spinner still a plain word)
 - [ ] Explorer: "← Back to <page>" button when opened from a list page (`explorer.back`)
 - [ ] Explorer: treemap hover tooltip (try an nsh popover/tooltip; else leave)
 - [ ] Menu bar items of the old Tauri app (`reference/tauri/maccleanup-gui/menu.rs`)
 - [ ] Dialogs grow in (the old ones grew over `GROW_TICKS`; nsh Dialog only fades)
-- [ ] ALL icons, both front ends: sidebar, file/folder/type icons in lists, buttons, reminders (window: the web page's SVGs `gui-web/src/icons.ts`; terminal: the old Nerd Font glyphs `reference/ratatui/glyphs.rs`, with the old `--ascii` fallback)
+- [x] ALL icons, both front ends: sidebar, file/folder/type icons in lists, buttons, reminders (window: the web page's SVGs `gui-web/src/icons.ts`; terminal: the old Nerd Font glyphs `reference/ratatui/glyphs.rs`, with the old `--ascii` fallback)
 - [ ] The web fonts (Bricolage Grotesque, Hanken Grotesk)
 - [ ] TUI: dialog button focus visible on coloured buttons (`<Label>` around the lit one)
 - [ ] Window: Dock icon and sidebar icon checked on screen

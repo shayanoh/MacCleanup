@@ -3,10 +3,42 @@
 
 use nsh_core::prelude::*;
 
+use super::icons::{Icon, icon};
 use super::session::send;
 use super::theme::Palette;
 use super::ui::*;
 use crate::bridge::{Command, HomeFolderView, HomeView};
+
+/// `Intl.NumberFormat` compact: 950, 1.2K, 3.4M.
+fn compact(n: u64) -> String {
+    let (div, unit) = match n {
+        0..=999 => return n.to_string(),
+        1_000..=999_999 => (1_000.0, "K"),
+        1_000_000..=999_999_999 => (1_000_000.0, "M"),
+        _ => (1_000_000_000.0, "B"),
+    };
+    let v = n as f64 / div;
+    if v < 10.0 {
+        format!("{v:.1}{unit}").replace(".0", "")
+    } else {
+        format!("{v:.0}{unit}")
+    }
+}
+
+/// The same color as the folder's slice, paler: the web page hatches it.
+fn also_color(p: &Palette) -> u32 {
+    super::theme::mix(p.accent, p.panel, 55)
+}
+
+/// A reminder card opens the page it names.
+pub fn open_reminder(ctx: Ctx, page: &str) {
+    let page = match page {
+        "tobedeleted" => crate::bridge::PageName::Tobedeleted,
+        "docker" => crate::bridge::PageName::Docker,
+        _ => crate::bridge::PageName::TimeMachine,
+    };
+    super::keys::open_page(ctx, page);
+}
 
 fn home_text(ctx: Ctx, f: impl Fn(&HomeView) -> String) -> String {
     read(ctx.snap, String::new(), |s| {
@@ -78,13 +110,13 @@ fn folder_row(ctx: Ctx, at: Position) -> View {
             ctx.cursor.set(at.index());
             let id = get(|f| f.id.clone());
             if !id.is_empty() {
-                send(Command::OpenFolder { id });
+                send(Command::OpenHomeFolder { id });
             }
         })
         .child(
             view()
                 .w(gx(34.0, 3.0))
-                .child(text("▸").text_color(ctx.c(|p| p.muted))),
+                .child(icon(ctx, Icon::Folder, 16.0, |p| p.muted)),
         )
         .child(
             view()
@@ -128,7 +160,11 @@ fn folder_row(ctx: Ctx, at: Position) -> View {
                     .font_weight(FontWeight::SEMIBOLD),
             ),
         )
-        .child(view().w(gx(24.0, 2.0)))
+        .child(
+            view()
+                .w(gx(24.0, 2.0))
+                .child(icon(ctx, Icon::Open, 16.0, |p| p.faint)),
+        )
 }
 
 pub fn home(ctx: Ctx) -> View {
@@ -184,7 +220,7 @@ pub fn home(ctx: Ctx) -> View {
         .border_color(ctx.c(|p| p.line_soft))
         .bg(ctx.c(|p| p.raise))
         .child(slice(ctx, |p| p.accent, |h| h.yours.saturating_sub(h.also)))
-        .child(slice(ctx, |p| p.accent, |h| h.also))
+        .child(slice(ctx, also_color, |h| h.also))
         .child(slice(ctx, |p| p.guard, |h| h.other));
     let keys = view()
         .flex_row()
@@ -232,14 +268,10 @@ pub fn home(ctx: Ctx) -> View {
                     } else {
                         "✓ Scan complete"
                     },
-                    h.files,
+                    compact(h.files),
                     human(h.bytes),
                     human(h.disk),
-                    if h.denied > 0 {
-                        format!(" · {} folders could not be read", h.denied)
-                    } else {
-                        String::new()
-                    }
+                    ""
                 )
             })
         },
@@ -296,7 +328,31 @@ pub fn home(ctx: Ctx) -> View {
             )
             .estimated_item_size(gy(40.0, 1.0))
             .h(gy(40.0 * 5.0, 5.0)),
-        );
+        )
+        .child(when(
+            move || {
+                read(ctx.snap, true, |s| {
+                    s.home.as_ref().is_none_or(|h| h.folders.is_empty())
+                })
+            },
+            move || {
+                txt(
+                    ctx,
+                    move || {
+                        home_text(ctx, |h| {
+                            if h.scanning {
+                                "(scanning…)"
+                            } else {
+                                "(no folders)"
+                            }
+                            .to_owned()
+                        })
+                    },
+                    13.5,
+                    |p| p.muted,
+                )
+            },
+        ));
     let reminders = view().gap(px(8.0)).pt(gy(14.0, 1.0)).child(each(
         move || {
             read(ctx.snap, Vec::new(), |s| {
@@ -307,25 +363,36 @@ pub fn home(ctx: Ctx) -> View {
         },
         |r: &crate::bridge::ReminderView| r.page,
         move |r, _| {
+            let at = move || {
+                read(ctx.snap, usize::MAX, |s| {
+                    s.home.as_ref().map_or(usize::MAX, |h| {
+                        h.folders.len()
+                            + h.reminders
+                                .iter()
+                                .position(|x| x.page == r.get().page)
+                                .unwrap_or(usize::MAX / 2)
+                    })
+                })
+            };
+            let which = move |kind: &str| r.get().page == kind;
             view()
-                .on_press(move || match r.get_untracked().page {
-                    "tobedeleted" => send(Command::Show {
-                        page: crate::bridge::PageName::Tobedeleted,
-                    }),
-                    "docker" => {
-                        super::keys::notice(ctx, "Docker is coming in a later release".to_owned())
-                    }
-                    _ => super::keys::notice(
-                        ctx,
-                        "Time Machine is coming in a later release".to_owned(),
-                    ),
+                .on_press(move || {
+                    ctx.menu_focus.set(false);
+                    ctx.cursor.set(at());
+                    open_reminder(ctx, r.get_untracked().page);
                 })
                 .flex_row()
                 .items_center()
                 .min_h(gy(44.0, 1.0))
                 .px(gx(14.0, 1.0))
                 .rounded(px(if is_terminal() { 0.0 } else { 12.0 }))
-                .bg(ctx.c(|p| p.panel))
+                .bg(move || {
+                    if !ctx.menu_focus.get() && ctx.cursor.get() == at() {
+                        ctx.c(|p| p.hover)()
+                    } else {
+                        ctx.c(|p| p.panel)()
+                    }
+                })
                 .border_1()
                 .border_color(ctx.c(|p| p.line_soft))
                 .style_with(move |s| {
@@ -336,7 +403,38 @@ pub fn home(ctx: Ctx) -> View {
                         ..BoxShadow::default()
                     }])
                 })
-                .child(txt(ctx, move || r.get().text.clone(), 13.5, |p| p.text).truncate())
+                .child(view().w(gx(30.0, 3.0)).child(icon(
+                    ctx,
+                    if which("tobedeleted") {
+                        Icon::Held
+                    } else if which("docker") {
+                        Icon::Docker
+                    } else {
+                        Icon::Time
+                    },
+                    16.0,
+                    |p| p.muted,
+                )))
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(txt(ctx, move || r.get().text.clone(), 13.5, |p| p.text).truncate()),
+                )
+                .child(view().px(gx(10.0, 1.0)).child(txt(
+                    ctx,
+                    move || {
+                        match r.get().page {
+                            "tobedeleted" => "To Be Deleted",
+                            "docker" => "Docker",
+                            _ => "Time Machine",
+                        }
+                        .to_owned()
+                    },
+                    12.5,
+                    |p| p.muted,
+                )))
+                .child(icon(ctx, Icon::Open, 16.0, |p| p.faint))
         },
     ));
     view().flex_1().bg(ctx.c(|p| p.bg)).child(top).child(
