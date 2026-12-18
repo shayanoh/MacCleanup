@@ -17,6 +17,7 @@ mod icons;
 mod inspector;
 mod keys;
 mod list;
+mod progress;
 mod quit;
 mod session;
 mod theme;

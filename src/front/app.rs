@@ -266,7 +266,6 @@ fn gauge(ctx: Ctx) -> View {
 }
 
 fn sidebar(ctx: Ctx) -> View {
-    let planned = move |i: usize, t: &'static str| nav_item(ctx, i, t, None);
     view()
         .w(gx(224.0, 28.0))
         .px(gx(10.0, 1.0))
@@ -307,12 +306,42 @@ fn sidebar(ctx: Ctx) -> View {
             Some((PageName::Explorer, "explorer")),
         ))
         .child(nav_group(ctx, "Clean up"))
-        .child(planned(2, "Leftovers"))
-        .child(planned(3, "Uninstall"))
-        .child(planned(4, "Caches & Projects"))
-        .child(planned(5, "Docker"))
-        .child(planned(6, "Time Machine"))
-        .child(planned(7, "Runtimes"))
+        .child(nav_item(
+            ctx,
+            2,
+            "Leftovers",
+            Some((PageName::Leftovers, "leftovers")),
+        ))
+        .child(nav_item(
+            ctx,
+            3,
+            "Uninstall",
+            Some((PageName::Uninstall, "uninstall")),
+        ))
+        .child(nav_item(
+            ctx,
+            4,
+            "Caches & Projects",
+            Some((PageName::Caches, "caches")),
+        ))
+        .child(nav_item(
+            ctx,
+            5,
+            "Docker",
+            Some((PageName::Docker, "docker")),
+        ))
+        .child(nav_item(
+            ctx,
+            6,
+            "Time Machine",
+            Some((PageName::TimeMachine, "time_machine")),
+        ))
+        .child(nav_item(
+            ctx,
+            7,
+            "Runtimes",
+            Some((PageName::Runtimes, "runtimes")),
+        ))
         .child(nav_group(ctx, "Kept for now"))
         .child(nav_item(
             ctx,
@@ -371,6 +400,7 @@ pub fn App() -> impl IntoElement {
         details: signal(true),
         filter_editing: signal(false),
         confetti: signal(Vec::new()),
+        clock: signal(0),
     };
     super::keys::bind_all(ctx);
     if is_terminal() {
@@ -379,6 +409,12 @@ pub fn App() -> impl IntoElement {
             super::explorer::tick(ctx)
         });
     }
+    // The spinners and bars: one clock, only while something is busy.
+    set_interval(Duration::from_millis(100), move || {
+        if read(ctx.snap, false, super::progress::busy) {
+            ctx.clock.update(|c| *c = c.wrapping_add(1));
+        }
+    });
     // The finish dialog's count-up and confetti: a frame about 30 times a second
     // while that dialog is open, nothing otherwise.
     let finish_since = stored(None::<Instant>);

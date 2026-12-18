@@ -692,6 +692,19 @@ fn deleting(ctx: Ctx) -> impl IntoElement {
     let body = view()
         .child(
             view()
+                .flex_row()
+                .items_center()
+                .gap(gx(8.0, 1.0))
+                .child(super::progress::spinner(ctx, |p| p.accent))
+                .child(txt(
+                    ctx,
+                    move || format!("{}%", (share() * 100.0).floor() as u32),
+                    13.0,
+                    |p| p.muted,
+                )),
+        )
+        .child(
+            view()
                 .h(px(8.0))
                 .rounded(px(99.0))
                 .overflow_hidden()
@@ -856,6 +869,24 @@ fn finish(ctx: Ctx) -> impl IntoElement {
                 .gap_x(gx(28.0, 3.0))
                 .child(recap_cell(ctx, move || f(&|_, _, _, before, _| human(before)), "free before", false))
                 .child(recap_cell(ctx, move || f(&|_, _, _, _, after| human(after)), "free now", true)),
+        )
+        // its room stays when the words go, so nothing moves
+        .child(
+            view().h(gy(18.0, 1.0)).child(when(
+                move || {
+                    dlg(ctx, false, |b| match b {
+                        DialogBody::Finish { settling, .. } => Some(*settling),
+                        _ => None,
+                    })
+                },
+                move || {
+                    super::progress::working(
+                        ctx,
+                        || "space is being released, updating".to_owned(),
+                        || None,
+                    )
+                },
+            )),
         )
         .child(warn_line(ctx, move || {
             dlg(ctx, String::new(), |b| match b {

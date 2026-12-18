@@ -64,6 +64,8 @@ pub struct Ctx {
     pub filter_editing: Signal<bool>,
     /// The confetti falling in the finish dialog.
     pub confetti: Signal<Vec<super::confetti::Piece>>,
+    /// 100 ms ticks that move spinners and bars; it runs only while something is busy.
+    pub clock: Signal<u64>,
 }
 
 impl Ctx {

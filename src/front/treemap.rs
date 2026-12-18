@@ -344,6 +344,7 @@ mod grid_tests {
             mtime: 0,
             mark: crate::bridge::MarkView::Unmarked,
             queued: false,
+            scanning: None,
             safety: "safe",
             kids: Vec::new(),
         }

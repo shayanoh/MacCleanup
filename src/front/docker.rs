@@ -445,20 +445,9 @@ fn stats(ctx: Ctx) -> View {
                     }))
             },
         ))
-        .child(txt(
-            ctx,
-            move || {
-                with_d(ctx, String::new(), |d| {
-                    d.status
-                        .reading
-                        .as_ref()
-                        .map(|w| w.phase.clone())
-                        .unwrap_or_default()
-                })
-            },
-            13.5,
-            |p| p.muted,
-        ))
+        .child(super::progress::reading(ctx, move || {
+            with_d(ctx, None, |d| d.status.reading.clone())
+        }))
 }
 
 // ---------- the table ----------
@@ -783,6 +772,18 @@ fn line_name(ctx: Ctx, e: nsh_core::element::Memo<Option<Entry>>) -> View {
         .child(when(can_look, move || {
             icon(ctx, Icon::Open, 12.0, |p| p.muted)
         }))
+        // its part of the tab, as the old pages' share bar showed
+        .child(when(
+            move || e.with(|e| matches!(e, Some(Entry::Line(l)) if l.share.is_some())),
+            move || {
+                super::progress::bar(ctx, 6, move || {
+                    e.with(|e| match e {
+                        Some(Entry::Line(l)) => l.share,
+                        _ => None,
+                    })
+                })
+            },
+        ))
         .child(txt(
             ctx,
             move || l(&|l| l.tags.join(" \u{b7} ")),

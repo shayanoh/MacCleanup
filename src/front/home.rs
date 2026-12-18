@@ -264,9 +264,9 @@ pub fn home(ctx: Ctx) -> View {
                 format!(
                     "{} · {} files · {} ({} on disk){}",
                     if h.scanning {
-                        "Scanning"
+                        format!("{} Scanning", super::progress::frame(ctx.clock.get()))
                     } else {
-                        "✓ Scan complete"
+                        "✓ Scan complete".to_owned()
                     },
                     compact(h.files),
                     human(h.bytes),

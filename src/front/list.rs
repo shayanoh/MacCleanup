@@ -366,33 +366,41 @@ fn top_bar(ctx: Ctx) -> View {
 }
 
 fn progress(ctx: Ctx) -> View {
-    let words = move || {
-        read(ctx.snap, String::new(), |s| {
-            let mut parts: Vec<String> = Vec::new();
-            if s.status.scanning {
-                parts.push(format!("Scanning… {} files", s.status.files));
-            }
-            for w in [&s.status.apps, &s.status.tools, &s.status.building]
-                .into_iter()
-                .flatten()
-            {
-                if w.total > 0 {
-                    parts.push(format!("{} {}/{}", w.phase, w.done, w.total));
-                } else {
-                    parts.push(format!("{}…", w.phase));
-                }
-            }
-            parts.join(" · ")
+    use super::progress::{reading, working};
+    let any = move || {
+        read(ctx.snap, false, |s| {
+            s.status.scanning
+                || s.status.apps.is_some()
+                || s.status.tools.is_some()
+                || s.status.building.is_some()
         })
     };
-    view().child(when(
-        move || !words().is_empty(),
-        move || {
-            view()
-                .pb(gy(8.0, 0.0))
-                .child(txt(ctx, words, 12.5, |p| p.caution))
-        },
-    ))
+    view().child(when(any, move || {
+        view()
+            .pb(gy(8.0, 0.0))
+            .gap(px(2.0))
+            .child(when(
+                move || read(ctx.snap, false, |s| s.status.scanning),
+                move || {
+                    working(
+                        ctx,
+                        move || {
+                            format!("scanning… {} files", read(ctx.snap, 0, |s| s.status.files))
+                        },
+                        || None,
+                    )
+                },
+            ))
+            .child(reading(ctx, move || {
+                read(ctx.snap, None, |s| s.status.apps.clone())
+            }))
+            .child(reading(ctx, move || {
+                read(ctx.snap, None, |s| s.status.tools.clone())
+            }))
+            .child(reading(ctx, move || {
+                read(ctx.snap, None, |s| s.status.building.clone())
+            }))
+    }))
 }
 
 fn tabs(ctx: Ctx) -> View {
@@ -827,8 +835,8 @@ fn line_row(ctx: Ctx, at: Position) -> View {
                 } => {
                     if *queued {
                         "waiting".to_owned()
-                    } else if scanning.is_some() {
-                        "scanning…".to_owned()
+                    } else if let Some(files) = scanning {
+                        format!("{} {files}", super::progress::frame(ctx.clock.get()))
                     } else {
                         frees.map_or_else(|| "…".to_owned(), human)
                     }

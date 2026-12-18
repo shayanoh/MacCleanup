@@ -126,16 +126,9 @@ fn pinned(ctx: Ctx) -> View {
                 .child(stat(ctx, "at start", move || {
                     human(with_tm(ctx, 0, |v| v.free_start))
                 }))
-                .child(txt(
-                    ctx,
-                    move || {
-                        with_tm(ctx, String::new(), |v| {
-                            v.work.as_ref().map(|w| w.phase.clone()).unwrap_or_default()
-                        })
-                    },
-                    13.5,
-                    |p| p.muted,
-                )),
+                .child(super::progress::reading(ctx, move || {
+                    with_tm(ctx, None, |v| v.work.clone())
+                })),
         )
 }
 
@@ -273,7 +266,22 @@ fn line(ctx: Ctx, at: Position) -> View {
                 ))
                 .child(when(
                     move || r.with(|r| r.as_ref().is_some_and(|r| r.state != "not_measured")),
-                    move || txt(ctx, move || get(&|r| r.text.clone()), 13.5, |p| p.muted),
+                    move || {
+                        txt(
+                            ctx,
+                            move || {
+                                // measuring now: a spinner before the figures so far
+                                let words = get(&|r| r.text.clone());
+                                if get(&|r| r.state.to_owned()) == "measuring" {
+                                    format!("{} {words}", super::progress::frame(ctx.clock.get()))
+                                } else {
+                                    words
+                                }
+                            },
+                            13.5,
+                            |p| p.muted,
+                        )
+                    },
                 )),
         )
         .child(view().w(w(1)).items_end().child(txt(

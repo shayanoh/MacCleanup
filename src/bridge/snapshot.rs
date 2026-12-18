@@ -185,6 +185,8 @@ pub struct RowView {
     pub mark: MarkView,
     /// A folder the scan has not started yet.
     pub queued: bool,
+    /// A folder being counted now, with the files counted so far.
+    pub scanning: Option<u64>,
     /// `"safe"`, `"caution"` or `"guard"`; the page never decides this.
     pub safety: &'static str,
     /// A folder's largest sub-folders, for the nested treemap.

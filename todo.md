@@ -6,7 +6,7 @@ Cmd+click to mark. Treemap hover tooltip only if nsh has a way to show it.
 
 ## Home and Explorer parity
 - [x] Home: Enter / click on a biggest folder opens it in the Explorer (`OpenHomeFolder`)
-- [x] Home: reminders show the page they lead to ("Time Machine", ...), compact file count, scan spinner, empty-list words (spinner still a plain word)
+- [x] Home: reminders show the page they lead to ("Time Machine", ...), compact file count, scan spinner, empty-list words
 - [x] Explorer: "← Back to <page>" button when opened from a list page (`explorer.back`)
 - [x] Explorer: treemap hover tooltip in the window (an nsh `overlay().hint`: name, size, path; written, never seen on screen). The terminal has none: its boxes are text and its footer is ours
 - [ ] Menu bar items of the old Tauri app: nsh gives a default app menu; check About / Hide / Edit / Window on screen
@@ -38,3 +38,5 @@ Cmd+click to mark. Treemap hover tooltip only if nsh has a way to show it.
 - Caches tabs: terminal switches them with `,` and `.` (the old terminal showed all parts in one list)
 - Snapshots are built on a thread now (`front/session.rs`): a list's snapshot took 170 ms in a debug build and starved the UI
 - Docker: `J`/`K` scroll the details pane (the old terminal's keys) has no command in the bridge yet; the pane clips instead
+
+- [x] Progress indicators (spinner, eighths bar, sweeping bar, per-row counting, share bar, delete percent, settling line): `front/progress.rs`, one 100 ms clock that runs only while busy

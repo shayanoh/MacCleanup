@@ -461,6 +461,8 @@ fn table_head(ctx: Ctx) -> View {
                     }),
             ),
         );
+    // the terminal draws a share bar after the name (the old app's column)
+    row = row.child(view().w(gx(0.0, 9.0)));
     for ((label, by, key), width) in COLUMNS.into_iter().zip(widths) {
         row = row.child(head_cell(ctx, label, by, key, width.0, width.1));
     }
@@ -695,18 +697,51 @@ fn table_row(ctx: Ctx, at: Position) -> View {
                         ),
                 ),
         )
+        .child(view().w(gx(0.0, 9.0)).child(when(is_terminal, move || {
+            // a folder being counted shows its spinner in its size cell; the rest a bar
+            txt(
+                ctx,
+                move || {
+                    row.with(|r| {
+                        r.as_ref().map_or_else(String::new, |r| {
+                            if r.queued || r.scanning.is_some() {
+                                String::new()
+                            } else {
+                                super::progress::bar_text(share() as f64, 8)
+                            }
+                        })
+                    })
+                },
+                13.5,
+                |p| p.accent,
+            )
+            .text_color(move || rgb(hue(&ctx.pal())))
+        })))
         .child(num(|r| human(r.size), gx(92.0, 11.0), false))
-        .child(num(
-            |r| {
-                if r.queued {
-                    "queued".to_owned()
-                } else {
-                    human(r.disk)
-                }
-            },
-            gx(92.0, 11.0),
-            true,
-        ))
+        .child(
+            view().w(gx(92.0, 11.0)).items_end().child(
+                txt(
+                    ctx,
+                    move || {
+                        row.with(|r| {
+                            r.as_ref().map_or_else(String::new, |r| {
+                                if r.queued {
+                                    "queued".to_owned()
+                                } else if let Some(files) = r.scanning {
+                                    // counting now: a spinner and the files so far
+                                    format!("{} {files}", super::progress::frame(ctx.clock.get()))
+                                } else {
+                                    human(r.disk)
+                                }
+                            })
+                        })
+                    },
+                    13.5,
+                    |p| p.text,
+                )
+                .font_weight(FontWeight::SEMIBOLD),
+            ),
+        )
         .child(num(
             |r| {
                 if r.safety == "guard" {
@@ -804,19 +839,15 @@ fn top_bar(ctx: Ctx) -> View {
                 .truncate(),
             ),
         )
-        .child(txt(
-            ctx,
+        .child(when(
+            move || read(ctx.snap, false, |s| s.explorer.scanning),
             move || {
-                read(ctx.snap, String::new(), |s| {
-                    if s.explorer.scanning {
-                        format!("Scanning… {} files", s.status.files)
-                    } else {
-                        String::new()
-                    }
-                })
+                super::progress::working(
+                    ctx,
+                    move || format!("scanning… {} files", read(ctx.snap, 0, |s| s.status.files)),
+                    || None,
+                )
             },
-            12.5,
-            |p| p.caution,
         ))
         .child(when(
             move || read(ctx.snap, false, |s| s.explorer.back.is_some()),

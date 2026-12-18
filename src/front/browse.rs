@@ -365,18 +365,13 @@ pub fn page(ctx: Ctx) -> View {
                             "folders counted with everything inside",
                             move || human(with_b(ctx, 0, |b| b.total)),
                         ))
-                        .child(txt(
-                            ctx,
-                            move || {
-                                if with_b(ctx, false, |b| b.loading) {
-                                    "reading the folder".to_owned()
-                                } else {
-                                    String::new()
-                                }
-                            },
-                            13.5,
-                            |p| p.muted,
-                        )),
+                        .child(super::progress::reading(ctx, move || {
+                            with_b(ctx, false, |b| b.loading).then(|| crate::bridge::WorkView {
+                                phase: "reading the folder".into(),
+                                done: 0,
+                                total: 0,
+                            })
+                        })),
                 )
                 .child(when(
                     move || with_b(ctx, false, |b| !b.entries.is_empty()),

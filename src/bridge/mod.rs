@@ -492,6 +492,7 @@ impl Bridge {
                 mtime: r.mtime,
                 mark: (&self.session.mark_state(&r.path)).into(),
                 queued: r.queued(),
+                scanning: (!r.queued() && r.scanning).then_some(r.files),
                 safety: dialogs::safety_name(self.session.policy.classify(&r.path)),
                 kids: if i < KIDS_ROWS {
                     self.kids(r)
