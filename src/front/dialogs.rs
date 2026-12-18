@@ -167,13 +167,18 @@ thread_local! {
 /// Where the focus starts once a dialog's buttons exist.
 fn start_focus(ctx: Ctx) {
     let n = BUTTONS.with(|b| b.borrow().len());
-    let at = if FIRST.with(std::cell::Cell::get) {
-        0
-    } else {
-        n.saturating_sub(1)
-    };
+    let first = FIRST.with(std::cell::Cell::get);
     // after the dialog is built: a signal is not written while a view is made
-    set_timeout(std::time::Duration::ZERO, move || ctx.dialog_focus.set(at));
+    set_timeout(std::time::Duration::ZERO, move || {
+        // the first (or last) button that can be pressed: a locked "Run commands" is skipped
+        let ok: Vec<bool> = BUTTONS.with(|b| b.borrow().iter().map(|(e, _)| e()).collect());
+        let at = if first {
+            ok.iter().position(|e| *e)
+        } else {
+            ok.iter().rposition(|e| *e)
+        };
+        ctx.dialog_focus.set(at.unwrap_or(n.saturating_sub(1)));
+    });
 }
 
 // ---------------------------------------------------------------- pieces
@@ -198,7 +203,9 @@ fn button(
         b.push((std::rc::Rc::new(enabled), action.clone()));
         b.len() - 1
     });
-    let focused = move || ctx.dialog_focus.get() == index;
+    let focused = move || ctx.dialog_focus.get() == index && enabled();
+    // a terminal has no opacity: a disabled button is drawn flat, in the faint color
+    let off = move || is_terminal() && !enabled();
     view()
         .h(gy(32.0, 1.0))
         .px(gx(14.0, 1.0))
@@ -210,6 +217,9 @@ fn button(
             if focused() {
                 return ctx.c(|p| p.accent)();
             }
+            if off() {
+                return ctx.c(|p| p.line_soft)();
+            }
             match look() {
                 Look::Plain => ctx.c(|p| p.line)(),
                 Look::Primary => tint(0, 0),
@@ -217,6 +227,7 @@ fn button(
             }
         })
         .bg(move || match look() {
+            _ if off() => ctx.c(|p| p.raise)(),
             // the focused button is the one band in the accent in a terminal
             _ if focused() && is_terminal() => ctx.c(|p| p.accent)(),
             Look::Plain => ctx.c(|p| p.raise)(),
@@ -245,6 +256,7 @@ fn button(
             .text_size(font(13.5))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(move || match look() {
+                _ if off() => ctx.c(|p| p.faint)(),
                 _ if focused() && is_terminal() => ctx.c(|p| p.accent_ink)(),
                 Look::Plain => ctx.c(|p| p.text)(),
                 Look::Primary => ctx.c(|p| p.accent_ink)(),
@@ -421,7 +433,7 @@ fn sheet(
                     .py(gy(14.0, 1.0))
                     .border_t(px(1.0))
                     .border_t_color(ctx.c(|p| p.line_soft))
-                    .child(footer),
+                    .child(footer.flex_1()),
             )
             .child(when(
                 move || kind(ctx) == "finish" && ctx.confetti.with(|c| !c.is_empty()),
@@ -636,6 +648,12 @@ fn review(ctx: Ctx) -> impl IntoElement {
     let body = scroll()
         .element_ref(&ctx.review_scroll)
         .max_h(gy(380.0, 13.0))
+        .on_layout(move |b: &Bounds<Points>| {
+            if ctx.review_view_h.get_untracked() != b.size.height.0 {
+                ctx.review_view_h.set(b.size.height.0);
+            }
+        })
+        .on_scroll_end(move |o: &Point<Points>| ctx.review_y.set(o.y.0))
         .on_scroll(move |e: &ScrollEvent| {
             ctx.review_y.set(e.offset.y.0);
             ctx.review_view_h.set(e.size.height.0);
@@ -654,7 +672,7 @@ fn review(ctx: Ctx) -> impl IntoElement {
         if blocked() {
             "Cancel, then mark what it needs"
         } else if unseen() {
-            "Scroll to the end (j/k, PageDown) to run"
+            "Scroll down to unlock"
         } else {
             ""
         }

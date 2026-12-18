@@ -516,7 +516,8 @@ pub fn review_at_end(ctx: Ctx) -> bool {
     ctx.review_view_h.get() > 0.0
         && ctx.review_content_h.get() > 0.0
         && (ctx.review_content_h.get() - ctx.review_view_h.get() < 1.0
-            || ctx.review_y.get() + 1.0 >= ctx.review_content_h.get() - ctx.review_view_h.get())
+            // within a line of the end: the window's offset can stop a few points short
+            || ctx.review_y.get() + 12.0 >= ctx.review_content_h.get() - ctx.review_view_h.get())
 }
 
 /// Scrolls the review's body by `lines` text lines (negative: up); `lines` of
