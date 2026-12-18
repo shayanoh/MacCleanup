@@ -1119,6 +1119,14 @@ impl Bridge {
         let node = Arc::clone(self.current());
         let mut rows = self.session.scanner.list_children(&node);
         self.session.update_marked_sizes(&rows);
+        // A protected entry cannot be deleted, so deleting it frees nothing,
+        // whatever it holds: say so before sorting by it, as the pages show it.
+        for r in rows
+            .iter_mut()
+            .filter(|r| self.session.policy.classify(&r.path) == crate::safety::Safety::Protected)
+        {
+            r.frees = Some(0);
+        }
         if !self.filter.is_empty() {
             let query = crate::filter::parse(&self.filter);
             rows.retain(|r| query.matches(&r.name.to_string_lossy()).is_some());
@@ -1444,6 +1452,22 @@ mod tests {
         assert!(b.session.marks.contains_key(&home.join("a.txt")));
         b.handle(Command::OpenFolder { id: dir }).unwrap();
         assert_eq!(b.current().path, home.join("dir"));
+    }
+
+    #[test]
+    fn a_protected_folder_frees_nothing_and_sorts_by_that() {
+        let (_d, _home, mut b) = bridge(&["Documents/a.txt", "one/b.txt", "two/c.txt"]);
+        b.snapshot();
+        b.handle(Command::SetSort { by: SortKey::Frees }).unwrap();
+        let rows = b.snapshot().explorer.rows;
+        let docs = rows.iter().find(|r| r.name == "Documents").unwrap();
+        assert_eq!(docs.safety, "guard");
+        assert_eq!(docs.frees, Some(0));
+        assert_eq!(
+            rows.last().map(|r| r.name.as_str()),
+            Some("Documents"),
+            "{rows:?}"
+        );
     }
 
     #[test]

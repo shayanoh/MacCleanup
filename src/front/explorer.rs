@@ -337,7 +337,13 @@ fn head_cell(
     view()
         .w(width)
         .items_end()
-        .on_press(move || send(Command::SetSort { by }))
+        .on_press(move || {
+            // Only descending is wanted: the session turns a second click on the
+            // same column around, so the same column is not asked for again.
+            if !sorted() {
+                send(Command::SetSort { by });
+            }
+        })
         .child(
             txt(
                 ctx,
@@ -380,7 +386,11 @@ fn table_head(ctx: Ctx) -> View {
             view().flex_1().child(
                 txt(ctx, || "Name".to_owned(), 12.5, |p| p.muted)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .on_press(|| send(Command::SetSort { by: SortKey::Name })),
+                    .on_press(move || {
+                        if read(ctx.snap, "", |s| s.explorer.sort) != "name" {
+                            send(Command::SetSort { by: SortKey::Name });
+                        }
+                    }),
             ),
         );
     for ((label, by, key), width) in COLUMNS.into_iter().zip(widths) {
