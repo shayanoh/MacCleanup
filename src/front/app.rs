@@ -69,6 +69,18 @@ fn nav_item(
                 send(Command::Show { page });
             }
         })
+        .child(view().mr(gx(10.0, 1.0)).child(super::icons::icon(
+            ctx,
+            super::icons::Icon::nav(index),
+            16.0,
+            move |p| {
+                if active() || page.is_some() {
+                    p.text
+                } else {
+                    p.faint
+                }
+            },
+        )))
         .child(
             view().flex_1().min_w(px(0.0)).child(
                 txt(ctx, move || title.to_owned(), 13.5, |p| p.muted)

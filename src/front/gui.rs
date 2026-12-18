@@ -19,29 +19,12 @@ fn icon_file() -> Option<std::path::PathBuf> {
     Some(path)
 }
 
-/// Standard base64, for the `data:` URL of the sidebar's icon.
-fn base64(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let n = chunk
-            .iter()
-            .enumerate()
-            .fold(0u32, |n, (i, b)| n | (u32::from(*b) << (16 - 8 * i)));
-        for i in 0..4 {
-            if i <= chunk.len() {
-                out.push(ALPHABET[(n >> (18 - 6 * i) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
-}
-
 pub fn run() -> Result<()> {
     // The app's own icon in the sidebar, as the Dock shows it.
-    let _ = super::ui::ICON_URL.set(format!("data:image/png;base64,{}", base64(ICON)));
+    let _ = super::ui::ICON_URL.set(format!(
+        "data:image/png;base64,{}",
+        super::icons::base64(ICON)
+    ));
     // `run_app` returns when the window or the app closes; the exit code it
     // reports is nsh's own and says nothing the session has not.
     let _ = platform::run_app(

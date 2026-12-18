@@ -237,6 +237,14 @@ fn warn_bar(ctx: Ctx, words: Box<dyn Fn() -> String>) -> View {
         .mb(gy(8.0, 0.0))
         .rounded(px(if is_terminal() { 0.0 } else { 8.0 }))
         .bg(ctx.a(|p| p.caution, 36))
+        .flex_row()
+        .items_center()
+        .child(view().mr(gx(8.0, 1.0)).child(super::icons::icon(
+            ctx,
+            super::icons::Icon::Warn,
+            16.0,
+            |p| p.caution,
+        )))
         .child(txt(ctx, words, 12.5, |p| p.caution))
 }
 

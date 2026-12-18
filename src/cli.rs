@@ -23,6 +23,10 @@ pub struct Cli {
     #[arg(long)]
     pub holding_dir: Option<PathBuf>,
 
+    /// Use plain ASCII symbols instead of Nerd Font icons (for terminals without one).
+    #[arg(long)]
+    pub ascii: bool,
+
     /// Open the window instead of the terminal app (needs a build with
     /// `--features gui`).
     #[arg(long)]
@@ -100,6 +104,7 @@ mod tests {
     fn defaults_are_off() {
         let cli = Cli::parse_from(["maccleanup"]);
         assert!(!cli.gui);
+        assert!(!cli.ascii);
         assert!(!cli.no_animation);
         assert_eq!(cli.root(), None);
         assert_eq!(cli.holding_dir, None);

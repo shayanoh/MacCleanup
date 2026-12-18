@@ -5,6 +5,7 @@
 
 use nsh_core::prelude::*;
 
+use super::icons::{Icon, icon};
 use super::session::send;
 use super::theme::Palette;
 use super::treemap::{Rect, TERMINAL, Tile, WINDOW, label_for, layout};
@@ -412,9 +413,12 @@ fn table_head(ctx: Ctx) -> View {
                 .child(when(
                     move || read(ctx.snap, false, |s| s.explorer.can_go_up),
                     move || {
-                        txt(ctx, || "↑".to_owned(), 14.0, |p| p.accent)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .on_press(|| send(Command::Up))
+                        view().on_press(|| send(Command::Up)).child(icon(
+                            ctx,
+                            Icon::Up,
+                            16.0,
+                            |p| p.accent,
+                        ))
                     },
                 )),
         )
@@ -600,6 +604,8 @@ fn table_row(ctx: Ctx, at: Position) -> View {
                                 // as wide as the name, and no wider: only the name opens
                                 .flex_shrink(1.0)
                                 .min_w(px(0.0))
+                                .flex_row()
+                                .items_center()
                                 .on_press(move || {
                                     let Some(r) = row.get_untracked() else { return };
                                     point_at(ctx, &r.key);
@@ -610,6 +616,21 @@ fn table_row(ctx: Ctx, at: Position) -> View {
                                         send(Command::Inspect { id: Some(r.id) });
                                     }
                                 })
+                                .child(view().mr(gx(6.0, 1.0)).child(when(
+                                    move || row.with(|r| r.as_ref().is_some_and(|r| r.is_dir)),
+                                    move || icon(ctx, Icon::Folder, 16.0, |p| p.muted),
+                                )))
+                                .child(when(
+                                    move || row.with(|r| r.as_ref().is_some_and(|r| !r.is_dir)),
+                                    move || {
+                                        view().mr(gx(6.0, 1.0)).child(icon(
+                                            ctx,
+                                            Icon::File,
+                                            16.0,
+                                            |p| p.faint,
+                                        ))
+                                    },
+                                ))
                                 .child(
                                     txt(
                                         ctx,
@@ -690,30 +711,15 @@ fn table_row(ctx: Ctx, at: Position) -> View {
                 .child(if is_terminal() {
                     view().child(txt(ctx, || "[i]".to_owned(), 13.5, |p| p.muted))
                 } else {
-                    view()
-                        .w(px(22.0))
-                        .h(px(22.0))
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(11.0))
-                        .border(px(1.5))
-                        .border_color(move || {
-                            let on = ctx.details.get()
-                                && row.with(|r| {
-                                    r.as_ref().is_some_and(|r| {
-                                        ctx.sel.with(|s| s.as_deref() == Some(r.key.as_str()))
-                                    })
-                                });
-                            if on {
-                                ctx.c(|p| p.accent)()
-                            } else {
-                                ctx.c(|p| p.faint)()
-                            }
-                        })
-                        .child(
-                            txt(ctx, || "i".to_owned(), 12.0, |p| p.muted)
-                                .font_weight(FontWeight::SEMIBOLD),
-                        )
+                    icon(ctx, Icon::Info, 18.0, move |p| {
+                        let on = ctx.details.get()
+                            && row.with(|r| {
+                                r.as_ref().is_some_and(|r| {
+                                    ctx.sel.with(|s| s.as_deref() == Some(r.key.as_str()))
+                                })
+                            });
+                        if on { p.accent } else { p.muted }
+                    })
                 }),
         )
 }

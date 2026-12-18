@@ -11,6 +11,7 @@ mod footer;
 mod gui;
 mod held;
 mod home;
+mod icons;
 mod inspector;
 mod keys;
 mod quit;
@@ -69,6 +70,7 @@ pub fn run(cli: Cli) -> Result<()> {
     if !cli.gui && !(std::io::stdout().is_terminal() && std::io::stdin().is_terminal()) {
         bail!("MacCleanup needs an interactive terminal (or --gui for the window)");
     }
+    icons::set_ascii(cli.ascii);
     session::install(open(&cli, paths)?);
     quit::watch_signals().context("cannot watch for signals")?;
     #[cfg(feature = "gui")]
