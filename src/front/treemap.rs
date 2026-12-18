@@ -18,8 +18,8 @@ pub struct Metrics {
     pad: f32,
     gap: f32,
     /// A sliver draws as a stray edge; the list still has the row.
-    min_w: f32,
-    min_h: f32,
+    pub min_w: f32,
+    pub min_h: f32,
     kid_top: f32,
     kid_pad: f32,
     /// A box smaller than this keeps its sub-folders to itself.
@@ -48,8 +48,8 @@ pub const WINDOW: Metrics = Metrics {
 pub const TERMINAL: Metrics = Metrics {
     pad: 0.0,
     gap: 0.0,
-    min_w: 24.0,
-    min_h: 32.0,
+    min_w: 8.0,
+    min_h: 16.0,
     kid_top: 48.0,
     // the parent's outline is the first cell; the second is air
     kid_pad: 16.0,
@@ -60,7 +60,7 @@ pub const TERMINAL: Metrics = Metrics {
 
 impl Metrics {
     /// `r` with every edge moved to the nearest grid line (adjacent boxes stay adjacent).
-    fn snapped(&self, r: Rect) -> Rect {
+    pub fn snapped(&self, r: Rect) -> Rect {
         let Some((cw, ch)) = self.grid else { return r };
         let (x0, y0) = ((r.x / cw).round() * cw, (r.y / ch).round() * ch);
         let (x1, y1) = (
@@ -173,7 +173,7 @@ fn join(path: &str, name: &str) -> String {
 }
 
 /// How much text a box has room for.
-fn label_for(m: &Metrics, depth: u8, r: &Rect) -> u8 {
+pub fn label_for(m: &Metrics, depth: u8, r: &Rect) -> u8 {
     if m.grid.is_some() {
         // cells, inside a one-cell outline: a name needs 3 columns and a row
         // between the borders, a size a second row
@@ -261,7 +261,7 @@ pub fn layout(m: &Metrics, path: &str, rows: &[RowView], width: f32, height: f32
                 w: k.w,
                 h: k.h,
             });
-            if abs.w < m.min_w.min(24.0) || abs.h < m.min_h.min(32.0) {
+            if abs.w < m.min_w || abs.h < m.min_h {
                 continue;
             }
             let kid_rect = Rect {

@@ -7,6 +7,7 @@ mod explorer;
 #[cfg(feature = "gui")]
 mod gui;
 mod home;
+mod keys;
 mod quit;
 mod session;
 mod theme;

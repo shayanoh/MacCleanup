@@ -38,7 +38,13 @@ fn while_scanning() -> LayoutAnimation {
     }
 }
 
-fn nav_item(ctx: Ctx, title: &'static str, page: Option<(PageName, &'static str)>) -> View {
+fn nav_item(
+    ctx: Ctx,
+    index: usize,
+    title: &'static str,
+    page: Option<(PageName, &'static str)>,
+) -> View {
+    let under_cursor = move || ctx.menu_focus.get() && ctx.menu_cursor.get() == index;
     let active = move || page.is_some_and(|(_, name)| read(ctx.snap, false, |s| s.screen == name));
     view()
         .flex_row()
@@ -49,6 +55,8 @@ fn nav_item(ctx: Ctx, title: &'static str, page: Option<(PageName, &'static str)
         .bg(move || {
             if active() {
                 ctx.a(|p| p.accent, ctx.pal().accent_soft_alpha)()
+            } else if under_cursor() {
+                ctx.c(|p| p.hover)()
             } else {
                 tint(0, 0)
             }
@@ -214,7 +222,7 @@ fn gauge(ctx: Ctx) -> View {
 }
 
 fn sidebar(ctx: Ctx) -> View {
-    let planned = move |t: &'static str| nav_item(ctx, t, None);
+    let planned = move |i: usize, t: &'static str| nav_item(ctx, i, t, None);
     view()
         .w(gx(224.0, 28.0))
         .px(gx(10.0, 1.0))
@@ -248,21 +256,22 @@ fn sidebar(ctx: Ctx) -> View {
                 ),
         )
         .child(nav_group(ctx, "Browse"))
-        .child(nav_item(ctx, "Home", Some((PageName::Home, "home"))))
+        .child(nav_item(ctx, 0, "Home", Some((PageName::Home, "home"))))
         .child(nav_item(
             ctx,
+            1,
             "Explorer",
             Some((PageName::Explorer, "explorer")),
         ))
         .child(nav_group(ctx, "Clean up"))
-        .child(planned("Leftovers"))
-        .child(planned("Uninstall"))
-        .child(planned("Caches & Projects"))
-        .child(planned("Docker"))
-        .child(planned("Time Machine"))
-        .child(planned("Runtimes"))
+        .child(planned(2, "Leftovers"))
+        .child(planned(3, "Uninstall"))
+        .child(planned(4, "Caches & Projects"))
+        .child(planned(5, "Docker"))
+        .child(planned(6, "Time Machine"))
+        .child(planned(7, "Runtimes"))
         .child(nav_group(ctx, "Kept for now"))
-        .child(planned("To Be Deleted"))
+        .child(planned(8, "To Be Deleted"))
         .child(view().flex_1())
         .child(gauge(ctx))
         .child(view().mx(gx(4.0, 0.0)).mt(gy(10.0, 1.0)).child(seg(
@@ -297,7 +306,24 @@ pub fn App() -> impl IntoElement {
         map_size: signal((0.0, 0.0)),
         sel: signal(None),
         theme: signal(super::theme::load()),
+        cursor: signal(0),
+        filter: signal(String::new()),
+        graph: signal(0),
+        map_h: signal(if is_terminal() { 18.0 * CELL_H } else { 292.0 }),
+        list: element_ref(),
+        filter_box: element_ref(),
+        menu_focus: signal(true),
+        menu_cursor: signal(0),
+        hover: signal(None),
+        toast: signal(None),
     };
+    super::keys::bind_all(ctx);
+    if is_terminal() {
+        // The terminal's own box motion: a frame about 30 times a second.
+        set_interval(Duration::from_millis(33), move || {
+            super::explorer::tick(ctx)
+        });
+    }
     let last_layout = stored(Instant::now());
     let layout_due = stored(false);
     set_interval(Duration::from_millis(50), move || {
@@ -334,7 +360,16 @@ pub fn App() -> impl IntoElement {
                 animate_layout(while_scanning());
             }
             ctx.snap.set(Some(next));
-            super::explorer::relayout(ctx);
+            super::explorer::relayout(
+                ctx,
+                if path_changed {
+                    Some(600.0)
+                } else if scanning {
+                    Some(400.0)
+                } else {
+                    None
+                },
+            );
             last_layout.with(|t| *t = Instant::now());
             layout_due.with(|d| *d = false);
         } else {
@@ -355,6 +390,27 @@ pub fn App() -> impl IntoElement {
             .child(when(
                 move || read(ctx.snap, false, |s| s.screen == "explorer"),
                 move || super::explorer::explorer(ctx),
+            ))
+            .child(when(
+                move || ctx.toast.with(Option::is_some),
+                move || {
+                    view()
+                        .absolute()
+                        .bottom(gy(20.0, 1.0))
+                        .left(gx(250.0, 30.0))
+                        .px(gx(14.0, 1.0))
+                        .py(gy(8.0, 0.0))
+                        .rounded(px(if is_terminal() { 0.0 } else { 10.0 }))
+                        .bg(ctx.c(|p| p.raise))
+                        .border_1()
+                        .border_color(ctx.c(|p| p.line))
+                        .child(txt(
+                            ctx,
+                            move || ctx.toast.get().unwrap_or_default(),
+                            13.0,
+                            |p| p.text,
+                        ))
+                },
             ))
     };
     // Every way out asks the session (it may defer or warn): the close

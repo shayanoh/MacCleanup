@@ -67,6 +67,13 @@ fn folder_row(ctx: Ctx, at: Position) -> View {
         .pr(gx(14.0, 1.0))
         .border_t(px(1.0))
         .border_t_color(ctx.c(|p| p.line_soft))
+        .bg(move || {
+            if !ctx.menu_focus.get() && ctx.cursor.get() == i {
+                ctx.c(|p| p.hover)()
+            } else {
+                tint(0, 0)
+            }
+        })
         .on_press(move || {
             let id = get(|f| f.id.clone());
             if !id.is_empty() {
@@ -250,7 +257,8 @@ pub fn home(ctx: Ctx) -> View {
                 .h(gy(34.0, 1.0))
                 .items_center()
                 .pl(gx(8.0, 0.0))
-                .pr(gx(14.0, 1.0))
+                // the rows below have a scrollbar of one cell in a terminal; the header does not
+                .pr(gx(14.0, 2.0))
                 .bg(move || {
                     let p = ctx.pal();
                     rgb(super::theme::mix(p.raise, p.panel, 55))

@@ -32,6 +32,23 @@ pub struct Ctx {
     /// The selected row's key.
     pub sel: Signal<Option<String>>,
     pub theme: Signal<Theme>,
+    /// The keyboard's row: an index into the Explorer's rows, or Home's folders.
+    pub cursor: Signal<usize>,
+    /// The filter box's text (the session has its own copy, set on every edit).
+    pub filter: Signal<String>,
+    /// Which graph: 0 treemap, 1 bars, 2 none.
+    pub graph: Signal<usize>,
+    /// The graph panel's height in points (`[` and `]` change it).
+    pub map_h: Signal<f32>,
+    pub list: ElementRef,
+    pub filter_box: ElementRef,
+    /// The menu has the keyboard (it does at start, as in the old terminal app).
+    pub menu_focus: Signal<bool>,
+    pub menu_cursor: Signal<usize>,
+    /// The row key under the pointer, in the list or on the map: both show it.
+    pub hover: Signal<Option<String>>,
+    /// A short notice (an unbuilt page), cleared by a timer.
+    pub toast: Signal<Option<String>>,
 }
 
 impl Ctx {

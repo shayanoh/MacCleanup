@@ -7,12 +7,107 @@ use nsh_core::prelude::*;
 
 use super::session::send;
 use super::theme::Palette;
-use super::treemap::{TERMINAL, Tile, WINDOW, layout};
+use super::treemap::{Rect, TERMINAL, Tile, WINDOW, label_for, layout};
 use super::ui::*;
 use crate::bridge::{Command, RowView, SortKey};
 
+/// The terminal's own motion between two sets of boxes. nsh animates frames
+/// but sizes a text box by its content, so the boxes are tweened here: the
+/// same ones (by key) move and resize, leaving ones shrink away, arriving ones
+/// grow in, as `gui-web/src/navigate.ts` does in the window.
+struct Tween {
+    from: Vec<Tile>,
+    to: Vec<Tile>,
+    start: std::time::Instant,
+    ms: f32,
+}
+
+thread_local! {
+    static TWEEN: std::cell::RefCell<Option<Tween>> = const { std::cell::RefCell::new(None) };
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+fn lerp_rect(a: Rect, b: Rect, t: f32) -> Rect {
+    Rect {
+        x: lerp(a.x, b.x, t),
+        y: lerp(a.y, b.y, t),
+        w: lerp(a.w, b.w, t),
+        h: lerp(a.h, b.h, t),
+    }
+}
+
+/// The same box, smaller, about its middle (`small` in navigate.ts).
+fn smaller(r: Rect) -> Rect {
+    Rect {
+        x: r.x + r.w * 0.2,
+        y: r.y + r.h * 0.2,
+        w: r.w * 0.6,
+        h: r.h * 0.6,
+    }
+}
+
+/// 0 to 1 along `cubic-bezier(0.45, 0, 0.25, 1)`, near enough: smoothstep.
+fn ease(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The boxes `linear` (0 to 1) of the way from `from` to `to`.
+fn between(from: &[Tile], to: &[Tile], linear: f32) -> Vec<Tile> {
+    let e = ease(linear);
+    let mut out = Vec::with_capacity(to.len() + from.len() / 4);
+    let place = |mut t: Tile, rect: Rect| {
+        t.rect = TERMINAL.snapped(rect);
+        t.label = label_for(&TERMINAL, t.depth, &t.rect);
+        t
+    };
+    for old in from.iter().filter(|o| !to.iter().any(|n| n.key == o.key)) {
+        if e < 0.7 {
+            out.push(place(
+                old.clone(),
+                lerp_rect(old.rect, smaller(old.rect), e / 0.7),
+            ));
+        }
+    }
+    for new in to {
+        match from.iter().find(|o| o.key == new.key) {
+            Some(old) => out.push(place(new.clone(), lerp_rect(old.rect, new.rect, e))),
+            None if e >= 0.25 => {
+                out.push(place(
+                    new.clone(),
+                    lerp_rect(smaller(new.rect), new.rect, (e - 0.25) / 0.75),
+                ));
+            }
+            None => {}
+        }
+    }
+    out.retain(|t| t.rect.w >= TERMINAL.min_w && t.rect.h >= TERMINAL.min_h);
+    out
+}
+
+/// One frame of the running tween (about 30 times a second; free when idle).
+pub fn tick(ctx: Ctx) {
+    let frame = TWEEN.with(|tween| {
+        let mut tween = tween.borrow_mut();
+        let t = tween.as_ref()?;
+        let linear = t.start.elapsed().as_secs_f32() * 1000.0 / t.ms;
+        if linear >= 1.0 {
+            return tween.take().map(|t| t.to);
+        }
+        Some(between(&t.from, &t.to, linear))
+    });
+    if let Some(tiles) = frame {
+        ctx.tiles.set(tiles);
+    }
+}
+
 /// Lays the treemap out again from the current path, rows and map size.
-pub fn relayout(ctx: Ctx) {
+/// `motion` is how many milliseconds to glide there (a terminal's own tween;
+/// a window animates through `animate_layout`, set by the caller).
+pub fn relayout(ctx: Ctx, motion: Option<f32>) {
     let (w, h) = ctx.map_size.get_untracked();
     let path = ctx.snap.with(|s| {
         s.as_ref()
@@ -26,6 +121,29 @@ pub fn relayout(ctx: Ctx) {
         }
         _ => Vec::new(),
     };
+    let animate = ctx.snap.with(|s| s.as_ref().is_none_or(|s| s.animate));
+    if is_terminal() {
+        let shown = ctx.tiles.get_untracked();
+        match motion {
+            Some(ms) if animate && !shown.is_empty() && !tiles.is_empty() => {
+                TWEEN.with(|t| {
+                    *t.borrow_mut() = Some(Tween {
+                        from: shown,
+                        to: tiles,
+                        start: std::time::Instant::now(),
+                        ms,
+                    });
+                });
+            }
+            _ => {
+                TWEEN.with(|t| *t.borrow_mut() = None);
+                if ctx.tiles.with(|old| *old != tiles) {
+                    ctx.tiles.set(tiles);
+                }
+            }
+        }
+        return;
+    }
     // Equal boxes notify nobody: a rescan that changed nothing redraws nothing.
     if ctx.tiles.with(|old| *old != tiles) {
         ctx.tiles.set(tiles);
@@ -52,6 +170,11 @@ fn ring(color: Rgba, spread: f32) -> BoxShadow {
     }
 }
 
+/// Whether the pointer is on the row `key` (in the list or on the map).
+fn hovered(ctx: Ctx, key: &str) -> bool {
+    ctx.hover.with(|h| h.as_deref() == Some(key))
+}
+
 /// One box of the map: `.tile` (depth 0) or `.kid` (depth 1).
 fn window_tile(ctx: Ctx, t: ReadSignal<Tile>) -> View {
     let hue = move |p: &Palette| p.safety(t.get().safety);
@@ -67,15 +190,21 @@ fn window_tile(ctx: Ctx, t: ReadSignal<Tile>) -> View {
         .w(move || px(t.get().rect.w))
         .h(move || px(t.get().rect.h))
         .overflow_hidden()
+        // Padding is a floor on a box's size (here as on the web page): a tiny
+        // box shows no text and gets none, or it grows over its neighbours.
         .px(move || {
-            if depth() == 0 {
+            if t.get().label == 0 {
+                px(0.0)
+            } else if depth() == 0 {
                 gx(10.0, 1.0)
             } else {
                 gx(7.0, 1.0)
             }
         })
         .py(move || {
-            if depth() == 0 {
+            if t.get().label == 0 {
+                px(0.0)
+            } else if depth() == 0 {
                 gy(8.0, 0.0)
             } else {
                 gy(5.0, 0.0)
@@ -104,7 +233,10 @@ fn window_tile(ctx: Ctx, t: ReadSignal<Tile>) -> View {
         .style_with(move |s| {
             let p = ctx.pal();
             let own = hue(&p);
-            let shadows = if is_selected() {
+            let shadows = if !is_selected() && hovered(ctx, &t.get().row_key) {
+                // `.tile:hover, .tile.hov`
+                vec![ring(rgb(p.accent), 2.0)]
+            } else if is_selected() {
                 // `inset 0 0 0 3px text, inset 0 0 0 5px panel`
                 vec![ring(rgb(p.text), 3.0), ring(rgb(p.panel), 5.0)]
             } else if depth() == 0 {
@@ -114,6 +246,8 @@ fn window_tile(ctx: Ctx, t: ReadSignal<Tile>) -> View {
             };
             s.shadow(shadows)
         })
+        .on_mouse_enter(move |_: &MouseEvent| ctx.hover.set(Some(t.get_untracked().row_key)))
+        .on_mouse_leave(move |_: &MouseEvent| ctx.hover.set(None))
         .on_press(move || {
             let tile = t.get_untracked();
             activate(ctx, tile.row_key, tile.row_id, tile.is_dir);
@@ -183,47 +317,60 @@ const COLUMNS: [(&str, SortKey, &str); 4] = [
     ("Modified", SortKey::Modified, "modified"),
 ];
 
-fn head_cell(ctx: Ctx, label: &'static str, by: SortKey, key: &'static str, width: Points) -> View {
+fn head_cell(
+    ctx: Ctx,
+    label: &'static str,
+    by: SortKey,
+    key: &'static str,
+    window: f32,
+    cells: f32,
+) -> View {
+    // A pressable view is a control in a terminal, which adds a cell on each
+    // side: shrink it by the two so the column lines up with the rows'.
+    let width = if is_terminal() {
+        gx(window, cells - 2.0)
+    } else {
+        gx(window, cells)
+    };
     let sorted = move || read(ctx.snap, false, |s| s.explorer.sort == key);
+    // One text, as the rows' cells are: a row of two texts is wider in a terminal.
     view()
         .w(width)
         .items_end()
         .on_press(move || send(Command::SetSort { by }))
         .child(
-            view()
-                .flex_row()
-                .child(
-                    txt(ctx, move || label.to_owned(), 12.5, |p| p.muted)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(move || {
-                            if sorted() {
-                                ctx.c(|p| p.text)()
-                            } else {
-                                ctx.c(|p| p.muted)()
-                            }
-                        }),
-                )
-                .child(
-                    text(move || if sorted() { " ↓" } else { "" })
-                        .text_size(font(12.5))
-                        .text_color(ctx.c(|p| p.accent)),
-                ),
+            txt(
+                ctx,
+                move || {
+                    if sorted() {
+                        format!("{label} ↓")
+                    } else {
+                        label.to_owned()
+                    }
+                },
+                12.5,
+                |p| p.muted,
+            )
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(move || {
+                if sorted() {
+                    ctx.c(|p| p.text)()
+                } else {
+                    ctx.c(|p| p.muted)()
+                }
+            }),
         )
 }
 
 fn table_head(ctx: Ctx) -> View {
-    let widths = [
-        gx(92.0, 11.0),
-        gx(92.0, 11.0),
-        gx(92.0, 11.0),
-        gx(108.0, 13.0),
-    ];
+    let widths = [(92.0, 11.0), (92.0, 11.0), (92.0, 11.0), (108.0, 13.0)];
     let mut row = view()
         .flex_row()
         .items_center()
         .h(gy(34.0, 1.0))
         .pl(gx(8.0, 0.0))
-        .pr(gx(14.0, 1.0))
+        // the rows below have a scrollbar of one cell in a terminal; the header does not
+        .pr(gx(14.0, 2.0))
         .bg(move || {
             let p = ctx.pal();
             rgb(super::theme::mix(p.raise, p.panel, 55))
@@ -237,7 +384,7 @@ fn table_head(ctx: Ctx) -> View {
             ),
         );
     for ((label, by, key), width) in COLUMNS.into_iter().zip(widths) {
-        row = row.child(head_cell(ctx, label, by, key, width));
+        row = row.child(head_cell(ctx, label, by, key, width.0, width.1));
     }
     row.child(view().w(gx(40.0, 2.0)))
 }
@@ -291,10 +438,17 @@ fn table_row(ctx: Ctx, at: Position) -> View {
         .bg(move || {
             if selected() {
                 ctx.a(|p| p.accent, ctx.pal().accent_soft_alpha)()
+            } else if row.with(|r| r.as_ref().is_some_and(|r| hovered(ctx, &r.key))) {
+                ctx.c(|p| p.hover)()
             } else {
                 tint(0, 0)
             }
         })
+        .on_mouse_enter(move |_: &MouseEvent| {
+            ctx.hover
+                .set(row.with(|r| r.as_ref().map(|r| r.key.clone())))
+        })
+        .on_mouse_leave(move |_: &MouseEvent| ctx.hover.set(None))
         .on_press(move || {
             let Some(r) = row.get_untracked() else { return };
             activate(ctx, r.key, r.id, r.is_dir);
@@ -379,7 +533,8 @@ fn table_row(ctx: Ctx, at: Position) -> View {
 }
 
 /// `.top`: the way up, the path, the scan's progress and the tools.
-fn top_bar(ctx: Ctx, graph: Signal<usize>) -> View {
+fn top_bar(ctx: Ctx) -> View {
+    let graph = ctx.graph;
     view()
         .flex_row()
         .items_center()
@@ -431,9 +586,12 @@ fn top_bar(ctx: Ctx, graph: Signal<usize>) -> View {
                 .bg(ctx.c(|p| p.panel))
                 .child(
                     nsh_base::input()
+                        .value(ctx.filter)
+                        .element_ref(&ctx.filter_box)
                         .placeholder("Filter")
                         .text_color(ctx.c(|p| p.text))
-                        .on_change(|text: &str| {
+                        .on_change(move |text: &str| {
+                            ctx.filter.set(text.to_owned());
                             send(Command::SetFilter {
                                 text: text.to_owned(),
                             })
@@ -449,10 +607,11 @@ fn top_bar(ctx: Ctx, graph: Signal<usize>) -> View {
 }
 
 /// The map's boxes, or the bars, or nothing.
-fn graph_view(ctx: Ctx, graph: Signal<usize>) -> View {
+fn graph_view(ctx: Ctx) -> View {
+    let graph = ctx.graph;
     let map = move || {
         view()
-            .h(gy(292.0, 18.0))
+            .h(move || px(ctx.map_h.get()))
             .rounded(px(if is_terminal() { 0.0 } else { 14.0 }))
             .bg(ctx.c(|p| p.panel))
             .border_1()
@@ -462,7 +621,7 @@ fn graph_view(ctx: Ctx, graph: Signal<usize>) -> View {
                 let size = (frame.size.width.0, frame.size.height.0);
                 if ctx.map_size.get_untracked() != size {
                     ctx.map_size.set(size);
-                    relayout(ctx);
+                    relayout(ctx, None);
                 }
             })
             .child(each(
@@ -520,7 +679,6 @@ fn graph_view(ctx: Ctx, graph: Signal<usize>) -> View {
 }
 
 pub fn explorer(ctx: Ctx) -> View {
-    let graph = signal(0_usize);
     let stats = view()
         .flex_row()
         .items_baseline()
@@ -566,14 +724,14 @@ pub fn explorer(ctx: Ctx) -> View {
     view()
         .flex_1()
         .bg(ctx.c(|p| p.bg))
-        .child(top_bar(ctx, graph))
+        .child(top_bar(ctx))
         .child(
             view()
                 .flex_1()
                 .px(gx(20.0, 2.0))
                 .pb(gy(14.0, 1.0))
                 .child(stats)
-                .child(graph_view(ctx, graph))
+                .child(graph_view(ctx))
                 .child(legend)
                 .child(table),
         )
@@ -607,7 +765,7 @@ pub fn box_text(t: &Tile) -> String {
     let inner = cols.saturating_sub(2);
     let mut lines = Vec::with_capacity(rows);
     for row in 0..rows {
-        let line = if cols < 2 || rows < 2 {
+        let line = if cols < 3 || rows < 2 {
             " ".repeat(cols)
         } else if row == 0 {
             format!("┌{}┐", "─".repeat(inner))
@@ -638,6 +796,8 @@ fn terminal_tile(ctx: Ctx, t: ReadSignal<Tile>) -> View {
         .left(move || px(t.get().rect.x))
         .top(move || px(t.get().rect.y))
         .bg(move || tint(hue(&ctx.pal()), if t.get().depth == 0 { 50 } else { 90 }))
+        .on_mouse_enter(move |_: &MouseEvent| ctx.hover.set(Some(t.get_untracked().row_key)))
+        .on_mouse_leave(move |_: &MouseEvent| ctx.hover.set(None))
         .on_press(move || {
             let tile = t.get_untracked();
             activate(ctx, tile.row_key, tile.row_id, tile.is_dir);
@@ -645,6 +805,8 @@ fn terminal_tile(ctx: Ctx, t: ReadSignal<Tile>) -> View {
         .child(text(move || box_text(&t.get())).text_color(move || {
             if is_selected() {
                 rgb(ctx.pal().text)
+            } else if hovered(ctx, &t.get().row_key) {
+                rgb(ctx.pal().accent)
             } else {
                 rgb(hue(&ctx.pal()))
             }
