@@ -60,6 +60,8 @@ pub struct Ctx {
     pub finish_ms: Signal<f32>,
     /// The details pane is on (`i` toggles it).
     pub details: Signal<bool>,
+    /// The filter box has the keyboard (its own keys: Enter accepts, Esc clears).
+    pub filter_editing: Signal<bool>,
     /// The confetti falling in the finish dialog.
     pub confetti: Signal<Vec<super::confetti::Piece>>,
 }
@@ -226,4 +228,51 @@ pub fn seg(
         );
     }
     row
+}
+
+fn warn_bar(ctx: Ctx, words: Box<dyn Fn() -> String>) -> View {
+    view()
+        .px(gx(12.0, 1.0))
+        .py(gy(8.0, 0.0))
+        .mb(gy(8.0, 0.0))
+        .rounded(px(if is_terminal() { 0.0 } else { 8.0 }))
+        .bg(ctx.a(|p| p.caution, 36))
+        .child(txt(ctx, words, 12.5, |p| p.caution))
+}
+
+/// `.warnbar`: Full Disk Access missing, folders that could not be read, and
+/// a note when the folder explored is not the home folder.
+pub fn warnings(ctx: Ctx, denied: impl Fn() -> usize + Copy + 'static) -> View {
+    let bar = move |words: Box<dyn Fn() -> String>| warn_bar(ctx, words);
+    let unread = move || {
+        let n = denied();
+        if n > 0 {
+            format!(
+                "{n} folder{} could not be read",
+                if n == 1 { "" } else { "s" }
+            )
+        } else {
+            "some folders cannot be read".to_owned()
+        }
+    };
+    view()
+        .child(when(
+            move || read(ctx.snap, false, |s| s.status.fda_missing),
+            move || {
+                bar(Box::new(move || {
+                    format!(
+                        "Full Disk Access is missing: {}. Grant it to MacCleanup in System Settings, Privacy & Security, then open the app again.",
+                        unread()
+                    )
+                }))
+            },
+        ))
+        .child(when(
+            move || !read(ctx.snap, false, |s| s.status.fda_missing) && denied() > 0,
+            move || bar(Box::new(move || format!("{}.", unread()))),
+        ))
+        .child(when(
+            move || read(ctx.snap, false, |s| s.status.root_note.is_some()),
+            move || bar(Box::new(move || read(ctx.snap, String::new(), |s| s.status.root_note.clone().unwrap_or_default()))),
+        ))
 }

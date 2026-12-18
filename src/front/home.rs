@@ -308,6 +308,18 @@ pub fn home(ctx: Ctx) -> View {
         |r: &crate::bridge::ReminderView| r.page,
         move |r, _| {
             view()
+                .on_press(move || match r.get_untracked().page {
+                    "tobedeleted" => send(Command::Show {
+                        page: crate::bridge::PageName::Tobedeleted,
+                    }),
+                    "docker" => {
+                        super::keys::notice(ctx, "Docker is coming in a later release".to_owned())
+                    }
+                    _ => super::keys::notice(
+                        ctx,
+                        "Time Machine is coming in a later release".to_owned(),
+                    ),
+                })
                 .flex_row()
                 .items_center()
                 .min_h(gy(44.0, 1.0))
@@ -332,6 +344,9 @@ pub fn home(ctx: Ctx) -> View {
             .flex_1()
             .px(gx(20.0, 2.0))
             .gap(gy(10.0, 1.0))
+            .child(warnings(ctx, move || {
+                read(ctx.snap, 0, |s| s.home.as_ref().map_or(0, |h| h.denied))
+            }))
             .child(free)
             .child(disk)
             .child(keys)

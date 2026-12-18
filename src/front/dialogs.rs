@@ -611,13 +611,16 @@ fn review(ctx: Ctx) -> impl IntoElement {
                     )
                 },
             )),
-            button(
-                ctx,
-                || "Delete for good…".into(),
-                || Look::Danger,
-                move || is_review() && go(),
-                move || to_irreversible(ctx),
-            ),
+            // only the first dialog offers it: in the second one it is the main button
+            view().child(when(is_review, move || {
+                button(
+                    ctx,
+                    || "Delete for good…".into(),
+                    || Look::Danger,
+                    go,
+                    move || to_irreversible(ctx),
+                )
+            })),
             button(
                 ctx,
                 || "Cancel".into(),

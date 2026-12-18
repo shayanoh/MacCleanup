@@ -70,17 +70,46 @@ fn nav_item(
             }
         })
         .child(
-            txt(ctx, move || title.to_owned(), 13.5, |p| p.muted)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(move || {
-                    if active() || page.is_some() {
-                        ctx.c(|p| p.text)()
-                    } else {
-                        ctx.c(|p| p.faint)()
-                    }
-                })
-                .truncate(),
+            view().flex_1().min_w(px(0.0)).child(
+                txt(ctx, move || title.to_owned(), 13.5, |p| p.muted)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(move || {
+                        if active() || page.is_some() {
+                            ctx.c(|p| p.text)()
+                        } else {
+                            ctx.c(|p| p.faint)()
+                        }
+                    })
+                    .truncate(),
+            ),
         )
+        .child(when(
+            move || {
+                matches!(page, Some((PageName::Tobedeleted, _)))
+                    && read(ctx.snap, false, |s| s.gauge.pending > 0)
+            },
+            move || {
+                txt(
+                    ctx,
+                    move || {
+                        read(ctx.snap, String::new(), |s| {
+                            let n = s.held.items.len();
+                            format!(
+                                "{}{}",
+                                if n > 0 {
+                                    format!("{n} · ")
+                                } else {
+                                    String::new()
+                                },
+                                human(s.gauge.pending)
+                            )
+                        })
+                    },
+                    12.0,
+                    |p| p.faint,
+                )
+            },
+        ))
 }
 
 fn nav_group(ctx: Ctx, label: &'static str) -> View {
@@ -328,6 +357,7 @@ pub fn App() -> impl IntoElement {
         dialog_focus: signal(0),
         finish_ms: signal(0.0),
         details: signal(true),
+        filter_editing: signal(false),
         confetti: signal(Vec::new()),
     };
     super::keys::bind_all(ctx);
@@ -340,8 +370,10 @@ pub fn App() -> impl IntoElement {
     // The finish dialog's count-up and confetti: a frame about 30 times a second
     // while that dialog is open, nothing otherwise.
     let finish_since = stored(None::<Instant>);
+    let confetti_since = stored(None::<Instant>);
     set_interval(Duration::from_millis(33), move || {
         if super::dialogs::kind(ctx) != "finish" {
+            confetti_since.with(|s| *s = None);
             if finish_since.with(|s| s.take()).is_some() {
                 ctx.finish_ms.set(0.0);
                 ctx.confetti.set(Vec::new());
@@ -358,12 +390,20 @@ pub fn App() -> impl IntoElement {
         }
         let freed = super::dialogs::finish_freed(ctx);
         ctx.finish_ms.set(ms.min(super::confetti::COUNT_MS));
+        // The space is often released a moment after the delete: the confetti
+        // starts when something is first freed, as the web page's does.
+        let fall = if freed > 0 {
+            confetti_since
+                .with(|s| s.get_or_insert_with(Instant::now).elapsed().as_secs_f32() * 1000.0)
+        } else {
+            0.0
+        };
         let pieces = if freed == 0 {
             Vec::new()
         } else if is_terminal() {
-            super::confetti::terminal_pieces(ms, 76, 18)
+            super::confetti::terminal_pieces(fall, 76, 18)
         } else {
-            super::confetti::window_pieces(ms, 560.0, 380.0)
+            super::confetti::window_pieces(fall, 560.0, 380.0)
         };
         if ctx.confetti.with(|old| *old != pieces) {
             ctx.confetti.set(pieces);
@@ -387,6 +427,10 @@ pub fn App() -> impl IntoElement {
         });
         let on_explorer = next.screen == "explorer";
         let path_changed = was_explorer && on_explorer && old_path != next.explorer.path;
+        // The session drops its filter when the folder changes; the box shows the same.
+        if old_path != next.explorer.path && ctx.filter.with(|f| !f.is_empty()) {
+            ctx.filter.set(String::new());
+        }
         let rows_changed = ctx.rows.with(|old| *old != rows);
         let scanning = next.explorer.scanning;
         if path_changed {
@@ -422,7 +466,7 @@ pub fn App() -> impl IntoElement {
         }
     });
 
-    let content = move || {
+    let panes = move |ctx: Ctx| {
         view()
             .flex_1()
             .flex_row()
@@ -453,7 +497,11 @@ pub fn App() -> impl IntoElement {
                 move || super::dialogs::overlay(ctx),
             ))
             .child(when(
-                move || ctx.toast.with(Option::is_some),
+                move || {
+                    !is_terminal()
+                        && (ctx.toast.with(Option::is_some)
+                            || read(ctx.snap, false, |s| s.notice.is_some()))
+                },
                 move || {
                     view()
                         .absolute()
@@ -467,12 +515,24 @@ pub fn App() -> impl IntoElement {
                         .border_color(ctx.c(|p| p.line))
                         .child(txt(
                             ctx,
-                            move || ctx.toast.get().unwrap_or_default(),
+                            move || {
+                                ctx.toast
+                                    .get()
+                                    .or_else(|| read(ctx.snap, None, |s| s.notice.clone()))
+                                    .unwrap_or_default()
+                            },
                             13.0,
                             |p| p.text,
                         ))
                 },
             ))
+    };
+    let content = move || {
+        view()
+            .flex_1()
+            .bg(ctx.c(|p| p.bg))
+            .child(panes(ctx))
+            .child(when(is_terminal, move || super::footer::footer(ctx)))
     };
     // Every way out asks the session (it may defer or warn): the close
     // button, Cmd+Q and the Dock's Quit. It never closes the window itself.

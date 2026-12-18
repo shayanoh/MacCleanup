@@ -243,7 +243,10 @@ pub fn bind_all(ctx: Ctx) {
         ctx,
         "escape",
         move || {
-            if clear_filter(ctx) {
+            if ctx.filter_editing.get() {
+                clear_filter(ctx);
+                ctx.filter_box.blur();
+            } else if clear_filter(ctx) {
             } else if screen(ctx) == "explorer" && read(ctx.snap, false, |s| s.explorer.can_go_up) {
                 send(Command::Up);
             } else {
@@ -278,6 +281,35 @@ pub fn bind_all(ctx: Ctx) {
             });
         }
     });
+    // The window's Cmd shortcuts (`docs/keys.md`, desktop app): Cmd+F the filter,
+    // Cmd+R / Shift+Cmd+R rescan, Cmd+1..9 the pages.
+    bind(ctx, "mod+f", move || {
+        if screen(ctx) == "explorer" {
+            ctx.menu_focus.set(false);
+            ctx.filter_box.focus();
+        }
+    });
+    bind(ctx, "mod+r", move || {
+        send(Command::Rescan {
+            all: screen(ctx) != "explorer",
+        })
+    });
+    bind(ctx, "shift+mod+r", move || {
+        send(Command::Rescan { all: true })
+    });
+    for (key, at) in [
+        ("mod+1", 0),
+        ("mod+2", 1),
+        ("mod+3", 2),
+        ("mod+4", 3),
+        ("mod+5", 4),
+        ("mod+6", 5),
+        ("mod+7", 6),
+        ("mod+8", 7),
+        ("mod+9", 8),
+    ] {
+        bind(ctx, key, move || open_menu_page(ctx, at));
+    }
     for key in ["d", "mod+d"] {
         bind(ctx, key, || send(Command::OpenReview));
     }
@@ -296,7 +328,7 @@ pub fn bind_all(ctx: Ctx) {
     for key in ["pagedown", "ctrl+f", "ctrl+d"] {
         bind_repeat(ctx, key, move || step(ctx, page_rows(ctx) as isize));
     }
-    for key in ["pageup", "ctrl+b", "ctrl+u"] {
+    for key in ["pageup", "ctrl+b"] {
         bind_repeat(ctx, key, move || step(ctx, -(page_rows(ctx) as isize)));
     }
     // In a dialog Enter presses the lit button and the arrows move the light;
@@ -343,6 +375,7 @@ pub fn bind_all(ctx: Ctx) {
     });
     // `r` rescans the folder shown; on To Be Deleted it restores the line.
     bind(ctx, "r", move || match screen(ctx).as_str() {
+        "home" => send(Command::Rescan { all: true }),
         "explorer" => send(Command::Rescan { all: false }),
         "tobedeleted" => {
             if let Some(id) = held_id(ctx) {

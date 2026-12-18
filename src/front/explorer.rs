@@ -159,7 +159,16 @@ fn point_at(ctx: Ctx, row_key: &str) {
     }
 }
 
-/// Click selects; clicking the selected folder opens it (the web page uses a
+/// A click on a row selects it (and shows its details), as on the web page:
+/// the folder opens from its name, or from the details pane.
+fn select_row(ctx: Ctx, row_key: String, row_id: String) {
+    point_at(ctx, &row_key);
+    ctx.sel.set(Some(row_key));
+    send(Command::Inspect { id: Some(row_id) });
+}
+
+/// A box of the map: click selects, clicking the selected folder opens it (the
+/// web page uses a double click, which nsh has no event for). (the web page uses a
 /// double click, which a terminal has no good way to say).
 fn activate(ctx: Ctx, row_key: String, row_id: String, is_dir: bool) {
     point_at(ctx, &row_key);
@@ -395,7 +404,20 @@ fn table_head(ctx: Ctx) -> View {
             let p = ctx.pal();
             rgb(super::theme::mix(p.raise, p.panel, 55))
         })
-        .child(view().w(gx(34.0, 3.0)))
+        .child(
+            view()
+                .w(gx(34.0, 4.0))
+                .items_center()
+                .justify_center()
+                .child(when(
+                    move || read(ctx.snap, false, |s| s.explorer.can_go_up),
+                    move || {
+                        txt(ctx, || "↑".to_owned(), 14.0, |p| p.accent)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .on_press(|| send(Command::Up))
+                    },
+                )),
+        )
         .child(
             view().flex_1().child(
                 txt(ctx, || "Name".to_owned(), 12.5, |p| p.muted)
@@ -410,7 +432,7 @@ fn table_head(ctx: Ctx) -> View {
     for ((label, by, key), width) in COLUMNS.into_iter().zip(widths) {
         row = row.child(head_cell(ctx, label, by, key, width.0, width.1));
     }
-    row.child(view().w(gx(40.0, 2.0)))
+    row.child(view().w(gx(40.0, 5.0)))
 }
 
 fn table_row(ctx: Ctx, at: Position) -> View {
@@ -476,7 +498,7 @@ fn table_row(ctx: Ctx, at: Position) -> View {
         .on_mouse_leave(move |_: &MouseEvent| ctx.hover.set(None))
         .on_press(move || {
             let Some(r) = row.get_untracked() else { return };
-            activate(ctx, r.key, r.id, r.is_dir);
+            select_row(ctx, r.key, r.id);
         })
         .child({
             // The checkbox: marks the row (the session decides whether it may be
@@ -553,6 +575,9 @@ fn table_row(ctx: Ctx, at: Position) -> View {
         .child(
             view()
                 .flex_1()
+                // shrinkable: a long name is cut with an ellipsis, not pushed over the numbers
+                .min_w(px(0.0))
+                .overflow_hidden()
                 .gap(px(4.0))
                 .pr(gx(18.0, 1.0))
                 .child(
@@ -560,6 +585,7 @@ fn table_row(ctx: Ctx, at: Position) -> View {
                         .flex_row()
                         .items_center()
                         .gap(px(8.0))
+                        .min_w(px(0.0))
                         .child(
                             view()
                                 .w(px(8.0))
@@ -568,21 +594,40 @@ fn table_row(ctx: Ctx, at: Position) -> View {
                                 .bg(move || rgb(hue(&ctx.pal()))),
                         )
                         .child(
-                            txt(
-                                ctx,
-                                move || {
-                                    let dir = row.with(|r| r.as_ref().is_some_and(|r| r.is_dir));
-                                    format!(
-                                        "{}{}",
-                                        get(|r| r.name.clone()),
-                                        if dir { "  ›" } else { "" }
+                            // The name is its own target: it opens a folder, the rest
+                            // of the row only selects (`.name .go` on the web page).
+                            view()
+                                // as wide as the name, and no wider: only the name opens
+                                .flex_shrink(1.0)
+                                .min_w(px(0.0))
+                                .on_press(move || {
+                                    let Some(r) = row.get_untracked() else { return };
+                                    point_at(ctx, &r.key);
+                                    ctx.sel.set(Some(r.key.clone()));
+                                    if r.is_dir {
+                                        send(Command::OpenFolder { id: r.id });
+                                    } else {
+                                        send(Command::Inspect { id: Some(r.id) });
+                                    }
+                                })
+                                .child(
+                                    txt(
+                                        ctx,
+                                        move || {
+                                            let dir =
+                                                row.with(|r| r.as_ref().is_some_and(|r| r.is_dir));
+                                            format!(
+                                                "{}{}",
+                                                get(|r| r.name.clone()),
+                                                if dir { "  ›" } else { "" }
+                                            )
+                                        },
+                                        13.5,
+                                        |p| p.text,
                                     )
-                                },
-                                13.5,
-                                |p| p.text,
-                            )
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .truncate(),
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .truncate(),
+                                ),
                         ),
                 )
                 .child(
@@ -625,7 +670,52 @@ fn table_row(ctx: Ctx, at: Position) -> View {
             false,
         ))
         .child(num(|r| crate::fmt::date(r.mtime), gx(108.0, 13.0), false))
-        .child(view().w(gx(40.0, 2.0)))
+        .child(
+            // `i`: shows or hides the details of this row
+            view()
+                .w(gx(40.0, 5.0))
+                .items_center()
+                .justify_center()
+                .on_press(move || {
+                    let Some(r) = row.get_untracked() else { return };
+                    let shown = ctx.details.get_untracked()
+                        && ctx.sel.with(|s| s.as_deref() == Some(r.key.as_str()));
+                    if shown {
+                        ctx.details.set(false);
+                    } else {
+                        select_row(ctx, r.key, r.id);
+                        ctx.details.set(true);
+                    }
+                })
+                .child(if is_terminal() {
+                    view().child(txt(ctx, || "[i]".to_owned(), 13.5, |p| p.muted))
+                } else {
+                    view()
+                        .w(px(22.0))
+                        .h(px(22.0))
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(11.0))
+                        .border(px(1.5))
+                        .border_color(move || {
+                            let on = ctx.details.get()
+                                && row.with(|r| {
+                                    r.as_ref().is_some_and(|r| {
+                                        ctx.sel.with(|s| s.as_deref() == Some(r.key.as_str()))
+                                    })
+                                });
+                            if on {
+                                ctx.c(|p| p.accent)()
+                            } else {
+                                ctx.c(|p| p.faint)()
+                            }
+                        })
+                        .child(
+                            txt(ctx, || "i".to_owned(), 12.0, |p| p.muted)
+                                .font_weight(FontWeight::SEMIBOLD),
+                        )
+                }),
+        )
 }
 
 /// `.top`: the way up, the path, the scan's progress and the tools.
@@ -686,6 +776,10 @@ fn top_bar(ctx: Ctx) -> View {
                         .element_ref(&ctx.filter_box)
                         .placeholder("Filter")
                         .text_color(ctx.c(|p| p.text))
+                        .on_focus(move || ctx.filter_editing.set(true))
+                        .on_blur(move || ctx.filter_editing.set(false))
+                        // Enter accepts the filter and gives the keys back to the list
+                        .on_submit(move |_: &str| ctx.filter_box.blur())
                         .on_change(move |text: &str| {
                             ctx.filter.set(text.to_owned());
                             send(Command::SetFilter {
@@ -848,6 +942,7 @@ pub fn explorer(ctx: Ctx) -> View {
                 .flex_1()
                 .px(gx(20.0, 2.0))
                 .pb(gy(14.0, 1.0))
+                .child(warnings(ctx, || 0))
                 .child(stats)
                 .child(graph_view(ctx))
                 .child(legend)

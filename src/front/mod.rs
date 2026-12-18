@@ -6,6 +6,7 @@ mod app;
 mod confetti;
 mod dialogs;
 mod explorer;
+mod footer;
 #[cfg(feature = "gui")]
 mod gui;
 mod held;
