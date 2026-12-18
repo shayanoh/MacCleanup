@@ -4,6 +4,15 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+### Changed
+
+- The terminal app and the desktop app are now one program drawn by Native Shell (nsh) from the same code: `maccleanup` shows the terminal app, `maccleanup --gui` the window. Install the window with `cargo install maccleanup --features gui`; a plain `cargo install maccleanup` builds no window code. Home and Explorer are done (Night/Day theme, treemap with the folder glide, sortable list); the other pages and the delete flow are still to be ported.
+- Rust 1.100 or newer is needed.
+
+### Removed
+
+- The Tauri desktop app (`maccleanup-gui`), its web page and the old terminal drawing code. They stay in `reference/` and `gui-web/` on this branch only for comparison.
+
 ## [0.12.0] - 2026-12-06
 
 ### Changed

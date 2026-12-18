@@ -1,15 +1,14 @@
-//! The session is shared by both front ends, so it may not know about either.
+//! The session and the bridge serve whichever front end draws them, so they may not know about it.
 
 use std::path::Path;
 
 const BANNED: &[&str] = &[
     "ratatui",
+    "crossterm",
     "tauri",
-    "crate::ui",
-    "crate::input",
-    "crate::glyphs",
-    "crate::anim",
-    "crate::app",
+    "nsh_",
+    "crate::front",
+    "maccleanup::front",
 ];
 
 fn check(dir: &Path, seen: &mut usize, found: &mut Vec<String>) {
@@ -23,7 +22,7 @@ fn check(dir: &Path, seen: &mut usize, found: &mut Vec<String>) {
             for (n, line) in text.lines().enumerate() {
                 // `use crate::{app, ..}` would slip past a plain path check.
                 let grouped = line.trim_start().starts_with("use crate::{")
-                    && ["app", "ui", "input", "glyphs", "anim"]
+                    && ["front"]
                         .iter()
                         .any(|m| line.split(['{', ',', '}', ' ', ':']).any(|w| w == *m));
                 if grouped || BANNED.iter().any(|b| line.contains(b)) {

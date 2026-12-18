@@ -1,0 +1,369 @@
+//! The app: a sidebar and the page, drawn by nsh in a terminal or a window
+//! from the same `bridge::Snapshot` the old web page read. Nothing here
+//! decides what may be marked or deleted; that stays in `crate::session`.
+
+use std::time::{Duration, Instant};
+
+use crate::bridge::{Command, PageName};
+use nsh_core::desktop::{QuitRequestOptions, WindowAttributes};
+use nsh_core::element::desktop::{
+    on_quit_request, quit, set_quit_request_options, window as app_window,
+};
+use nsh_core::element::{LayoutAnimation, LayoutCurve, LayoutTransition};
+use nsh_core::prelude::*;
+
+use super::session::{request_quit, send, should_quit, step};
+use super::theme::Theme;
+use super::ui::*;
+
+/// The web page's folder motion: 600 ms on `cubic-bezier(0.45, 0, 0.25, 1)`.
+/// Boxes with the same key (a sub-folder before, a top-level box after, or the
+/// reverse) glide and resize; the others fade in or out.
+fn between_folders() -> LayoutAnimation {
+    let t = || LayoutTransition::new(LayoutCurve::bezier(0.45, 0.0, 0.25, 1.0), 600.0);
+    LayoutAnimation {
+        create: Some(t()),
+        update: Some(t()),
+        delete: Some(t()),
+    }
+}
+
+/// Sizes still arriving during a scan: boxes glide to them.
+fn while_scanning() -> LayoutAnimation {
+    let t = || LayoutTransition::new(LayoutCurve::EaseOut, 400.0);
+    LayoutAnimation {
+        create: Some(t()),
+        update: Some(t()),
+        delete: Some(t()),
+    }
+}
+
+fn nav_item(ctx: Ctx, title: &'static str, page: Option<(PageName, &'static str)>) -> View {
+    let active = move || page.is_some_and(|(_, name)| read(ctx.snap, false, |s| s.screen == name));
+    view()
+        .flex_row()
+        .items_center()
+        .h(gy(32.0, 1.0))
+        .px(gx(10.0, 1.0))
+        .rounded(px(if is_terminal() { 0.0 } else { 8.0 }))
+        .bg(move || {
+            if active() {
+                ctx.a(|p| p.accent, ctx.pal().accent_soft_alpha)()
+            } else {
+                tint(0, 0)
+            }
+        })
+        .on_press(move || {
+            if let Some((page, _)) = page {
+                send(Command::Show { page });
+            }
+        })
+        .child(
+            txt(ctx, move || title.to_owned(), 13.5, |p| p.muted)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || {
+                    if active() || page.is_some() {
+                        ctx.c(|p| p.text)()
+                    } else {
+                        ctx.c(|p| p.faint)()
+                    }
+                })
+                .truncate(),
+        )
+}
+
+fn nav_group(ctx: Ctx, label: &'static str) -> View {
+    view()
+        .pt(gy(14.0, 1.0))
+        .pb(gy(5.0, 0.0))
+        .px(gx(10.0, 1.0))
+        .child(
+            txt(ctx, move || label.to_owned(), 12.0, |p| p.faint).font_weight(FontWeight::SEMIBOLD),
+        )
+}
+
+/// `.gauge`: free space, the bar and what cleaning would add.
+fn gauge(ctx: Ctx) -> View {
+    let part = move |f: fn(&crate::bridge::Snapshot) -> u64| {
+        move || relative(read(ctx.snap, 0.0, |s| fraction(f(s), s.gauge.total)))
+    };
+    view()
+        .mx(gx(4.0, 0.0))
+        .mt(gy(10.0, 1.0))
+        .p(gx(12.0, 1.0))
+        .gap(px(2.0))
+        .rounded(px(if is_terminal() { 0.0 } else { 12.0 }))
+        .bg(ctx.c(|p| p.panel))
+        .border_1()
+        .border_color(ctx.c(|p| p.line_soft))
+        .child(
+            view()
+                .flex_row()
+                .items_baseline()
+                .gap(px(3.0))
+                .child(
+                    txt(
+                        ctx,
+                        move || read(ctx.snap, String::new(), |s| human(s.gauge.free_now)),
+                        24.0,
+                        |p| p.text,
+                    )
+                    .font_weight(FontWeight::SEMIBOLD),
+                )
+                .child(txt(ctx, || "free".to_owned(), 13.0, |p| p.muted)),
+        )
+        .child(txt(
+            ctx,
+            move || {
+                read(ctx.snap, String::new(), |s| {
+                    format!("{} free at start", human(s.gauge.free_start))
+                })
+            },
+            12.0,
+            |p| p.muted,
+        ))
+        .child(txt(
+            ctx,
+            move || {
+                read(ctx.snap, String::new(), |s| {
+                    format!(
+                        "of {}, {} waiting in “To Be Deleted”",
+                        human(s.gauge.total),
+                        human(s.gauge.pending)
+                    )
+                })
+            },
+            12.0,
+            |p| p.muted,
+        ))
+        .child(
+            view()
+                .flex_row()
+                .mt(gy(9.0, 0.0))
+                .h(gy(8.0, 1.0))
+                .rounded(px(if is_terminal() { 0.0 } else { 99.0 }))
+                .overflow_hidden()
+                .bg(ctx.c(|p| p.raise))
+                .child(
+                    view()
+                        .h_full()
+                        .w(part(|s| {
+                            s.gauge
+                                .total
+                                .saturating_sub(s.gauge.free_now)
+                                .saturating_sub(s.gauge.pending)
+                        }))
+                        .bg(move || {
+                            let p = ctx.pal();
+                            rgb(super::theme::mix(p.accent, p.panel, 70))
+                        }),
+                )
+                .child(
+                    view()
+                        .h_full()
+                        .w(part(|s| s.gauge.pending))
+                        .bg(ctx.c(|p| p.caution)),
+                )
+                .child(
+                    view()
+                        .h_full()
+                        .w(part(|s| {
+                            if s.tray.marked > 0 {
+                                s.tray.frees.unwrap_or(0)
+                            } else {
+                                0
+                            }
+                        }))
+                        .bg(ctx.c(|p| p.safe)),
+                ),
+        )
+        .child(
+            view()
+                .flex_row()
+                .justify_between()
+                .mt(gy(8.0, 0.0))
+                .child(txt(
+                    ctx,
+                    move || {
+                        read(ctx.snap, String::new(), |s| {
+                            if s.tray.marked > 0 {
+                                "If cleaned".to_owned()
+                            } else {
+                                "Nothing marked".to_owned()
+                            }
+                        })
+                    },
+                    12.0,
+                    |p| p.muted,
+                ))
+                .child(txt(
+                    ctx,
+                    move || {
+                        read(ctx.snap, String::new(), |s| {
+                            if s.tray.marked > 0 {
+                                format!("+{}", maybe(s.tray.frees))
+                            } else {
+                                String::new()
+                            }
+                        })
+                    },
+                    12.0,
+                    |p| p.safe,
+                )),
+        )
+}
+
+fn sidebar(ctx: Ctx) -> View {
+    let planned = move |t: &'static str| nav_item(ctx, t, None);
+    view()
+        .w(gx(224.0, 28.0))
+        .px(gx(10.0, 1.0))
+        .pb(gy(12.0, 0.0))
+        .bg(ctx.c(|p| p.side))
+        .border_r(px(1.0))
+        .border_r_color(ctx.c(|p| p.line_soft))
+        // the window's traffic lights sit in the first 52 points
+        .child(view().h(gy(52.0, 1.0)))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(9.0))
+                .px(gx(10.0, 1.0))
+                .pb(gy(14.0, 0.0))
+                .child(
+                    view()
+                        .w(px(20.0))
+                        .h(px(20.0))
+                        .rounded(px(6.0))
+                        .when(is_terminal(), |v| v.hidden())
+                        .bg_conic(deg(210.0))
+                        .gradient_from(ctx.c(|p| p.accent))
+                        .gradient_via(ctx.c(|p| p.safe))
+                        .gradient_to(ctx.c(|p| p.caution)),
+                )
+                .child(
+                    txt(ctx, || "MacCleanup".to_owned(), 17.0, |p| p.text)
+                        .font_weight(FontWeight::SEMIBOLD),
+                ),
+        )
+        .child(nav_group(ctx, "Browse"))
+        .child(nav_item(ctx, "Home", Some((PageName::Home, "home"))))
+        .child(nav_item(
+            ctx,
+            "Explorer",
+            Some((PageName::Explorer, "explorer")),
+        ))
+        .child(nav_group(ctx, "Clean up"))
+        .child(planned("Leftovers"))
+        .child(planned("Uninstall"))
+        .child(planned("Caches & Projects"))
+        .child(planned("Docker"))
+        .child(planned("Time Machine"))
+        .child(planned("Runtimes"))
+        .child(nav_group(ctx, "Kept for now"))
+        .child(planned("To Be Deleted"))
+        .child(view().flex_1())
+        .child(gauge(ctx))
+        .child(view().mx(gx(4.0, 0.0)).mt(gy(10.0, 1.0)).child(seg(
+            ctx,
+            &["Night", "Day"],
+            move |i| (ctx.theme.get() == Theme::Night) == (i == 0),
+            move |i| {
+                let theme = if i == 0 { Theme::Night } else { Theme::Day };
+                ctx.theme.set(theme);
+                super::theme::save(theme);
+            },
+        )))
+}
+
+/// Closing the window never closes it: the session says when to quit.
+fn no_close() -> WindowAttributes {
+    let mut attributes = WindowAttributes::default();
+    attributes.close_on_press = Some(false);
+    attributes
+}
+
+/// The app's root: the sidebar and the page, fed by the session every 50 ms
+/// (its own poll step). Per tick it does the least it can: rows replace the
+/// old ones only when they differ, and the treemap is laid out again at most
+/// twice a second while a scan keeps changing it.
+#[component]
+pub fn App() -> impl IntoElement {
+    let ctx = Ctx {
+        snap: signal(None),
+        rows: signal(Vec::new()),
+        tiles: signal(Vec::new()),
+        map_size: signal((0.0, 0.0)),
+        sel: signal(None),
+        theme: signal(super::theme::load()),
+    };
+    let last_layout = stored(Instant::now());
+    let layout_due = stored(false);
+    set_interval(Duration::from_millis(50), move || {
+        // The session agreed to quit (nothing running, nothing held, or the
+        // second ask): end the app, whichever front end this is.
+        if should_quit() {
+            quit();
+            return;
+        }
+        let Some(mut next) = step() else { return };
+        let rows = std::mem::take(&mut next.explorer.rows);
+        let (was_explorer, old_path) = ctx.snap.with(|o| {
+            o.as_ref().map_or((false, String::new()), |o| {
+                (o.screen == "explorer", o.explorer.path.clone())
+            })
+        });
+        let on_explorer = next.screen == "explorer";
+        let path_changed = was_explorer && on_explorer && old_path != next.explorer.path;
+        let rows_changed = ctx.rows.with(|old| *old != rows);
+        let scanning = next.explorer.scanning;
+        if path_changed {
+            ctx.sel.set(None);
+        }
+        if rows_changed {
+            ctx.rows.set(rows);
+            layout_due.with(|d| *d = true);
+        }
+        let waited = last_layout.with(|t| t.elapsed()) >= Duration::from_millis(500);
+        if on_explorer && (path_changed || (layout_due.with(|d| *d) && (!scanning || waited))) {
+            // Decided here and set just before the commit that moves the boxes.
+            if path_changed {
+                animate_layout(between_folders());
+            } else if scanning {
+                animate_layout(while_scanning());
+            }
+            ctx.snap.set(Some(next));
+            super::explorer::relayout(ctx);
+            last_layout.with(|t| *t = Instant::now());
+            layout_due.with(|d| *d = false);
+        } else {
+            ctx.snap.set(Some(next));
+        }
+    });
+
+    let content = move || {
+        view()
+            .flex_1()
+            .flex_row()
+            .bg(ctx.c(|p| p.bg))
+            .child(sidebar(ctx))
+            .child(when(
+                move || read(ctx.snap, true, |s| s.screen == "home"),
+                move || super::home::home(ctx),
+            ))
+            .child(when(
+                move || read(ctx.snap, false, |s| s.screen == "explorer"),
+                move || super::explorer::explorer(ctx),
+            ))
+    };
+    // Every way out asks the session (it may defer or warn): the close
+    // button, Cmd+Q and the Dock's Quit. It never closes the window itself.
+    on_quit_request(request_quit);
+    set_quit_request_options(QuitRequestOptions::default().system(true));
+    app_window()
+        .id("main")
+        .attributes(no_close())
+        .on_close_press(|_| request_quit())
+        .content(content)
+}

@@ -1,0 +1,660 @@
+//! The Explorer, from `gui-web/src/Explorer.svelte` and `Treemap.svelte` and
+//! their CSS: top bar, folder totals, treemap, legend and the sortable table.
+//! Marks, the tray, the review and the details pane come next; until then
+//! this page only looks and navigates, it never deletes.
+
+use nsh_core::prelude::*;
+
+use super::session::send;
+use super::theme::Palette;
+use super::treemap::{TERMINAL, Tile, WINDOW, layout};
+use super::ui::*;
+use crate::bridge::{Command, RowView, SortKey};
+
+/// Lays the treemap out again from the current path, rows and map size.
+pub fn relayout(ctx: Ctx) {
+    let (w, h) = ctx.map_size.get_untracked();
+    let path = ctx.snap.with(|s| {
+        s.as_ref()
+            .filter(|s| s.screen == "explorer")
+            .map(|s| s.explorer.path.clone())
+    });
+    let tiles = match path {
+        Some(path) if w > 0.0 && h > 0.0 => {
+            let metrics = if is_terminal() { &TERMINAL } else { &WINDOW };
+            ctx.rows.with(|rows| layout(metrics, &path, rows, w, h))
+        }
+        _ => Vec::new(),
+    };
+    // Equal boxes notify nobody: a rescan that changed nothing redraws nothing.
+    if ctx.tiles.with(|old| *old != tiles) {
+        ctx.tiles.set(tiles);
+    }
+}
+
+/// Click selects; clicking the selected folder opens it (the web page uses a
+/// double click, which a terminal has no good way to say).
+fn activate(ctx: Ctx, row_key: String, row_id: String, is_dir: bool) {
+    if ctx.sel.with(|s| s.as_deref() == Some(row_key.as_str())) && is_dir {
+        send(Command::OpenFolder { id: row_id });
+    } else {
+        ctx.sel.set(Some(row_key));
+        send(Command::Inspect { id: Some(row_id) });
+    }
+}
+
+fn ring(color: Rgba, spread: f32) -> BoxShadow {
+    BoxShadow {
+        spread: px(spread),
+        color: color.into(),
+        inset: true,
+        ..BoxShadow::default()
+    }
+}
+
+/// One box of the map: `.tile` (depth 0) or `.kid` (depth 1).
+fn window_tile(ctx: Ctx, t: ReadSignal<Tile>) -> View {
+    let hue = move |p: &Palette| p.safety(t.get().safety);
+    let is_selected = move || {
+        ctx.sel
+            .with(|s| s.as_deref() == Some(t.get().row_key.as_str()))
+    };
+    let depth = move || t.get().depth;
+    view()
+        .absolute()
+        .left(move || px(t.get().rect.x))
+        .top(move || px(t.get().rect.y))
+        .w(move || px(t.get().rect.w))
+        .h(move || px(t.get().rect.h))
+        .overflow_hidden()
+        .px(move || {
+            if depth() == 0 {
+                gx(10.0, 1.0)
+            } else {
+                gx(7.0, 1.0)
+            }
+        })
+        .py(move || {
+            if depth() == 0 {
+                gy(8.0, 0.0)
+            } else {
+                gy(5.0, 0.0)
+            }
+        })
+        .rounded(move || {
+            // `.tile.tiny, .kid.tiny` show no text and have a 3 px corner
+            px(if t.get().label == 0 {
+                3.0
+            } else if depth() == 0 {
+                8.0
+            } else {
+                5.0
+            })
+        })
+        .bg(move || {
+            let p = ctx.pal();
+            let own = hue(&p);
+            let pct = if depth() == 0 {
+                p.tile_mix
+            } else {
+                p.tile_mix + 14
+            };
+            rgb(super::theme::mix(own, p.panel, pct))
+        })
+        .style_with(move |s| {
+            let p = ctx.pal();
+            let own = hue(&p);
+            let shadows = if is_selected() {
+                // `inset 0 0 0 3px text, inset 0 0 0 5px panel`
+                vec![ring(rgb(p.text), 3.0), ring(rgb(p.panel), 5.0)]
+            } else if depth() == 0 {
+                vec![ring(tint(own, 51), 1.0)]
+            } else {
+                vec![ring(tint(own, 71), 1.0)]
+            };
+            s.shadow(shadows)
+        })
+        .on_press(move || {
+            let tile = t.get_untracked();
+            activate(ctx, tile.row_key, tile.row_id, tile.is_dir);
+        })
+        .child(
+            txt(
+                ctx,
+                move || {
+                    if t.get().label >= 1 {
+                        t.get().name.clone()
+                    } else {
+                        String::new()
+                    }
+                },
+                13.0,
+                |p| p.text,
+            )
+            .font_weight(FontWeight::SEMIBOLD)
+            .truncate(),
+        )
+        .child(
+            text(move || {
+                let t = t.get();
+                if t.label >= 2 {
+                    human(t.disk)
+                } else {
+                    String::new()
+                }
+            })
+            .text_size(font(12.0))
+            .text_color(ctx.a(|p| p.text, 166)),
+        )
+}
+
+fn legend_item(ctx: Ctx, color: fn(&Palette) -> u32, label: &'static str) -> View {
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .child(
+            view()
+                .w(px(9.0))
+                .h(px(9.0))
+                .rounded(px(3.0))
+                .bg(ctx.c(color)),
+        )
+        .child(txt(ctx, move || label.to_owned(), 12.5, |p| p.muted))
+}
+
+fn stat(ctx: Ctx, label: &'static str, value: impl Fn() -> String + 'static) -> View {
+    view()
+        .flex_row()
+        .items_baseline()
+        .gap(px(5.0))
+        .child(txt(ctx, value, 22.0, |p| p.text).font_weight(FontWeight::SEMIBOLD))
+        .child(txt(ctx, move || label.to_owned(), 13.5, |p| p.muted))
+}
+
+fn rows_sum(ctx: Ctx, f: fn(&RowView) -> u64) -> u64 {
+    ctx.rows.with(|rows| rows.iter().map(f).sum())
+}
+
+const COLUMNS: [(&str, SortKey, &str); 4] = [
+    ("Size", SortKey::Size, "size"),
+    ("On disk", SortKey::Disk, "disk"),
+    ("Frees", SortKey::Frees, "frees"),
+    ("Modified", SortKey::Modified, "modified"),
+];
+
+fn head_cell(ctx: Ctx, label: &'static str, by: SortKey, key: &'static str, width: Points) -> View {
+    let sorted = move || read(ctx.snap, false, |s| s.explorer.sort == key);
+    view()
+        .w(width)
+        .items_end()
+        .on_press(move || send(Command::SetSort { by }))
+        .child(
+            view()
+                .flex_row()
+                .child(
+                    txt(ctx, move || label.to_owned(), 12.5, |p| p.muted)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || {
+                            if sorted() {
+                                ctx.c(|p| p.text)()
+                            } else {
+                                ctx.c(|p| p.muted)()
+                            }
+                        }),
+                )
+                .child(
+                    text(move || if sorted() { " ↓" } else { "" })
+                        .text_size(font(12.5))
+                        .text_color(ctx.c(|p| p.accent)),
+                ),
+        )
+}
+
+fn table_head(ctx: Ctx) -> View {
+    let widths = [
+        gx(92.0, 11.0),
+        gx(92.0, 11.0),
+        gx(92.0, 11.0),
+        gx(108.0, 13.0),
+    ];
+    let mut row = view()
+        .flex_row()
+        .items_center()
+        .h(gy(34.0, 1.0))
+        .pl(gx(8.0, 0.0))
+        .pr(gx(14.0, 1.0))
+        .bg(move || {
+            let p = ctx.pal();
+            rgb(super::theme::mix(p.raise, p.panel, 55))
+        })
+        .child(view().w(gx(34.0, 3.0)))
+        .child(
+            view().flex_1().child(
+                txt(ctx, || "Name".to_owned(), 12.5, |p| p.muted)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .on_press(|| send(Command::SetSort { by: SortKey::Name })),
+            ),
+        );
+    for ((label, by, key), width) in COLUMNS.into_iter().zip(widths) {
+        row = row.child(head_cell(ctx, label, by, key, width));
+    }
+    row.child(view().w(gx(40.0, 2.0)))
+}
+
+fn table_row(ctx: Ctx, at: Position) -> View {
+    let i = at.index();
+    // A computed row: equal rows stop here, so a scan that changes one
+    // folder redraws one row.
+    let row = computed(move || ctx.rows.with(|rows| rows.get(i).cloned()));
+    let get = move |f: fn(&RowView) -> String| row.with(|r| r.as_ref().map_or_else(String::new, f));
+    let selected = move || {
+        ctx.sel.with(|s| {
+            row.with(|r| {
+                r.as_ref()
+                    .is_some_and(|r| s.as_deref() == Some(r.key.as_str()))
+            })
+        })
+    };
+    let hue = move |p: &Palette| row.with(|r| r.as_ref().map_or(p.caution, |r| p.safety(r.safety)));
+    let share = move || {
+        row.with(|r| {
+            r.as_ref().map_or(0.0, |r| {
+                let max = ctx.rows.with(|rows| rows.first().map_or(0, |f| f.disk));
+                fraction(r.disk, max)
+            })
+        })
+    };
+    let num = move |f: fn(&RowView) -> String, width: Points, strong: bool| {
+        view().w(width).items_end().child(
+            txt(
+                ctx,
+                move || get(f),
+                13.5,
+                if strong { |p| p.text } else { |p| p.muted },
+            )
+            .font_weight(if strong {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::NORMAL
+            }),
+        )
+    };
+    view()
+        .flex_row()
+        .items_center()
+        .min_h(gy(42.0, 1.0))
+        .pl(gx(8.0, 0.0))
+        .pr(gx(14.0, 1.0))
+        .border_t(px(1.0))
+        .border_t_color(ctx.c(|p| p.line_soft))
+        .bg(move || {
+            if selected() {
+                ctx.a(|p| p.accent, ctx.pal().accent_soft_alpha)()
+            } else {
+                tint(0, 0)
+            }
+        })
+        .on_press(move || {
+            let Some(r) = row.get_untracked() else { return };
+            activate(ctx, r.key, r.id, r.is_dir);
+        })
+        .child(view().w(gx(34.0, 3.0)))
+        .child(
+            view()
+                .flex_1()
+                .gap(px(4.0))
+                .pr(gx(18.0, 1.0))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            view()
+                                .w(px(8.0))
+                                .h(px(8.0))
+                                .rounded(px(4.0))
+                                .bg(move || rgb(hue(&ctx.pal()))),
+                        )
+                        .child(
+                            txt(
+                                ctx,
+                                move || {
+                                    let dir = row.with(|r| r.as_ref().is_some_and(|r| r.is_dir));
+                                    format!(
+                                        "{}{}",
+                                        get(|r| r.name.clone()),
+                                        if dir { "  ›" } else { "" }
+                                    )
+                                },
+                                13.5,
+                                |p| p.text,
+                            )
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .truncate(),
+                        ),
+                )
+                .child(
+                    view()
+                        .h(px(3.0))
+                        .rounded(px(3.0))
+                        .bg(ctx.c(|p| p.line_soft))
+                        .overflow_hidden()
+                        .when(is_terminal(), |v| v.hidden())
+                        .child(
+                            view()
+                                .h_full()
+                                .w(move || relative(share()))
+                                .rounded(px(3.0))
+                                .bg(move || rgb(hue(&ctx.pal()))),
+                        ),
+                ),
+        )
+        .child(num(|r| human(r.size), gx(92.0, 11.0), false))
+        .child(num(
+            |r| {
+                if r.queued {
+                    "queued".to_owned()
+                } else {
+                    human(r.disk)
+                }
+            },
+            gx(92.0, 11.0),
+            true,
+        ))
+        .child(num(
+            |r| {
+                if r.safety == "guard" {
+                    "0 B".to_owned()
+                } else {
+                    maybe(r.frees)
+                }
+            },
+            gx(92.0, 11.0),
+            false,
+        ))
+        .child(num(|r| crate::fmt::date(r.mtime), gx(108.0, 13.0), false))
+        .child(view().w(gx(40.0, 2.0)))
+}
+
+/// `.top`: the way up, the path, the scan's progress and the tools.
+fn top_bar(ctx: Ctx, graph: Signal<usize>) -> View {
+    view()
+        .flex_row()
+        .items_center()
+        .gap(gx(12.0, 1.0))
+        .h(gy(52.0, 2.0))
+        .px(gx(20.0, 2.0))
+        .child(btn(ctx, "↑ Up", false, || send(Command::Up)))
+        .child(
+            view().flex_1().child(
+                txt(
+                    ctx,
+                    move || read(ctx.snap, String::new(), |s| s.explorer.path.clone()),
+                    17.0,
+                    |p| p.text,
+                )
+                .font_weight(FontWeight::SEMIBOLD)
+                .truncate(),
+            ),
+        )
+        .child(txt(
+            ctx,
+            move || {
+                read(ctx.snap, String::new(), |s| {
+                    if s.explorer.scanning {
+                        format!("Scanning… {} files", s.status.files)
+                    } else {
+                        String::new()
+                    }
+                })
+            },
+            12.5,
+            |p| p.caution,
+        ))
+        .child(btn(ctx, "Rescan", false, || {
+            send(Command::Rescan { all: false })
+        }))
+        .child(btn(ctx, "Rescan all", false, || {
+            send(Command::Rescan { all: true })
+        }))
+        .child(
+            view()
+                .w(gx(200.0, 20.0))
+                .h(gy(30.0, 1.0))
+                .px(gx(10.0, 1.0))
+                .justify_center()
+                .rounded(px(if is_terminal() { 0.0 } else { 9.0 }))
+                .border_1()
+                .border_color(ctx.c(|p| p.line))
+                .bg(ctx.c(|p| p.panel))
+                .child(
+                    nsh_base::input()
+                        .placeholder("Filter")
+                        .text_color(ctx.c(|p| p.text))
+                        .on_change(|text: &str| {
+                            send(Command::SetFilter {
+                                text: text.to_owned(),
+                            })
+                        }),
+                ),
+        )
+        .child(seg(
+            ctx,
+            &["Treemap", "Bars", "Off"],
+            move |i| graph.get() == i,
+            move |i| graph.set(i),
+        ))
+}
+
+/// The map's boxes, or the bars, or nothing.
+fn graph_view(ctx: Ctx, graph: Signal<usize>) -> View {
+    let map = move || {
+        view()
+            .h(gy(292.0, 18.0))
+            .rounded(px(if is_terminal() { 0.0 } else { 14.0 }))
+            .bg(ctx.c(|p| p.panel))
+            .border_1()
+            .border_color(ctx.c(|p| p.line_soft))
+            .overflow_hidden()
+            .on_layout(move |frame: &Bounds<Points>| {
+                let size = (frame.size.width.0, frame.size.height.0);
+                if ctx.map_size.get_untracked() != size {
+                    ctx.map_size.set(size);
+                    relayout(ctx);
+                }
+            })
+            .child(each(
+                ctx.tiles,
+                |t: &Tile| t.key.clone(),
+                move |t, _| tile_view(ctx, t),
+            ))
+    };
+
+    let bars = move || {
+        view().gap(px(6.0)).p(px(10.0)).child(each(
+            move || {
+                ctx.rows
+                    .with(|r| r.iter().take(40).cloned().collect::<Vec<_>>())
+            },
+            |r: &RowView| r.key.clone(),
+            move |r, _| {
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(
+                        view().w(gx(160.0, 20.0)).child(
+                            txt(ctx, move || r.get().name.clone(), 12.5, |p| p.text).truncate(),
+                        ),
+                    )
+                    .child(
+                        view().flex_1().child(
+                            view()
+                                .h(px(10.0))
+                                .rounded(px(5.0))
+                                .bg(ctx.c(|p| p.line_soft))
+                                .child(
+                                    view()
+                                        .h_full()
+                                        .rounded(px(5.0))
+                                        .w(move || {
+                                            relative(fraction(
+                                                r.get().disk,
+                                                ctx.rows.with(|v| v.first().map_or(0, |f| f.disk)),
+                                            ))
+                                        })
+                                        .bg(move || rgb(ctx.pal().safety(r.get().safety))),
+                                ),
+                        ),
+                    )
+                    .child(txt(ctx, move || human(r.get().disk), 12.5, |p| p.muted))
+            },
+        ))
+    };
+
+    view()
+        .child(when(move || graph.get() == 0, map))
+        .child(when(move || graph.get() == 1, bars))
+}
+
+pub fn explorer(ctx: Ctx) -> View {
+    let graph = signal(0_usize);
+    let stats = view()
+        .flex_row()
+        .items_baseline()
+        .gap(gx(28.0, 3.0))
+        .pt(px(2.0))
+        .pb(gy(12.0, 0.0))
+        .child(stat(ctx, "items", move || {
+            read(ctx.snap, 0, |s| s.explorer.total_rows).to_string()
+        }))
+        .child(stat(ctx, "of files", move || {
+            human(rows_sum(ctx, |r| r.size))
+        }))
+        .child(stat(ctx, "on disk", move || {
+            human(rows_sum(ctx, |r| r.disk))
+        }))
+        .child(stat(ctx, "would be freed", move || {
+            human(rows_sum(ctx, |r| r.frees.unwrap_or(0)))
+        }));
+    let legend = view()
+        .flex_row()
+        .gap(gx(16.0, 2.0))
+        .pt(gy(10.0, 0.0))
+        .pb(gy(14.0, 0.0))
+        .child(legend_item(ctx, |p| p.safe, "Safe to remove"))
+        .child(legend_item(ctx, |p| p.caution, "Needs your call"))
+        .child(legend_item(ctx, |p| p.guard, "Protected"));
+    let table = view()
+        .flex_1()
+        .rounded(px(if is_terminal() { 0.0 } else { 14.0 }))
+        .bg(ctx.c(|p| p.panel))
+        .border_1()
+        .border_color(ctx.c(|p| p.line_soft))
+        .overflow_hidden()
+        .child(table_head(ctx))
+        .child(
+            list(
+                move || ctx.rows.with(Vec::len),
+                move |at| table_row(ctx, at),
+            )
+            .estimated_item_size(gy(42.0, 1.0))
+            .flex_1(),
+        );
+    view()
+        .flex_1()
+        .bg(ctx.c(|p| p.bg))
+        .child(top_bar(ctx, graph))
+        .child(
+            view()
+                .flex_1()
+                .px(gx(20.0, 2.0))
+                .pb(gy(14.0, 1.0))
+                .child(stats)
+                .child(graph_view(ctx, graph))
+                .child(legend)
+                .child(table),
+        )
+}
+
+/// A box as a block of text: its outline, its name and its size, padded to
+/// exactly its cells. nsh's terminal layout does not paint an absolute box to
+/// the size it was given, but it always sizes text by its content.
+pub fn box_text(t: &Tile) -> String {
+    use unicode_width::UnicodeWidthStr;
+    let cols = (t.rect.w / CELL_W).round().max(0.0) as usize;
+    let rows = (t.rect.h / CELL_H).round().max(0.0) as usize;
+    if cols == 0 || rows == 0 {
+        return String::new();
+    }
+    let fit = |s: &str, width: usize| -> String {
+        let mut out = String::new();
+        let mut used = 0;
+        for c in s.chars() {
+            let w = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+            if used + w + 1 > width && UnicodeWidthStr::width(s) > width {
+                out.push('…');
+                used += 1;
+                break;
+            }
+            out.push(c);
+            used += w;
+        }
+        format!("{out}{}", " ".repeat(width.saturating_sub(used)))
+    };
+    let inner = cols.saturating_sub(2);
+    let mut lines = Vec::with_capacity(rows);
+    for row in 0..rows {
+        let line = if cols < 2 || rows < 2 {
+            " ".repeat(cols)
+        } else if row == 0 {
+            format!("┌{}┐", "─".repeat(inner))
+        } else if row == rows - 1 {
+            format!("└{}┘", "─".repeat(inner))
+        } else {
+            let content = match (row, t.label) {
+                (1, 1..) => fit(&t.name, inner),
+                (2, 2..) => fit(&human(t.disk), inner),
+                _ => " ".repeat(inner),
+            };
+            format!("│{content}│")
+        };
+        lines.push(line);
+    }
+    lines.join("\n")
+}
+
+/// The terminal's box: one block of text at the box's corner.
+fn terminal_tile(ctx: Ctx, t: ReadSignal<Tile>) -> View {
+    let hue = move |p: &Palette| p.safety(t.get().safety);
+    let is_selected = move || {
+        ctx.sel
+            .with(|s| s.as_deref() == Some(t.get().row_key.as_str()))
+    };
+    view()
+        .absolute()
+        .left(move || px(t.get().rect.x))
+        .top(move || px(t.get().rect.y))
+        .bg(move || tint(hue(&ctx.pal()), if t.get().depth == 0 { 50 } else { 90 }))
+        .on_press(move || {
+            let tile = t.get_untracked();
+            activate(ctx, tile.row_key, tile.row_id, tile.is_dir);
+        })
+        .child(text(move || box_text(&t.get())).text_color(move || {
+            if is_selected() {
+                rgb(ctx.pal().text)
+            } else {
+                rgb(hue(&ctx.pal()))
+            }
+        }))
+}
+
+fn tile_view(ctx: Ctx, t: ReadSignal<Tile>) -> View {
+    if is_terminal() {
+        terminal_tile(ctx, t)
+    } else {
+        window_tile(ctx, t)
+    }
+}

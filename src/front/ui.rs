@@ -1,0 +1,195 @@
+//! What every page shares: the context (session snapshot, selection, theme),
+//! colors read from the current palette, units that mean points in a window
+//! and whole cells in a terminal, and the few widgets the web page styles
+//! (`.btn`, `.seg`, `.search`).
+
+use nsh_core::platform::Idiom;
+use nsh_core::prelude::*;
+
+use super::theme::{Palette, Theme};
+use super::treemap::Tile;
+use crate::bridge::{RowView, Snapshot};
+
+pub type Snap = Signal<Option<Snapshot>>;
+
+/// A terminal cell is 8 x 16 points (nsh's default grid).
+pub const CELL_W: f32 = 8.0;
+pub const CELL_H: f32 = 16.0;
+
+/// Everything a page needs, `Copy` so closures can take it freely.
+#[derive(Clone, Copy)]
+pub struct Ctx {
+    /// The latest snapshot: coarse state (page, gauge, status, totals).
+    pub snap: Snap,
+    /// The Explorer's rows, replaced only when they really changed, so a row
+    /// whose figures did not change redraws nothing.
+    pub rows: Signal<Vec<RowView>>,
+    /// The treemap's boxes, laid out when rows or size change (and not more
+    /// than twice a second while a scan keeps changing them).
+    pub tiles: Signal<Vec<Tile>>,
+    /// The map's size in points, as laid out.
+    pub map_size: Signal<(f32, f32)>,
+    /// The selected row's key.
+    pub sel: Signal<Option<String>>,
+    pub theme: Signal<Theme>,
+}
+
+impl Ctx {
+    pub fn pal(self) -> Palette {
+        self.theme.get().palette()
+    }
+
+    /// A palette color, followed when the theme changes.
+    pub fn c(self, pick: fn(&Palette) -> u32) -> impl Fn() -> Rgba + Copy + 'static {
+        move || rgb(pick(&self.pal()))
+    }
+
+    /// A palette color with alpha (0 to 255).
+    pub fn a(self, pick: fn(&Palette) -> u32, alpha: u32) -> impl Fn() -> Rgba + Copy + 'static {
+        move || tint(pick(&self.pal()), alpha)
+    }
+}
+
+/// `hex` with `alpha` (0 to 255) over whatever is behind.
+pub fn tint(hex: u32, alpha: u32) -> Rgba {
+    rgba((hex << 8) | alpha.min(255))
+}
+
+/// A value out of the latest snapshot, or `default` before the first.
+pub fn read<T>(snap: Snap, default: T, f: impl Fn(&Snapshot) -> T) -> T {
+    snap.with(|s| s.as_ref().map_or(default, f))
+}
+
+pub fn human(bytes: u64) -> String {
+    crate::fmt::human_size(bytes)
+}
+
+/// `bytes` or `unknown` for a figure the scan has not reached.
+pub fn maybe(bytes: Option<u64>) -> String {
+    bytes.map_or_else(|| "…".to_owned(), human)
+}
+
+pub fn fraction(part: u64, whole: u64) -> f32 {
+    if whole == 0 {
+        0.0
+    } else {
+        (part as f64 / whole as f64).clamp(0.0, 1.0) as f32
+    }
+}
+
+pub fn is_terminal() -> bool {
+    idiom() == Idiom::Terminal
+}
+
+/// Horizontal size: `window` points, or `cells` columns in a terminal.
+pub fn gx(window: f32, cells: f32) -> Points {
+    px(if is_terminal() {
+        cells * CELL_W
+    } else {
+        window
+    })
+}
+
+/// Vertical size: `window` points, or `rows` rows in a terminal.
+pub fn gy(window: f32, rows: f32) -> Points {
+    px(if is_terminal() { rows * CELL_H } else { window })
+}
+
+/// Text size: the web page's, or the terminal's one size.
+pub fn font(window: f32) -> Points {
+    px(if is_terminal() { CELL_H } else { window })
+}
+
+/// A piece of text with the page's color and size; `content` is followed.
+pub fn txt(
+    ctx: Ctx,
+    content: impl Fn() -> String + 'static,
+    size: f32,
+    color: fn(&Palette) -> u32,
+) -> Text {
+    text(content).text_size(font(size)).text_color(ctx.c(color))
+}
+
+/// `.btn`: a bordered, raised button; `primary` is the accent one.
+pub fn btn(ctx: Ctx, label: &'static str, primary: bool, on_press: impl Fn() + 'static) -> View {
+    view()
+        .h(gy(32.0, 1.0))
+        .px(gx(14.0, 1.0))
+        .items_center()
+        .justify_center()
+        .rounded(px(if is_terminal() { 0.0 } else { 9.0 }))
+        .border_1()
+        .border_color(move || {
+            if primary {
+                tint(0, 0)
+            } else {
+                ctx.c(|p| p.line)()
+            }
+        })
+        .bg(move || {
+            if primary {
+                ctx.c(|p| p.accent)()
+            } else {
+                ctx.c(|p| p.raise)()
+            }
+        })
+        .on_press(on_press)
+        .child(
+            text(label)
+                .text_size(font(13.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || {
+                    if primary {
+                        ctx.c(|p| p.accent_ink)()
+                    } else {
+                        ctx.c(|p| p.text)()
+                    }
+                }),
+        )
+}
+
+/// `.seg`: a row of toggle buttons; `on(i)` says which one is pressed.
+pub fn seg(
+    ctx: Ctx,
+    labels: &'static [&'static str],
+    on: impl Fn(usize) -> bool + Copy + 'static,
+    pick: impl Fn(usize) + Copy + 'static,
+) -> View {
+    let mut row = view()
+        .flex_row()
+        .p(px(if is_terminal() { 0.0 } else { 2.0 }))
+        .rounded(px(if is_terminal() { 0.0 } else { 9.0 }))
+        .border_1()
+        .border_color(ctx.c(|p| p.line))
+        .bg(ctx.c(|p| p.panel));
+    for (i, label) in labels.iter().enumerate() {
+        row = row.child(
+            view()
+                .h(gy(24.0, 1.0))
+                .px(gx(10.0, 1.0))
+                .items_center()
+                .rounded(px(if is_terminal() { 0.0 } else { 7.0 }))
+                .bg(move || {
+                    if on(i) {
+                        ctx.c(|p| p.raise)()
+                    } else {
+                        tint(0, 0)
+                    }
+                })
+                .on_press(move || pick(i))
+                .child(
+                    text(*label)
+                        .text_size(font(12.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || {
+                            if on(i) {
+                                ctx.c(|p| p.text)()
+                            } else {
+                                ctx.c(|p| p.muted)()
+                            }
+                        }),
+                ),
+        );
+    }
+    row
+}

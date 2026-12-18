@@ -2,6 +2,15 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Branch status: the nsh front end (`nsh-ui`)
+
+**Read this first on this branch.** The user interface is being rewritten with [Native Shell](https://nsh.dev) (nsh 0.9, crates from crates.io, plain `cargo`, never the `nsh` command). One app is drawn in the terminal (default) or an AppKit window (`maccleanup --gui`, build with `--features gui`). Everything below that describes `src/ui`, `src/app*`, `src/input.rs`, `src/anim.rs`, `src/glyphs.rs`, `src/bin/maccleanup-gui/`, `gui-web/` or Tauri is **old**: that code is in `reference/` (never compiled; `gui-web/` stays in place) to compare layout, colors and animation, and is on `main`. The session core (`session/`, `bridge/`, `catalog/`, `docker/`, ...) is unchanged.
+
+- Code: `src/front/` (`mod.rs` opens the session and runs; `app.rs` root, sidebar and the 50 ms update loop; `home.rs`, `explorer.rs`, `treemap.rs` (layout as plain data, window and terminal metrics), `theme.rs` (both web palettes, the saved Night/Day choice), `ui.rs` (`Ctx`, colors, `gx`/`gy` units: points in a window, 8x16-point cells in a terminal), `session.rs` (the one `Bridge`), `quit.rs` (signals), `tui.rs` + `tui_input.rs` (our own small terminal host: no QuickJS or dev server), `gui.rs` (`--features gui`)). Features: `gui` adds `nsh-platform-macos`; nothing else is optional.
+- Every way out asks `Session::request_quit` (close button, Cmd+Q, Ctrl+C, signals); `should_quit` then ends the app with `desktop::quit()`.
+- nsh facts that cost time: in a terminal nsh reads colors as meanings (a low-saturation opaque fill becomes a plain surface) and lays out on a grid that ignores the size of an absolute box (positions are kept), so the terminal treemap draws each box as a block of text (`explorer::box_text`); without the terminal's colors in `AppOptions::capabilities` it draws no fills at all (`tui.rs` passes the palette's). `animate_layout` must be called right before the commit it should animate; boxes are keyed by full path so a sub-folder glides into the top-level box it becomes.
+- **Not done yet:** marks, the tray, the review and delete flow and every dialog (so this branch cannot delete anything), the details pane, nav icons, the web fonts, the other pages, the Docker/Time Machine/Caches/Runtimes/Uninstall/Leftovers pages, and CI/release/`scripts/` (they still build the Tauri app and the old `cargo` flags; fix before any release).
+
 ## Project
 
 MacCleanup is a Rust TUI (colorful, animated, mouse-supported) that finds and reports disk usage on macOS and cleans up extra files safely. Milestone 1 (scanner, explorer, safety layer, soft delete, graphs, accounting, finish screen), milestone 2 (the Caches & Projects screen) milestone 3 (the Docker screen) and milestone 4 (the Time Machine screen) are implemented; milestone 5 (the Runtimes page) works for Node (fnm, nvm), npm and pnpm globals, Corepack, uv, Rust, cargo, the Android SDK and simulators; milestone 6 is the Uninstall and Leftovers pages (design: `docs/superpowers/specs/2026-11-07-uninstaller-leftovers-design.md`, plan: `docs/superpowers/plans/2026-11-07-uninstaller-leftovers.md`). The other candidates are planned and appear dimmed in the sidebar.
@@ -9,7 +18,7 @@ MacCleanup is a Rust TUI (colorful, animated, mouse-supported) that finds and re
 ## Commands
 
 ```bash
-cargo run --release                         # run (add -- --ascii, --no-animation, --holding-dir DIR; a PATH argument is the root, e.g. `-- .`)
+cargo run --release                         # run (add -- --gui (needs --features gui), --no-animation, --holding-dir DIR; a PATH argument is the root, e.g. `-- .`)
 cargo fmt                                   # always format Rust code
 cargo clippy --all-targets -- -D warnings   # must be clean
 cargo test                                  # unit + integration tests (use `cargo test <name>` for one)

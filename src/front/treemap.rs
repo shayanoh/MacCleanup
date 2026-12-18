@@ -2,7 +2,7 @@
 //! and of the tile/kid rules in `Treemap.svelte`, so both front ends draw the
 //! same boxes. No nsh types here: the layout can be tested without a window.
 
-use maccleanup::bridge::RowView;
+use crate::bridge::RowView;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
@@ -12,11 +12,69 @@ pub struct Rect {
     pub h: f32,
 }
 
-const PAD: f32 = 6.0;
-const GAP: f32 = 2.0;
-const KID_TOP: f32 = 46.0;
-/// A sliver draws as a stray edge; the list still has the row.
-const MIN_SIDE: f32 = 12.0;
+/// The numbers the layout depends on: points in a window, cells in a terminal.
+#[derive(Clone, Copy, Debug)]
+pub struct Metrics {
+    pad: f32,
+    gap: f32,
+    /// A sliver draws as a stray edge; the list still has the row.
+    min_w: f32,
+    min_h: f32,
+    kid_top: f32,
+    kid_pad: f32,
+    /// A box smaller than this keeps its sub-folders to itself.
+    nest_w: f32,
+    nest_h: f32,
+    /// Edges snap to this grid (a terminal's cell), when there is one.
+    grid: Option<(f32, f32)>,
+}
+
+/// `gui-web/src/Treemap.svelte`'s numbers.
+pub const WINDOW: Metrics = Metrics {
+    pad: 6.0,
+    gap: 2.0,
+    min_w: 12.0,
+    min_h: 12.0,
+    kid_top: 46.0,
+    kid_pad: 8.0,
+    nest_w: 200.0,
+    nest_h: 130.0,
+    grid: None,
+};
+
+/// Whole cells of 8 x 16 points: no gaps (a gap smaller than a cell is a
+/// whole one), a one-cell outline in every box, so a tile is at least
+/// 3 x 2 cells; edges on the grid.
+pub const TERMINAL: Metrics = Metrics {
+    pad: 0.0,
+    gap: 0.0,
+    min_w: 24.0,
+    min_h: 32.0,
+    kid_top: 48.0,
+    // the parent's outline is the first cell; the second is air
+    kid_pad: 16.0,
+    nest_w: 160.0,
+    nest_h: 128.0,
+    grid: Some((8.0, 16.0)),
+};
+
+impl Metrics {
+    /// `r` with every edge moved to the nearest grid line (adjacent boxes stay adjacent).
+    fn snapped(&self, r: Rect) -> Rect {
+        let Some((cw, ch)) = self.grid else { return r };
+        let (x0, y0) = ((r.x / cw).round() * cw, (r.y / ch).round() * ch);
+        let (x1, y1) = (
+            ((r.x + r.w) / cw).round() * cw,
+            ((r.y + r.h) / ch).round() * ch,
+        );
+        Rect {
+            x: x0,
+            y: y0,
+            w: x1 - x0,
+            h: y1 - y0,
+        }
+    }
+}
 
 /// Areas in proportion to `values`, filling the box. The result lines up with
 /// the input: an entry that is not positive gets `None`.
@@ -106,28 +164,69 @@ pub struct Tile {
     pub safety: &'static str,
     pub rect: Rect,
     pub depth: u8,
+    /// What the box has room to say: 0 nothing, 1 its name, 2 name and size.
+    pub label: u8,
 }
 
 fn join(path: &str, name: &str) -> String {
     format!("{}/{name}", path.trim_end_matches('/'))
 }
 
+/// How much text a box has room for.
+fn label_for(m: &Metrics, depth: u8, r: &Rect) -> u8 {
+    if m.grid.is_some() {
+        // cells, inside a one-cell outline: a name needs 3 columns and a row
+        // between the borders, a size a second row
+        return match (
+            r.w >= 40.0 && r.h >= 48.0,
+            depth == 0 && r.w >= 72.0 && r.h >= 64.0,
+        ) {
+            (true, true) => 2,
+            (true, false) => 1,
+            _ => 0,
+        };
+    }
+    if depth == 0 {
+        // `.tile.tiny .n` and `.tile.small .s` are hidden in the web page
+        if r.w + 4.0 < 74.0 || r.h + 4.0 < 40.0 {
+            0
+        } else if r.w + 4.0 < 130.0 || r.h + 4.0 < 62.0 {
+            1
+        } else {
+            2
+        }
+    } else if r.w + 4.0 < 90.0 || r.h + 4.0 < 34.0 {
+        0
+    } else {
+        1
+    }
+}
+
 /// The boxes for a folder's rows inside a `width` x `height` map.
-pub fn layout(path: &str, rows: &[RowView], width: f32, height: f32) -> Vec<Tile> {
+pub fn layout(m: &Metrics, path: &str, rows: &[RowView], width: f32, height: f32) -> Vec<Tile> {
     let mut sorted: Vec<&RowView> = rows.iter().collect();
-    sorted.sort_by(|a, b| b.disk.cmp(&a.disk));
+    sorted.sort_by_key(|r| std::cmp::Reverse(r.disk));
     let disks: Vec<u64> = sorted.iter().map(|r| r.disk).collect();
-    let rects = squarify(&disks, PAD, PAD, width - PAD * 2.0, height - PAD * 2.0);
+    let rects = squarify(
+        &disks,
+        m.pad,
+        m.pad,
+        width - m.pad * 2.0,
+        height - m.pad * 2.0,
+    );
     let mut tiles = Vec::new();
     for (row, rect) in sorted.into_iter().zip(rects) {
-        let Some(t) = rect.filter(|t| t.w >= MIN_SIDE && t.h >= MIN_SIDE) else {
+        let Some(t) = rect
+            .map(|t| m.snapped(t))
+            .filter(|t| t.w >= m.min_w && t.h >= m.min_h)
+        else {
             continue;
         };
         let rect = Rect {
-            x: t.x + GAP,
-            y: t.y + GAP,
-            w: (t.w - GAP * 2.0).max(0.0),
-            h: (t.h - GAP * 2.0).max(0.0),
+            x: t.x + m.gap,
+            y: t.y + m.gap,
+            w: (t.w - m.gap * 2.0).max(0.0),
+            h: (t.h - m.gap * 2.0).max(0.0),
         };
         let key = join(path, &row.name);
         tiles.push(Tile {
@@ -140,20 +239,37 @@ pub fn layout(path: &str, rows: &[RowView], width: f32, height: f32) -> Vec<Tile
             safety: row.safety,
             rect,
             depth: 0,
+            label: label_for(m, 0, &rect),
         });
-        if row.kids.is_empty() || rect.w <= 200.0 || rect.h <= 130.0 {
+        if row.kids.is_empty() || rect.w <= m.nest_w || rect.h <= m.nest_h {
             continue;
         }
         let kid_disks: Vec<u64> = row.kids.iter().map(|k| k.disk).collect();
         let kid_rects = squarify(
             &kid_disks,
-            8.0,
-            KID_TOP,
-            rect.w - 16.0,
-            rect.h - KID_TOP - 8.0,
+            m.kid_pad,
+            m.kid_top,
+            rect.w - m.kid_pad * 2.0,
+            rect.h - m.kid_top - m.kid_pad,
         );
         for (kid, k) in row.kids.iter().zip(kid_rects) {
             let Some(k) = k else { continue };
+            // absolute, so snapping to the terminal's grid is exact
+            let abs = m.snapped(Rect {
+                x: rect.x + k.x,
+                y: rect.y + k.y,
+                w: k.w,
+                h: k.h,
+            });
+            if abs.w < m.min_w.min(24.0) || abs.h < m.min_h.min(32.0) {
+                continue;
+            }
+            let kid_rect = Rect {
+                x: abs.x + m.gap,
+                y: abs.y + m.gap,
+                w: (abs.w - m.gap * 2.0).max(0.0),
+                h: (abs.h - m.gap * 2.0).max(0.0),
+            };
             tiles.push(Tile {
                 key: join(&key, &kid.name),
                 row_key: row.key.clone(),
@@ -162,13 +278,9 @@ pub fn layout(path: &str, rows: &[RowView], width: f32, height: f32) -> Vec<Tile
                 name: kid.name.clone(),
                 disk: kid.disk,
                 safety: kid.safety,
-                rect: Rect {
-                    x: rect.x + k.x + GAP,
-                    y: rect.y + k.y + GAP,
-                    w: (k.w - GAP * 2.0).max(0.0),
-                    h: (k.h - GAP * 2.0).max(0.0),
-                },
+                rect: kid_rect,
                 depth: 1,
+                label: label_for(m, 1, &kid_rect),
             });
         }
     }
@@ -209,5 +321,73 @@ mod tests {
     fn a_kid_keeps_the_same_key_as_the_tile_it_becomes() {
         assert_eq!(join("/a/b", "c"), "/a/b/c");
         assert_eq!(join("/", "c"), "/c");
+    }
+}
+
+#[cfg(test)]
+mod grid_tests {
+    use super::*;
+
+    fn row(name: &str, disk: u64) -> RowView {
+        RowView {
+            id: format!("0:{name}"),
+            key: name.to_owned(),
+            name: name.to_owned(),
+            is_dir: true,
+            size: disk,
+            disk,
+            frees: None,
+            mtime: 0,
+            mark: crate::bridge::MarkView::Unmarked,
+            queued: false,
+            safety: "safe",
+            kids: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn terminal_boxes_sit_on_whole_cells_and_fill_the_map() {
+        let rows = [row("a", 600), row("b", 300), row("c", 100)];
+        let tiles = layout(&TERMINAL, "/x", &rows, 800.0, 320.0);
+        assert_eq!(tiles.len(), 3);
+        for t in &tiles {
+            for v in [t.rect.x, t.rect.w] {
+                assert_eq!(v % 8.0, 0.0, "{t:?}");
+            }
+            for v in [t.rect.y, t.rect.h] {
+                assert_eq!(v % 16.0, 0.0, "{t:?}");
+            }
+            assert!(t.rect.h >= 16.0 && t.rect.w >= 16.0);
+        }
+        let area: f32 = tiles.iter().map(|t| t.rect.w * t.rect.h).sum();
+        assert!(
+            (area - 800.0 * 320.0).abs() / (800.0 * 320.0) < 0.05,
+            "{area}"
+        );
+    }
+
+    #[test]
+    fn window_labels_follow_the_web_classes() {
+        let big = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 300.0,
+            h: 200.0,
+        };
+        assert_eq!(label_for(&WINDOW, 0, &big), 2);
+        let small = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 100.0,
+            h: 50.0,
+        };
+        assert_eq!(label_for(&WINDOW, 0, &small), 1);
+        let tiny = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 40.0,
+            h: 30.0,
+        };
+        assert_eq!(label_for(&WINDOW, 0, &tiny), 0);
     }
 }

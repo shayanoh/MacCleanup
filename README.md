@@ -30,12 +30,9 @@ Details: [docs/safety.md](docs/safety.md).
 
 ## Install
 
-MacCleanup is macOS only. There are two programs:
+MacCleanup is macOS only. One program, `maccleanup`, drawn by [Native Shell](https://nsh.dev): in the terminal by default, and in a window with `maccleanup --gui` when it was built with the `gui` feature. Both show the same pages from the same code.
 
-- `maccleanup`, the terminal app;
-- `maccleanup-gui`, the desktop app (experimental): a window with the same pages. [Its keys](docs/keys.md#desktop-app). In a list, click a folder's name or its arrow (or double click the row) to open it, and the `i` button or the rest of the row to show its details.
-
-The desktop app is in releases from **0.11.0** on.
+> **On the `nsh-ui` branch** only Home and Explorer exist in the new front end so far, and it cannot delete yet. The pages before that are on `main`.
 
 Docker, Time Machine and the other tools are only needed for their own pages.
 
@@ -66,30 +63,26 @@ xattr -dr com.apple.quarantine maccleanup-gui-vX.Y.Z-aarch64-apple-darwin
 
 ### With cargo
 
-Needs a [Rust toolchain](https://rustup.rs), 1.95 or newer.
+Needs a [Rust toolchain](https://rustup.rs), 1.100 or newer.
 
 ```bash
 cargo install maccleanup                  # the terminal app only
-cargo install maccleanup --features gui   # both programs (releases after 0.10.0)
+cargo install maccleanup --features gui   # the terminal app and the window (maccleanup --gui)
 ```
 
-The programs land in `~/.cargo/bin`, which `rustup` normally puts on your `PATH`.
+The program lands in `~/.cargo/bin`, which `rustup` normally puts on your `PATH`.
 
 ### From source
 
 ```bash
 git clone https://github.com/shayanoh/MacCleanup.git
 cd MacCleanup
-cargo run --release                                       # run the terminal app
-cargo run --release --features gui --bin maccleanup-gui   # run the desktop app
-cargo install --path . --features gui                     # install both
+cargo run --release                         # run the terminal app
+cargo run --release --features gui -- --gui # run the window
+cargo install --path . --features gui       # install it with the window
 ```
 
-No Node is needed: the desktop app's web page is committed, built. Only after changing it (`gui-web/`):
-
-```bash
-cd gui-web && pnpm install && pnpm build
-```
+No Node, no `nsh` command and no other tool is needed: it is plain `cargo`.
 
 ## Use it
 
