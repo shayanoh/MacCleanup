@@ -480,7 +480,9 @@ fn review(ctx: Ctx) -> impl IntoElement {
     // can only be cancelled or scrolled.
     effect(move || {
         let (n, shown) = rev(ctx, (0, true), |r| (r.commands.len(), r.commands_shown));
-        if n > 0 && !shown && ctx.grow.get() >= 1.0 && review_at_end(ctx) {
+        // only a terminal grows its dialogs in (`ctx.grow` stays 0 in a window)
+        let grown_in = !is_terminal() || ctx.grow.get() >= 1.0;
+        if n > 0 && !shown && grown_in && review_at_end(ctx) {
             send(Command::CommandsShown { dialog: id(ctx) });
         }
     });
