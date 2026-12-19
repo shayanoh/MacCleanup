@@ -38,8 +38,9 @@ terminal draws on an 8x16-point grid: sizes go through `ui::gx` and `ui::gy`
 (points in a window, cells in a terminal). `--ascii` swaps the Nerd Font icons
 for plain letters. Only a real window shows threading, the macOS alert, the
 Dock icon and the quit handling; check those by hand, always with a throwaway
-`HOME`. The old terminal and Tauri code is in `reference/` (never compiled) and
-`gui-web/` until the switch is final.
+`HOME`. The earlier terminal app (ratatui) and desktop app (Tauri + Svelte) were
+removed when the nsh front end replaced them; the last commit on `main` that has
+them is `b42ce93` (their code and the web page's `dist` are there).
 
 The page calls the held folder “To Be Deleted”; `~/ToBeDeleted` keeps the one-word name.
 

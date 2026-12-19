@@ -26,7 +26,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Removed
 
-- The Tauri desktop app (`maccleanup-gui`), its web page and the old terminal drawing code. They stay in `reference/` and `gui-web/` on this branch only for comparison.
+- The Tauri desktop app, its web page (`gui-web/`) and the old ratatui terminal drawing code: the nsh front end replaces them. The window is now `maccleanup --gui` (build with `--features gui`); `maccleanup-gui` stays as a small launcher.
 
 ## [0.12.0] - 2026-12-06
 

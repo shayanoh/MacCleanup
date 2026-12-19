@@ -4,7 +4,7 @@
 [![Crates.io](https://img.shields.io/crates/v/maccleanup.svg)](https://crates.io/crates/maccleanup)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A colorful, animated terminal app for macOS that shows where your disk space went and helps you free it **safely**. Open it, see your free space, clean up, and finish with a summary of exactly how much you got back.
+A colorful, animated app for macOS, in your terminal or in a native window, that shows where your disk space went and helps you free it **safely**. Open it, see your free space, clean up, and finish with a summary of exactly how much you got back.
 
 Disk numbers on a Mac are misleading: APFS clones (what pnpm uses for `node_modules`) look full-size but cost nothing, and Time Machine snapshots keep deleted files alive. MacCleanup works out what deleting something will *really* free, and shows it before you commit.
 
@@ -33,8 +33,6 @@ Details: [docs/safety.md](docs/safety.md).
 MacCleanup is macOS only. One program, `maccleanup`, drawn by [Native Shell](https://nsh.dev): in the terminal by default, and in a window with `maccleanup --gui` when it was built with the `gui` feature. Both show the same pages from the same code.
 
 `--gui` works only with the `gui` feature. `maccleanup-gui` is installed with that feature too, for backwards compatibility: it was the window program's name before the two became one, and now just runs the `maccleanup` beside it with `--gui` and any other arguments you give it.
-
-> **On the `nsh-ui` branch** every page is ported to the new front end; the window version has had less hands-on testing than the terminal one. The last released versions are on `main`.
 
 Docker, Time Machine and the other tools are only needed for their own pages.
 
@@ -98,6 +96,7 @@ maccleanup --help           # all options
 |---|---|
 | `[PATH]` | Folder to explore (default: your home folder) |
 | `--holding-dir <DIR>` | Where soft-deleted items go (default: `~/ToBeDeleted`) |
+| `--gui` | Open the window instead of the terminal app (only when built with the `gui` feature) |
 | `--ascii` | ASCII-only characters, for terminals without Nerd Font / Unicode support |
 | `--no-animation` | Turn off animations |
 

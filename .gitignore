@@ -5,10 +5,5 @@
 
 /target
 
-# front end
-gui-web/node_modules/
-gui-web/test-results/
-gui-web/playwright-report/
-
 # Old nsh spike build output (safe to delete)
 /nsh-spike/
