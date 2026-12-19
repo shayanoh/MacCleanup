@@ -4,6 +4,8 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-19
+
 ### Changed
 
 - Native Shell updated to 0.10.1 (about 190 fixes and performance work on every platform; no code changes were needed).
