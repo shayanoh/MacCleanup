@@ -1,5 +1,5 @@
 //! Terminal events as nsh's surface wants them. Adapted from `nsh-tui-host`
-//! 0.9.0 (`src/terminal.rs`, Apache-2.0, https://github.com/longbridge/nsh):
+//! 0.9.0, same in 0.10.1 (`src/terminal.rs`, Apache-2.0, https://github.com/longbridge/nsh):
 //! its `convert` is public but the crate also pulls in QuickJS and the dev
 //! server, which a small `cargo install` must not.
 

@@ -18,7 +18,7 @@ The smoke script drives the real binary in a throwaway `HOME` (explorer, filter,
 
 One program: `maccleanup` draws the terminal app, and when it was built with
 `--features gui`, `maccleanup --gui` draws a native AppKit window from the same
-code ([Native Shell](https://nsh.dev) 0.9, plain `cargo`; never the `nsh`
+code ([Native Shell](https://nsh.dev) 0.10, plain `cargo`; never the `nsh`
 command). A default build compiles no window crate and needs no Node.
 
 ```bash
