@@ -63,6 +63,16 @@ fn id(ctx: Ctx) -> u64 {
     read(ctx.snap, 0, |s| s.dialog.as_ref().map_or(0, |d| d.id))
 }
 
+/// The dialogs that share one drawn card (the review turns into the
+/// irreversible question inside the same sheet): they grow in once.
+pub fn layer(kind: &'static str) -> &'static str {
+    if kind == "irreversible" {
+        "review"
+    } else {
+        kind
+    }
+}
+
 fn count(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
@@ -391,21 +401,25 @@ fn grown(ctx: Ctx, card: View) -> View {
     }
     let ask = BUILDING_ASK.with(std::cell::Cell::get);
     let grow = if ask { ctx.ask_grow } else { ctx.grow };
-    let kind_now = if ask { "ask" } else { kind(ctx) };
+    let kind_now = if ask { "ask" } else { layer(kind(ctx)) };
+    // this layer's own clock: a finished grow-in left by the dialog this one
+    // replaced (it is reset a tick later) must not count, or the card would be
+    // mounted, unmounted by the reset and never come back (it is used once)
+    let own = move || ask || ctx.grow_of.get() == kind_now;
     let (w, h) = SIZES.with(|m| {
         m.borrow()
             .get(kind_now)
             .copied()
             .unwrap_or((76.0 * CELL_W, 12.0 * CELL_H))
     });
-    let at = move |full: f32, min: f32| min + (full - min) * grow.get();
+    let at = move |full: f32, min: f32| min + (full - min) * if own() { grow.get() } else { 0.0 };
     let slot = std::cell::RefCell::new(Some(card.on_layout(move |b: &Bounds<Points>| {
         let size = (b.size.width.0, b.size.height.0);
         SIZES.with(|m| m.borrow_mut().insert(kind_now, size));
     })));
     view()
         .child(when(
-            move || grow.get() < 1.0,
+            move || !own() || grow.get() < 1.0,
             move || {
                 view()
                     .w(move || px(at(w, 3.0 * CELL_W)))
@@ -416,7 +430,7 @@ fn grown(ctx: Ctx, card: View) -> View {
             },
         ))
         .child(when(
-            move || grow.get() >= 1.0,
+            move || own() && grow.get() >= 1.0,
             move || slot.borrow_mut().take().unwrap_or_else(view),
         ))
 }

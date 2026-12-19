@@ -20,6 +20,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 - The details panes scroll (`J`/`K`, the wheel) on every page; the Home legend has colored swatches in the terminal.
 - Terminal: clicking a row (or any other clickable thing) no longer leaves a second, brighter highlight on it while the keys move the selection.
 - The second question over a dialog ("Yes / No") is its own layer: its own lit button, its own grow-in in the terminal, and the dialog under it no longer lights buttons or takes presses. Closing the question can no longer cancel the commands it just started.
+- Terminal: the dialogs that follow each other (review, progress, finish, notes) now stay on screen. A dialog taking over from another used to mount its card on the previous one's finished grow-in, lose it when that clock reset, and never get it back.
 - Window: "Run commands" now unlocks (the report that the commands were shown was waiting on a terminal-only clock).
 - Window: the Back and Unmark buttons centre their text, the Docker share bar sits under the name, the tabs look like a tab bar with their figures, and marked treemap boxes are hatched like the web page.
 

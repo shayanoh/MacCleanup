@@ -68,6 +68,9 @@ pub struct Ctx {
     pub clock: Signal<u64>,
     /// How far the open dialog has grown in, 0..=1 (the terminal's grow-in; 1 with no dialog or no animation).
     pub grow: Signal<f32>,
+    /// Which dialog layer `grow` belongs to (`dialogs::layer`): a new dialog must not
+    /// take the previous one's finished grow-in for its own.
+    pub grow_of: Signal<&'static str>,
     /// The question over a dialog has its own focus and its own grow-in.
     pub ask_focus: Signal<usize>,
     pub ask_grow: Signal<f32>,

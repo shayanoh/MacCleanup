@@ -410,6 +410,7 @@ pub fn App() -> impl IntoElement {
         confetti: signal(Vec::new()),
         clock: signal(0),
         grow: signal(0.0),
+        grow_of: signal(""),
         ask_focus: signal(0),
         ask_grow: signal(0.0),
         detail_scroll: element_ref(),
@@ -435,8 +436,13 @@ pub fn App() -> impl IntoElement {
         // A dialog grows in over GROW_MS (the old app's seven 50 ms ticks), each
         // kind of dialog on its own; with no dialog the next one starts from 0.
         let growing = stored(None::<(&'static str, Instant)>);
+        let last_kind = stored("");
         set_interval(Duration::from_millis(33), move || {
-            let kind = super::dialogs::kind(ctx);
+            let kind = super::dialogs::layer(super::dialogs::kind(ctx));
+            if last_kind.with(|k| *k != kind) {
+                log::debug!("dialog: {:?} -> {kind:?}", last_kind.with(|k| *k));
+                last_kind.with(|k| *k = kind);
+            }
             let at = if kind.is_empty() {
                 growing.with(|g| *g = None);
                 0.0
@@ -457,6 +463,9 @@ pub fn App() -> impl IntoElement {
                     1.0
                 }
             };
+            if ctx.grow_of.get_untracked() != kind {
+                ctx.grow_of.set(kind);
+            }
             if ctx.grow.get_untracked() != at {
                 ctx.grow.set(at);
             }
