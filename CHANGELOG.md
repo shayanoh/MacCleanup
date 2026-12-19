@@ -6,6 +6,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Changed
 
+- Dependencies updated (`cargo update`): `serde_json` 1.0.157 fixes three advisories (RUSTSEC-2026-0649, -0650, -0659) and the yanked `serde` 1.0.229 is replaced by 1.0.230.
 - The terminal app and the desktop app are now one program drawn by Native Shell (nsh) from the same code: `maccleanup` shows the terminal app, `maccleanup --gui` the window. Install the window with `cargo install maccleanup --features gui`; a plain `cargo install maccleanup` builds no window code. Every page is ported: Home, Explorer (Night/Day theme, treemap with the folder glide, sortable list, marking, the review and delete flow with its dialogs), Caches & Projects, Runtimes, Uninstall, Leftovers, Docker with its file browser, Time Machine and To Be Deleted. The terminal keeps the old keys and footer; `--ascii` swaps the icons for letters.
 - Rust 1.100 or newer is needed.
 - The window uses the web page's fonts, Hanken Grotesk and Bricolage Grotesque (embedded, SIL OFL 1.1). In the terminal a dialog grows in over about a third of a second, as before; the window's dialogs fade in.
