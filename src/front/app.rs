@@ -68,6 +68,7 @@ fn nav_item(
                 tint(0, 0)
             }
         })
+        .focusable(false)
         .on_press(move || {
             // a click on the menu gives the keys to the page it opens
             ctx.menu_cursor.set(index);
@@ -409,6 +410,8 @@ pub fn App() -> impl IntoElement {
         confetti: signal(Vec::new()),
         clock: signal(0),
         grow: signal(0.0),
+        ask_focus: signal(0),
+        ask_grow: signal(0.0),
         detail_scroll: element_ref(),
         detail_y: signal(0.0),
         detail_view_h: signal(0.0),
@@ -456,6 +459,26 @@ pub fn App() -> impl IntoElement {
             };
             if ctx.grow.get_untracked() != at {
                 ctx.grow.set(at);
+            }
+        });
+        // the question over a dialog grows in on its own clock
+        let asked = stored(None::<Instant>);
+        set_interval(Duration::from_millis(33), move || {
+            let at = if ctx.asking.with(Option::is_none) {
+                asked.with(|a| *a = None);
+                0.0
+            } else {
+                let started = asked.with(|a| *a.get_or_insert_with(Instant::now));
+                if read(ctx.snap, true, |s| s.animate) {
+                    super::dialogs::ease_out(
+                        started.elapsed().as_secs_f32() * 1000.0 / super::dialogs::GROW_MS,
+                    )
+                } else {
+                    1.0
+                }
+            };
+            if ctx.ask_grow.get_untracked() != at {
+                ctx.ask_grow.set(at);
             }
         });
     }

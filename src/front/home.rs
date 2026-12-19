@@ -126,6 +126,7 @@ fn folder_row(ctx: Ctx, at: Position) -> View {
                 tint(0, 0)
             }
         })
+        .focusable(false)
         .on_press(move || {
             ctx.menu_focus.set(false);
             ctx.cursor.set(at.index());
@@ -393,6 +394,7 @@ pub fn home(ctx: Ctx) -> View {
             };
             let which = move |kind: &str| r.get().page == kind;
             view()
+                .focusable(false)
                 .on_press(move || {
                     ctx.menu_focus.set(false);
                     ctx.cursor.set(at());

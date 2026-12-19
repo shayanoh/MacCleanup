@@ -294,6 +294,7 @@ pub fn bars(ctx: Ctx) -> View {
                     .flex_row()
                     .items_center()
                     .gap(px(10.0))
+                    .focusable(false)
                     .on_press(move || {
                         ctx.menu_focus.set(false);
                         ctx.sel.set(Some(id()));
@@ -506,6 +507,7 @@ fn head_cell(ctx: Ctx, label: &'static str, by: SortKey, key: &'static str, w: (
     view()
         .w(width)
         .items_end()
+        .focusable(false)
         .on_press(move || {
             ctx.menu_focus.set(false);
             // only descending is wanted: the same column is not asked for twice
@@ -554,6 +556,7 @@ fn table_head(ctx: Ctx) -> View {
             view().flex_1().child(
                 txt(ctx, || "Name".to_owned(), 12.5, |p| p.muted)
                     .font_weight(FontWeight::SEMIBOLD)
+                    .focusable(false)
                     .on_press(move || {
                         if with_list(ctx, String::new(), |l| l.sort.to_owned()) != "name" {
                             send(Command::SetSort { by: SortKey::Name });
@@ -573,6 +576,7 @@ fn table_head(ctx: Ctx) -> View {
     let last = view()
         .w(head_width(WIDTHS[3]))
         .items_end()
+        .focusable(false)
         .on_press(move || {
             ctx.menu_focus.set(false);
             if with_list(ctx, String::new(), |l| l.sort.to_owned()) != "modified" {
@@ -660,6 +664,7 @@ pub(super) fn checkbox(
         .w(gx(34.0, 4.0))
         .items_center()
         .justify_center()
+        .focusable(false)
         .on_press(on_press)
         .child(if is_terminal() {
             view().child(
@@ -767,6 +772,7 @@ fn line_row(ctx: Ctx, at: Position) -> View {
                 tint(0, 0)
             }
         })
+        .focusable(false)
         .on_press(move || select(ctx, at.index()))
         .child(checkbox(ctx, state, move || {
             ctx.menu_focus.set(false);
@@ -840,6 +846,7 @@ fn line_row(ctx: Ctx, at: Position) -> View {
             view()
                 .w(gx(40.0, 5.0))
                 .items_end()
+                .focusable(false)
                 .on_press(move || {
                     ctx.menu_focus.set(false);
                     ctx.cursor.set(at.index());
@@ -931,6 +938,7 @@ fn name_cell(
                     .items_center()
                     .gap(px(8.0))
                     .min_w(px(0.0))
+                    .focusable(false)
                     .on_press(fold)
                     .child(txt(
                         ctx,
@@ -1032,23 +1040,31 @@ fn name_cell(
                         |p| p.muted,
                     ))
                     .child(
-                        view().flex_shrink(1.0).min_w(px(0.0)).on_press(show).child(
-                            txt(
-                                ctx,
-                                move || {
-                                    name(|l| match l {
-                                        LineView::Row { name, can_show, .. } => {
-                                            format!("{name}{}", if *can_show { "  ›" } else { "" })
-                                        }
-                                        _ => String::new(),
-                                    })
-                                },
-                                13.5,
-                                |p| p.text,
-                            )
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .truncate(),
-                        ),
+                        view()
+                            .flex_shrink(1.0)
+                            .min_w(px(0.0))
+                            .focusable(false)
+                            .on_press(show)
+                            .child(
+                                txt(
+                                    ctx,
+                                    move || {
+                                        name(|l| match l {
+                                            LineView::Row { name, can_show, .. } => {
+                                                format!(
+                                                    "{name}{}",
+                                                    if *can_show { "  ›" } else { "" }
+                                                )
+                                            }
+                                            _ => String::new(),
+                                        })
+                                    },
+                                    13.5,
+                                    |p| p.text,
+                                )
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .truncate(),
+                            ),
                     )
                     .child(
                         txt(

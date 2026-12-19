@@ -299,6 +299,7 @@ fn strip(ctx: Ctx) -> View {
         })
         .border_1()
         .border_color(ctx.c(|p| p.line_soft))
+        .focusable(false)
         .on_press(move || select(ctx, 0))
         .child(checkbox(ctx, state, move || {
             if let Some(s) = with_d(ctx, None, |d| d.strip.clone()) {
@@ -441,6 +442,7 @@ fn head_cell(ctx: Ctx, label: &'static str, by: SortKey, key: &'static str, w: P
     view()
         .w(w)
         .items_end()
+        .focusable(false)
         .on_press(move || send(Command::SetSort { by }))
         .child(
             txt(
@@ -478,6 +480,7 @@ fn table_head(ctx: Ctx) -> View {
             view().flex_1().child(
                 txt(ctx, || "Name".to_owned(), 12.5, |p| p.muted)
                     .font_weight(FontWeight::SEMIBOLD)
+                    .focusable(false)
                     .on_press(move || send(Command::SetSort { by: SortKey::Name })),
             ),
         )
@@ -568,6 +571,7 @@ fn row(ctx: Ctx, at: Position) -> View {
             move || e.with(|e| matches!(e, Some(Entry::Line(l)) if l.refused)),
             |s| s.opacity(0.55),
         )
+        .focusable(false)
         .on_press(move || select(ctx, cursor()))
         .child(checkbox(ctx, state, move || {
             ctx.menu_focus.set(false);
@@ -666,6 +670,7 @@ fn row(ctx: Ctx, at: Position) -> View {
                         .w(gx(40.0, 5.0))
                         .items_center()
                         .justify_center()
+                        .focusable(false)
                         .on_press(move || select(ctx, cursor()))
                         .child(icon(ctx, Icon::Info, 14.0, |p| p.muted)),
                 )
@@ -732,6 +737,7 @@ fn line_top(ctx: Ctx, e: nsh_core::element::Memo<Option<Entry>>) -> View {
             view()
                 .w(gx(18.0, 2.0))
                 .items_center()
+                .focusable(false)
                 .on_press(move || {
                     if let Some(Entry::Line(l)) = e.get_untracked()
                         && let Some(open) = l.open
@@ -769,6 +775,7 @@ fn line_top(ctx: Ctx, e: nsh_core::element::Memo<Option<Entry>>) -> View {
             view()
                 .flex_shrink(1.0)
                 .min_w(px(0.0))
+                .focusable(false)
                 .on_press(move || {
                     if let Some(Entry::Line(l)) = e.get_untracked() {
                         if l.can_look {

@@ -294,6 +294,7 @@ fn window_tile(ctx: Ctx, t: ReadSignal<Tile>) -> View {
         })
         .on_mouse_enter(move |_: &MouseEvent| ctx.hover.set(Some(t.get_untracked().row_key)))
         .on_mouse_leave(move |_: &MouseEvent| ctx.hover.set(None))
+        .focusable(false)
         .on_press(move || {
             let tile = t.get_untracked();
             activate(ctx, tile.row_key, tile.row_id, tile.is_dir);
@@ -405,6 +406,7 @@ fn head_cell(
     view()
         .w(width)
         .items_end()
+        .focusable(false)
         .on_press(move || {
             // Only descending is wanted: the session turns a second click on the
             // same column around, so the same column is not asked for again.
@@ -458,12 +460,10 @@ fn table_head(ctx: Ctx) -> View {
                 .child(when(
                     move || read(ctx.snap, false, |s| s.explorer.can_go_up),
                     move || {
-                        view().on_press(|| send(Command::Up)).child(icon(
-                            ctx,
-                            Icon::Up,
-                            16.0,
-                            |p| p.accent,
-                        ))
+                        view()
+                            .focusable(false)
+                            .on_press(|| send(Command::Up))
+                            .child(icon(ctx, Icon::Up, 16.0, |p| p.accent))
                     },
                 )),
         )
@@ -471,6 +471,7 @@ fn table_head(ctx: Ctx) -> View {
             view().flex_1().child(
                 txt(ctx, || "Name".to_owned(), 12.5, |p| p.muted)
                     .font_weight(FontWeight::SEMIBOLD)
+                    .focusable(false)
                     .on_press(move || {
                         if read(ctx.snap, "", |s| s.explorer.sort) != "name" {
                             send(Command::SetSort { by: SortKey::Name });
@@ -547,6 +548,7 @@ fn table_row(ctx: Ctx, at: Position) -> View {
                 .set(row.with(|r| r.as_ref().map(|r| r.key.clone())))
         })
         .on_mouse_leave(move |_: &MouseEvent| ctx.hover.set(None))
+        .focusable(false)
         .on_press(move || {
             let Some(r) = row.get_untracked() else { return };
             select_row(ctx, r.key, r.id);
@@ -560,6 +562,7 @@ fn table_row(ctx: Ctx, at: Position) -> View {
                 .w(gx(34.0, 4.0))
                 .items_center()
                 .justify_center()
+                .focusable(false)
                 .on_press(move || {
                     if let Some(r) = row.get_untracked() {
                         point_at(ctx, &r.key);
@@ -653,6 +656,7 @@ fn table_row(ctx: Ctx, at: Position) -> View {
                                 .min_w(px(0.0))
                                 .flex_row()
                                 .items_center()
+                                .focusable(false)
                                 .on_press(move || {
                                     let Some(r) = row.get_untracked() else { return };
                                     point_at(ctx, &r.key);
@@ -778,6 +782,7 @@ fn table_row(ctx: Ctx, at: Position) -> View {
                 .items_center()
                 .justify_center()
                 // a click must not leave the terminal's focus highlight on it
+                .focusable(false)
                 .focusable(false)
                 .on_press(move || {
                     let Some(r) = row.get_untracked() else { return };
@@ -1136,6 +1141,7 @@ fn terminal_tile(ctx: Ctx, t: ReadSignal<Tile>) -> View {
         .bg(move || tint(hue(&ctx.pal()), if t.get().depth == 0 { 50 } else { 90 }))
         .on_mouse_enter(move |_: &MouseEvent| ctx.hover.set(Some(t.get_untracked().row_key)))
         .on_mouse_leave(move |_: &MouseEvent| ctx.hover.set(None))
+        .focusable(false)
         .on_press(move || {
             let tile = t.get_untracked();
             activate(ctx, tile.row_key, tile.row_id, tile.is_dir);

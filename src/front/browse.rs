@@ -98,6 +98,7 @@ fn top_bar(ctx: Ctx) -> View {
                             .flex_row()
                             .items_center()
                             .gap(px(4.0))
+                            .focusable(false)
                             .on_press(move || up(ctx))
                             .child(icon(ctx, Icon::Up, 14.0, |p| p.muted))
                             .child(txt(ctx, || "Up".to_owned(), 13.5, |p| p.muted))
@@ -152,6 +153,7 @@ fn head_cell(ctx: Ctx, label: &'static str, by: SortKey, key: &'static str, w: P
     view()
         .w(w)
         .items_end()
+        .focusable(false)
         .on_press(move || send(Command::SetSort { by }))
         .child(
             txt(
@@ -181,6 +183,7 @@ fn table_head(ctx: Ctx) -> View {
             view()
                 .w(gx(34.0, 4.0))
                 .items_center()
+                .focusable(false)
                 .on_press(move || up(ctx))
                 .child(when(
                     move || parent(ctx).is_some(),
@@ -191,6 +194,7 @@ fn table_head(ctx: Ctx) -> View {
             view().flex_1().child(
                 txt(ctx, || "Name".to_owned(), 12.5, |p| p.muted)
                     .font_weight(FontWeight::SEMIBOLD)
+                    .focusable(false)
                     .on_press(move || send(Command::SetSort { by: SortKey::Name })),
             ),
         )
@@ -230,6 +234,7 @@ fn row(ctx: Ctx, at: Position) -> View {
                 tint(0, 0)
             }
         })
+        .focusable(false)
         .on_press(move || select(ctx, at.index()))
         .child(view().w(gx(34.0, 4.0)))
         .child(
@@ -252,6 +257,7 @@ fn row(ctx: Ctx, at: Position) -> View {
                     view()
                         .flex_shrink(1.0)
                         .min_w(px(0.0))
+                        .focusable(false)
                         .on_press(move || {
                             select(ctx, at.index());
                             enter_cursor(ctx);

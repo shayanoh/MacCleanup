@@ -18,6 +18,9 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 - Terminal: `Tab` only switches between the menu and the list; the Time Machine check-all band is the keyboard's first stop (`Space` marks every snapshot).
 - A review with more than twelve commands scrolls, and the commands can be run once the last one has been shown.
 - The details panes scroll (`J`/`K`, the wheel) on every page; the Home legend has colored swatches in the terminal.
+- Terminal: clicking a row (or any other clickable thing) no longer leaves a second, brighter highlight on it while the keys move the selection.
+- The second question over a dialog ("Yes / No") is its own layer: its own lit button, its own grow-in in the terminal, and the dialog under it no longer lights buttons or takes presses. Closing the question can no longer cancel the commands it just started.
+- Window: "Run commands" now unlocks (the report that the commands were shown was waiting on a terminal-only clock).
 - Window: the Back and Unmark buttons centre their text, the Docker share bar sits under the name, the tabs look like a tab bar with their figures, and marked treemap boxes are hatched like the web page.
 
 ### Removed

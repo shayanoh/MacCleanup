@@ -120,26 +120,55 @@ thread_local! {
     /// The buttons of the dialog being built, in order: what the arrow keys
     /// walk and Enter presses.
     static BUTTONS: std::cell::RefCell<Vec<(Enabled, Action)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The same for the question over a dialog (`question`): its buttons are the
+    /// only ones the keys reach while it is open.
+    static ASK_BUTTONS: std::cell::RefCell<Vec<(Enabled, Action)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The dialog being built is the question (read by `button`, `grown`, `start_focus`).
+    static BUILDING_ASK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The buttons the keys act on: the question's while one is open.
+fn active(ctx: Ctx) -> Vec<(Enabled, Action)> {
+    if ctx.asking.with(Option::is_some) {
+        ASK_BUTTONS.with(|b| b.borrow().clone())
+    } else {
+        BUTTONS.with(|b| b.borrow().clone())
+    }
+}
+
+/// The focus signal of the layer on top.
+fn focus_of(ctx: Ctx, ask: bool) -> Signal<usize> {
+    if ask { ctx.ask_focus } else { ctx.dialog_focus }
 }
 
 /// Called first by every dialog: its buttons start over.
 fn begin() {
+    BUILDING_ASK.with(|a| a.set(false));
     BUTTONS.with(|b| b.borrow_mut().clear());
     FIRST.with(|f| f.set(false));
 }
 
+/// Like [`begin`], for the question over a dialog.
+fn begin_ask() {
+    BUILDING_ASK.with(|a| a.set(true));
+    ASK_BUTTONS.with(|b| b.borrow_mut().clear());
+    FIRST.with(|f| f.set(true));
+}
+
 /// Moves the focus to the next (or previous) button that can be pressed.
 pub fn move_focus(ctx: Ctx, delta: isize) {
-    let enabled: Vec<bool> = BUTTONS.with(|b| b.borrow().iter().map(|(e, _)| e()).collect());
+    let ask = ctx.asking.with(Option::is_some);
+    let enabled: Vec<bool> = active(ctx).iter().map(|(e, _)| e()).collect();
     let n = enabled.len() as isize;
     if n == 0 {
         return;
     }
-    let mut at = ctx.dialog_focus.get_untracked() as isize;
+    let focus = focus_of(ctx, ask);
+    let mut at = focus.get_untracked() as isize;
     for _ in 0..n {
         at = (at + delta).rem_euclid(n);
         if enabled[at as usize] {
-            ctx.dialog_focus.set(at as usize);
+            focus.set(at as usize);
             return;
         }
     }
@@ -149,8 +178,8 @@ pub fn move_focus(ctx: Ctx, delta: isize) {
 /// gives the explicit yes of a question about something irreversible by
 /// itself: the focus starts on the safe button and only the user moves it.
 pub fn press_focused(ctx: Ctx) {
-    let at = ctx.dialog_focus.get_untracked();
-    let pressed = BUTTONS.with(|b| b.borrow().get(at).map(|(e, a)| (e.clone(), a.clone())));
+    let at = focus_of(ctx, ctx.asking.with(Option::is_some)).get_untracked();
+    let pressed = active(ctx).get(at).map(|(e, a)| (e.clone(), a.clone()));
     if let Some((enabled, action)) = pressed
         && enabled()
     {
@@ -166,18 +195,26 @@ thread_local! {
 
 /// Where the focus starts once a dialog's buttons exist.
 fn start_focus(ctx: Ctx) {
-    let n = BUTTONS.with(|b| b.borrow().len());
+    let ask = BUILDING_ASK.with(std::cell::Cell::get);
+    let list = move || {
+        if ask {
+            ASK_BUTTONS.with(|b| b.borrow().clone())
+        } else {
+            BUTTONS.with(|b| b.borrow().clone())
+        }
+    };
+    let n = list().len();
     let first = FIRST.with(std::cell::Cell::get);
     // after the dialog is built: a signal is not written while a view is made
     set_timeout(std::time::Duration::ZERO, move || {
         // the first (or last) button that can be pressed: a locked "Run commands" is skipped
-        let ok: Vec<bool> = BUTTONS.with(|b| b.borrow().iter().map(|(e, _)| e()).collect());
+        let ok: Vec<bool> = list().iter().map(|(e, _)| e()).collect();
         let at = if first {
             ok.iter().position(|e| *e)
         } else {
             ok.iter().rposition(|e| *e)
         };
-        ctx.dialog_focus.set(at.unwrap_or(n.saturating_sub(1)));
+        focus_of(ctx, ask).set(at.unwrap_or(n.saturating_sub(1)));
     });
 }
 
@@ -198,12 +235,20 @@ fn button(
     on_press: impl Fn() + 'static,
 ) -> View {
     let action: Action = std::rc::Rc::new(on_press);
-    let index = BUTTONS.with(|b| {
+    let ask = BUILDING_ASK.with(std::cell::Cell::get);
+    let register = |b: &std::cell::RefCell<Vec<(Enabled, Action)>>| {
         let mut b = b.borrow_mut();
         b.push((std::rc::Rc::new(enabled), action.clone()));
         b.len() - 1
-    });
-    let focused = move || ctx.dialog_focus.get() == index && enabled();
+    };
+    let index = if ask {
+        ASK_BUTTONS.with(register)
+    } else {
+        BUTTONS.with(register)
+    };
+    // a dialog under the question shows no lit button and takes no press
+    let covered = move || !ask && ctx.asking.with(Option::is_some);
+    let focused = move || focus_of(ctx, ask).get() == index && enabled() && !covered();
     // a terminal has no opacity: a disabled button is drawn flat, in the faint color
     let off = move || is_terminal() && !enabled();
     view()
@@ -236,7 +281,7 @@ fn button(
         })
         .style_when(move || !enabled(), |s| s.opacity(0.45))
         .on_press(move || {
-            if enabled() {
+            if enabled() && !covered() {
                 action();
             }
         })
@@ -344,21 +389,23 @@ fn grown(ctx: Ctx, card: View) -> View {
     if !is_terminal() {
         return card;
     }
-    let kind_now = kind(ctx);
+    let ask = BUILDING_ASK.with(std::cell::Cell::get);
+    let grow = if ask { ctx.ask_grow } else { ctx.grow };
+    let kind_now = if ask { "ask" } else { kind(ctx) };
     let (w, h) = SIZES.with(|m| {
         m.borrow()
             .get(kind_now)
             .copied()
             .unwrap_or((76.0 * CELL_W, 12.0 * CELL_H))
     });
-    let at = move |full: f32, min: f32| min + (full - min) * ctx.grow.get();
+    let at = move |full: f32, min: f32| min + (full - min) * grow.get();
     let slot = std::cell::RefCell::new(Some(card.on_layout(move |b: &Bounds<Points>| {
         let size = (b.size.width.0, b.size.height.0);
         SIZES.with(|m| m.borrow_mut().insert(kind_now, size));
     })));
     view()
         .child(when(
-            move || ctx.grow.get() < 1.0,
+            move || grow.get() < 1.0,
             move || {
                 view()
                     .w(move || px(at(w, 3.0 * CELL_W)))
@@ -369,7 +416,7 @@ fn grown(ctx: Ctx, card: View) -> View {
             },
         ))
         .child(when(
-            move || ctx.grow.get() >= 1.0,
+            move || grow.get() >= 1.0,
             move || slot.borrow_mut().take().unwrap_or_else(view),
         ))
 }
@@ -388,6 +435,7 @@ fn sheet(
     footer: View,
 ) -> impl IntoElement {
     start_focus(ctx);
+    let ask = BUILDING_ASK.with(std::cell::Cell::get);
     let mut card = view()
         .w(gx(560.0, 76.0))
         .rounded(px(if is_terminal() { 0.0 } else { 16.0 }))
@@ -416,7 +464,18 @@ fn sheet(
         .auto_focus(false)
         .close_on_escape(false)
         .close_on_backdrop_press(false)
-        .on_cancel(move || cancel(ctx))
+        .on_cancel(move || {
+            if ask {
+                // the question's own close (a "no", or the dialog going away after a
+                // "yes") must never reach the dialog under it, which may already be
+                // the running commands: that would cancel them
+                if ctx.asking.with(Option::is_some) {
+                    ctx.asking.set(None);
+                }
+            } else {
+                cancel(ctx);
+            }
+        })
         .w_full()
         .h_full()
         .items_center()
@@ -1248,8 +1307,7 @@ fn manual(ctx: Ctx) -> impl IntoElement {
 /// The explicit question: a second sheet over the dialog, with its own words
 /// from the session. Only "Yes" (or the `y` key) gives the yes.
 fn question(ctx: Ctx) -> impl IntoElement {
-    begin();
-    FIRST.with(|f| f.set(true));
+    begin_ask();
     let words = move |f: fn(&NativePrompt) -> String| {
         ctx.asking.with(|a| a.as_ref().map_or_else(String::new, f))
     };

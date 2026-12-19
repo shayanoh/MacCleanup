@@ -68,6 +68,9 @@ pub struct Ctx {
     pub clock: Signal<u64>,
     /// How far the open dialog has grown in, 0..=1 (the terminal's grow-in; 1 with no dialog or no animation).
     pub grow: Signal<f32>,
+    /// The question over a dialog has its own focus and its own grow-in.
+    pub ask_focus: Signal<usize>,
+    pub ask_grow: Signal<f32>,
     /// The details pane's scroll view, where it is (points) and how big its viewport and content are.
     pub detail_scroll: ElementRef,
     pub detail_y: Signal<f32>,
@@ -186,6 +189,7 @@ pub fn btn_dyn(
         .border_1()
         .border_color(ctx.c(|p| p.line))
         .bg(ctx.c(|p| p.raise))
+        .focusable(false)
         .on_press(on_press)
         .child(txt(ctx, label, 13.5, |p| p.text).font_weight(FontWeight::SEMIBOLD))
 }
@@ -213,6 +217,7 @@ pub fn btn(ctx: Ctx, label: &'static str, primary: bool, on_press: impl Fn() + '
                 ctx.c(|p| p.raise)()
             }
         })
+        .focusable(false)
         .on_press(on_press)
         .child(
             text(label)
@@ -260,6 +265,7 @@ pub fn seg(
                         tint(0, 0)
                     }
                 })
+                .focusable(false)
                 .on_press(move || pick(i))
                 .child(
                     text(*label)
@@ -383,6 +389,7 @@ pub fn tab_cell(
                     ctx.c(|p| p.panel)()
                 }
             })
+            .focusable(false)
             .on_press(press)
             .child(txt(ctx, title, 13.5, |p| p.text).font_weight(FontWeight::SEMIBOLD))
             .child(txt(
@@ -410,6 +417,7 @@ pub fn tab_cell(
                 tint(0, 0)
             }
         })
+        .focusable(false)
         .on_press(press)
         .child(
             display(txt(ctx, title, 15.0, |p| p.muted))

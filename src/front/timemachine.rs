@@ -254,6 +254,7 @@ fn line(ctx: Ctx, at: Position) -> View {
                 tint(0, 0)
             }
         })
+        .focusable(false)
         .on_press(move || {
             ctx.menu_focus.set(false);
             ctx.cursor.set(at.index() + offset(ctx));
