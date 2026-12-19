@@ -1,5 +1,7 @@
 // Renders icons/icon.svg into the PNGs and icon.icns (macOS: needs iconutil).
-//   node scripts/make-icons.mjs        (after `pnpm -C gui-web install`)
+//   mkdir /tmp/pw && cd /tmp/pw && pnpm add @playwright/test && pnpm exec playwright install chromium
+//   PLAYWRIGHT_DIR=/tmp/pw node scripts/make-icons.mjs
+// (the icons are committed; run this only when icons/icon.svg changes)
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, mkdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -7,7 +9,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname;
-const { chromium } = createRequire(join(root, "gui-web/package.json"))(
+const dir = process.env.PLAYWRIGHT_DIR;
+if (!dir) {
+  throw new Error(
+    "set PLAYWRIGHT_DIR to a folder where @playwright/test is installed",
+  );
+}
+const { chromium } = createRequire(join(dir, "package.json"))(
   "@playwright/test",
 );
 const svg = readFileSync(join(root, "icons/icon.svg"), "utf8");

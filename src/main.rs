@@ -1,138 +1,23 @@
-use std::io::{self, IsTerminal};
 use std::process::ExitCode;
-use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
 use clap::Parser;
-use maccleanup::accounting::Accounting;
-use maccleanup::app::{Action, App};
 use maccleanup::cli::Cli;
-use maccleanup::glyphs::{GlyphMode, Glyphs};
-use maccleanup::safety::Policy;
-use maccleanup::scan::Scanner;
-use maccleanup::softdelete::Holding;
-use maccleanup::{input, perms, startup, ui, volume};
-use ratatui::DefaultTerminal;
-use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event};
-use ratatui::crossterm::execute;
-
-/// ~20 frames per second: one animation tick per frame.
-const FRAME: Duration = Duration::from_millis(50);
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    match run(cli) {
+    // RUST_LOG=maccleanup=debug logs the commands the front end sends. A terminal
+    // draws over stderr, so MACCLEANUP_LOG_FILE=<path> writes the log there instead.
+    let mut log = env_logger::Builder::from_default_env();
+    if let Some(file) =
+        std::env::var_os("MACCLEANUP_LOG_FILE").and_then(|p| std::fs::File::create(p).ok())
+    {
+        log.target(env_logger::Target::Pipe(Box::new(file)));
+    }
+    log.init();
+    match maccleanup::front::run(Cli::parse()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("maccleanup: {e:#}");
             ExitCode::from(2)
         }
     }
-}
-
-fn run(cli: Cli) -> Result<()> {
-    let paths = startup::resolve(cli.root(), cli.holding_dir.as_deref())?;
-    let (home, root, holding_dir) = (paths.home, paths.root, paths.holding_dir);
-
-    // Check this before creating anything on disk.
-    if !io::stdout().is_terminal() || !io::stdin().is_terminal() {
-        bail!("MacCleanup needs an interactive terminal");
-    }
-
-    let holding = Holding::open(holding_dir.clone())
-        .with_context(|| format!("cannot create {}", holding_dir.display()))?;
-    let policy = Policy::new(&home, &holding_dir);
-    let scanner = Scanner::new(Scanner::default_threads());
-    let root_node = scanner.scan_root(&root);
-    let free = volume::free_space(&root).context("cannot read the free disk space")?;
-    let glyphs = Glyphs::new(if cli.ascii {
-        GlyphMode::Ascii
-    } else {
-        GlyphMode::Nerd
-    });
-
-    let mut app = App::new(
-        scanner,
-        root_node,
-        policy,
-        holding,
-        Accounting::new(free),
-        glyphs,
-        !cli.no_animation,
-    );
-    app.session
-        .set_temp_roots(maccleanup::catalog::tempfiles::temp_roots(&home));
-    app.fda_missing = perms::full_disk_access_missing(&home);
-    let result = run_tui(&mut app);
-
-    // The terminal is restored now: say what this session did.
-    let free_now = volume::free_space(&root).unwrap_or(app.free_now);
-    match app.accounting.summary(free_now) {
-        Some(summary) => println!("{summary}"),
-        None => println!("MacCleanup: nothing was deleted this session."),
-    }
-    result
-}
-
-/// Set up the terminal, run the app, and always put the terminal back.
-fn run_tui(app: &mut App) -> Result<()> {
-    // Turn mouse capture off even when we panic; ratatui's own hook (installed
-    // by `init`) restores raw mode and the alternate screen and then calls this.
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        let _ = execute!(io::stdout(), DisableMouseCapture);
-        previous(info);
-    }));
-
-    let mut terminal = ratatui::init();
-    if let Err(e) = execute!(io::stdout(), EnableMouseCapture) {
-        ratatui::restore();
-        return Err(e).context("cannot enable mouse support");
-    }
-    let result = event_loop(&mut terminal, app);
-    let _ = execute!(io::stdout(), DisableMouseCapture);
-    ratatui::restore();
-    result
-}
-
-fn event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
-    let mut next_tick = Instant::now() + FRAME;
-    let mut dirty = true;
-    while !app.should_quit {
-        if dirty {
-            terminal.draw(|frame| ui::draw(frame, app))?;
-            dirty = false;
-        }
-        let timeout = next_tick.saturating_duration_since(Instant::now());
-        if event::poll(timeout)? {
-            // Handle everything that is queued before drawing again.
-            loop {
-                match event::read()? {
-                    Event::Key(key) => {
-                        if let Some(action) = input::map_key(key, app) {
-                            app.update(action);
-                            dirty = true;
-                        }
-                    }
-                    Event::Mouse(mouse) => {
-                        if let Some(action) = input::map_mouse(mouse, app) {
-                            app.update(action);
-                            dirty = true;
-                        }
-                    }
-                    Event::Resize(..) => dirty = true,
-                    _ => {}
-                }
-                if !event::poll(Duration::ZERO)? {
-                    break;
-                }
-            }
-        }
-        if Instant::now() >= next_tick {
-            app.update(Action::Tick);
-            next_tick = Instant::now() + FRAME;
-            dirty = true;
-        }
-    }
-    Ok(())
 }

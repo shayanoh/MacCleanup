@@ -4,7 +4,7 @@
 [![Crates.io](https://img.shields.io/crates/v/maccleanup.svg)](https://crates.io/crates/maccleanup)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A colorful, animated terminal app for macOS that shows where your disk space went and helps you free it **safely**. Open it, see your free space, clean up, and finish with a summary of exactly how much you got back.
+A colorful, animated app for macOS, in your terminal or in a native window, that shows where your disk space went and helps you free it **safely**. Open it, see your free space, clean up, and finish with a summary of exactly how much you got back.
 
 Disk numbers on a Mac are misleading: APFS clones (what pnpm uses for `node_modules`) look full-size but cost nothing, and Time Machine snapshots keep deleted files alive. MacCleanup works out what deleting something will *really* free, and shows it before you commit.
 
@@ -30,12 +30,9 @@ Details: [docs/safety.md](docs/safety.md).
 
 ## Install
 
-MacCleanup is macOS only. There are two programs:
+MacCleanup is macOS only. One program, `maccleanup`, drawn by [Native Shell](https://nsh.dev): in the terminal by default, and in a window with `maccleanup --gui` when it was built with the `gui` feature. Both show the same pages from the same code.
 
-- `maccleanup`, the terminal app;
-- `maccleanup-gui`, the desktop app (experimental): a window with the same pages. [Its keys](docs/keys.md#desktop-app). In a list, click a folder's name or its arrow (or double click the row) to open it, and the `i` button or the rest of the row to show its details.
-
-The desktop app is in releases from **0.11.0** on.
+`--gui` works only with the `gui` feature. `maccleanup-gui` is installed with that feature too, for backwards compatibility: it was the window program's name before the two became one, and now just runs the `maccleanup` beside it with `--gui` and any other arguments you give it.
 
 Docker, Time Machine and the other tools are only needed for their own pages.
 
@@ -46,7 +43,7 @@ Each [release](https://github.com/shayanoh/MacCleanup/releases) has these files 
 | File | Holds |
 |---|---|
 | `maccleanup-vX.Y.Z-<target>.tar.gz` | the terminal app, `maccleanup` |
-| `maccleanup-gui-vX.Y.Z-<target>.zip` | the desktop app, `maccleanup-gui` |
+| `maccleanup-gui-vX.Y.Z-<target>.zip` | the same program built with the window: `maccleanup` (run it with `--gui`) and `maccleanup-gui`, a tiny launcher kept for backwards compatibility |
 
 Check a download against its `.sha256` file, unpack it, and remove the quarantine flag (the programs are not signed or notarized, so macOS blocks one downloaded in a browser). If your browser already unpacked the download (Safari does), skip to the `xattr` line. With Apple Silicon and version `X.Y.Z`:
 
@@ -57,39 +54,35 @@ tar -xzf maccleanup-vX.Y.Z-aarch64-apple-darwin.tar.gz
 xattr -dr com.apple.quarantine maccleanup-vX.Y.Z-aarch64-apple-darwin
 ./maccleanup-vX.Y.Z-aarch64-apple-darwin/maccleanup
 
-# the desktop app: start it from a terminal too (it is a program, not a .app)
+# with the window: start it from a terminal too (it is a program, not a .app)
 shasum -a 256 -c maccleanup-gui-vX.Y.Z-aarch64-apple-darwin.zip.sha256
 unzip maccleanup-gui-vX.Y.Z-aarch64-apple-darwin.zip
 xattr -dr com.apple.quarantine maccleanup-gui-vX.Y.Z-aarch64-apple-darwin
-./maccleanup-gui-vX.Y.Z-aarch64-apple-darwin/maccleanup-gui
+./maccleanup-gui-vX.Y.Z-aarch64-apple-darwin/maccleanup --gui   # or ./maccleanup-gui-vX.Y.Z-aarch64-apple-darwin/maccleanup-gui
 ```
 
 ### With cargo
 
-Needs a [Rust toolchain](https://rustup.rs), 1.95 or newer.
+Needs a [Rust toolchain](https://rustup.rs), 1.100 or newer.
 
 ```bash
 cargo install maccleanup                  # the terminal app only
-cargo install maccleanup --features gui   # both programs (releases after 0.10.0)
+cargo install maccleanup --features gui   # the terminal app and the window (maccleanup --gui), plus maccleanup-gui
 ```
 
-The programs land in `~/.cargo/bin`, which `rustup` normally puts on your `PATH`.
+The program lands in `~/.cargo/bin`, which `rustup` normally puts on your `PATH`.
 
 ### From source
 
 ```bash
 git clone https://github.com/shayanoh/MacCleanup.git
 cd MacCleanup
-cargo run --release                                       # run the terminal app
-cargo run --release --features gui --bin maccleanup-gui   # run the desktop app
-cargo install --path . --features gui                     # install both
+cargo run --release                         # run the terminal app
+cargo run --release --features gui -- --gui # run the window
+cargo install --path . --features gui       # install it with the window
 ```
 
-No Node is needed: the desktop app's web page is committed, built. Only after changing it (`gui-web/`):
-
-```bash
-cd gui-web && pnpm install && pnpm build
-```
+No Node, no `nsh` command and no other tool is needed: it is plain `cargo`.
 
 ## Use it
 
@@ -103,6 +96,7 @@ maccleanup --help           # all options
 |---|---|
 | `[PATH]` | Folder to explore (default: your home folder) |
 | `--holding-dir <DIR>` | Where soft-deleted items go (default: `~/ToBeDeleted`) |
+| `--gui` | Open the window instead of the terminal app (only when built with the `gui` feature) |
 | `--ascii` | ASCII-only characters, for terminals without Nerd Font / Unicode support |
 | `--no-animation` | Turn off animations |
 

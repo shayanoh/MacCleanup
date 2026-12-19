@@ -4,6 +4,30 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+### Changed
+
+- The terminal app and the desktop app are now one program drawn by Native Shell (nsh) from the same code: `maccleanup` shows the terminal app, `maccleanup --gui` the window. Install the window with `cargo install maccleanup --features gui`; a plain `cargo install maccleanup` builds no window code. Every page is ported: Home, Explorer (Night/Day theme, treemap with the folder glide, sortable list, marking, the review and delete flow with its dialogs), Caches & Projects, Runtimes, Uninstall, Leftovers, Docker with its file browser, Time Machine and To Be Deleted. The terminal keeps the old keys and footer; `--ascii` swaps the icons for letters.
+- Rust 1.100 or newer is needed.
+- The window uses the web page's fonts, Hanken Grotesk and Bricolage Grotesque (embedded, SIL OFL 1.1). In the terminal a dialog grows in over about a third of a second, as before; the window's dialogs fade in.
+- Progress shows where the old apps showed it: a spinner and a sweeping or filling bar beside the scan, list reads, Docker and Time Machine reads and the delete dialog, a spinner and file count on each folder being counted, a share bar on every Explorer row in the terminal, and "space is being released" on the finish dialog.
+- The release's `maccleanup-gui-…zip` holds the same `maccleanup` program built with the window (run it with `--gui`), plus `maccleanup-gui`, a tiny launcher kept for backwards compatibility that runs the `maccleanup` beside it with `--gui` and its other arguments. `cargo install maccleanup --features gui` installs it too.
+
+### Fixed
+
+- Terminal: only one row, menu item or tab is lit at a time (the mouse's last position no longer keeps a second highlight), and `[i]` no longer stays lit after a click.
+- Terminal: `Tab` only switches between the menu and the list; the Time Machine check-all band is the keyboard's first stop (`Space` marks every snapshot).
+- A review with more than twelve commands scrolls, and the commands can be run once the last one has been shown.
+- The details panes scroll (`J`/`K`, the wheel) on every page; the Home legend has colored swatches in the terminal.
+- Terminal: clicking a row (or any other clickable thing) no longer leaves a second, brighter highlight on it while the keys move the selection.
+- The second question over a dialog ("Yes / No") is its own layer: its own lit button, its own grow-in in the terminal, and the dialog under it no longer lights buttons or takes presses. Closing the question can no longer cancel the commands it just started.
+- Terminal: the dialogs that follow each other (review, progress, finish, notes) now stay on screen. A dialog taking over from another used to mount its card on the previous one's finished grow-in, lose it when that clock reset, and never get it back.
+- Window: "Run commands" now unlocks (the report that the commands were shown was waiting on a terminal-only clock).
+- Window: the Back and Unmark buttons centre their text, the Docker share bar sits under the name, the tabs look like a tab bar with their figures, and marked treemap boxes are hatched like the web page.
+
+### Removed
+
+- The Tauri desktop app, its web page (`gui-web/`) and the old ratatui terminal drawing code: the nsh front end replaces them. The window is now `maccleanup --gui` (build with `--features gui`); `maccleanup-gui` stays as a small launcher.
+
 ## [0.12.0] - 2026-12-06
 
 ### Changed

@@ -28,26 +28,7 @@ jobs:
       - run: cargo build --locked && python3 -I scripts/smoke_pty.py target/debug/maccleanup
       - run: cargo clippy --all-targets --features gui --locked -- -D warnings
       - run: cargo test --features gui --locked
-      - uses: pnpm/action-setup@v4
-        with:
-          package_json_file: gui-web/package.json
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-      - run: pnpm -C gui-web install --frozen-lockfile
-      - run: pnpm -C gui-web build
-      - run: pnpm -C gui-web check
-      - run: pnpm -C gui-web format:check
-      - run: pnpm -C gui-web exec playwright install chromium
-      - run: pnpm -C gui-web test
-      - name: The committed web files and schemas must match a fresh build
-        run: |
-          changed=$(git status --porcelain gui-web/dist gen/schemas)
-          if [ -n "$changed" ]; then
-            echo "$changed"
-            echo "::error::rebuild gui-web/dist (and gen/schemas) and commit them"
-            exit 1
-          fi
+      - run: cargo build --features gui --locked
 
   # What `cargo install` gets, on the oldest Rust that Cargo.toml allows
   # (keep the version in step with `rust-version`).
@@ -55,5 +36,5 @@ jobs:
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.95
+      - uses: dtolnay/rust-toolchain@1.100
       - run: scripts/check-crate.sh

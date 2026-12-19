@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use clap::Parser;
 
-/// A colorful terminal app that finds disk usage on macOS and cleans it up safely.
+/// Finds disk usage on macOS and cleans it up safely, in the terminal or (with `--gui`) a window.
 #[derive(Parser, Debug, Clone, Default)]
 #[command(name = "maccleanup", version, about)]
 pub struct Cli {
@@ -23,9 +23,14 @@ pub struct Cli {
     #[arg(long)]
     pub holding_dir: Option<PathBuf>,
 
-    /// Use ASCII-only characters (for terminals without Nerd Font / Unicode support).
+    /// Use plain ASCII symbols instead of Nerd Font icons (for terminals without one).
     #[arg(long)]
     pub ascii: bool,
+
+    /// Open the window instead of the terminal app (needs a build with
+    /// `--features gui`).
+    #[arg(long)]
+    pub gui: bool,
 
     /// Turn off animations.
     #[arg(long)]
@@ -47,8 +52,8 @@ mod tests {
 
     #[test]
     fn a_path_argument_is_the_root() {
-        let cli = Cli::parse_from(["maccleanup", "--ascii", "--no-animation", "/tmp/x"]);
-        assert!(cli.ascii);
+        let cli = Cli::parse_from(["maccleanup", "--gui", "--no-animation", "/tmp/x"]);
+        assert!(cli.gui);
         assert!(cli.no_animation);
         assert_eq!(cli.root(), Some(Path::new("/tmp/x")));
     }
@@ -67,10 +72,10 @@ mod tests {
 
     #[test]
     fn the_path_can_come_before_or_after_the_flags() {
-        let before = Cli::parse_from(["maccleanup", "/tmp/x", "--ascii"]);
-        let after = Cli::parse_from(["maccleanup", "--ascii", "/tmp/x"]);
+        let before = Cli::parse_from(["maccleanup", "/tmp/x", "--gui"]);
+        let after = Cli::parse_from(["maccleanup", "--gui", "/tmp/x"]);
         assert_eq!(before.root(), after.root());
-        assert!(before.ascii && after.ascii);
+        assert!(before.gui && after.gui);
     }
 
     #[test]
@@ -98,6 +103,7 @@ mod tests {
     #[test]
     fn defaults_are_off() {
         let cli = Cli::parse_from(["maccleanup"]);
+        assert!(!cli.gui);
         assert!(!cli.ascii);
         assert!(!cli.no_animation);
         assert_eq!(cli.root(), None);

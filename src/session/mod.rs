@@ -15,8 +15,6 @@ mod types;
 
 pub use docker::{display_line, is_docker_id};
 pub(crate) use flow::Refresh;
-#[cfg(test)]
-pub(crate) use flow::shell_quote;
 pub use snapshots::{Measured, SnapState, is_snapshot_id};
 pub use types::*;
 

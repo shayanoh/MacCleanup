@@ -20,7 +20,13 @@ fn help_lists_flags() {
     let out = run(home.path(), &["--help"]);
     assert!(out.status.success());
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    for flag in ["--ascii", "--no-animation", "--holding-dir", "[PATH]"] {
+    for flag in [
+        "--ascii",
+        "--gui",
+        "--no-animation",
+        "--holding-dir",
+        "[PATH]",
+    ] {
         assert!(text.contains(flag), "missing {flag}:\n{text}");
     }
     assert!(!text.contains("--root"), "the old flag is hidden:\n{text}");

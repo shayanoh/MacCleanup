@@ -1,6 +1,7 @@
 #!/bin/sh
-# Build and pack the release files of one target: the terminal app (tar.gz,
-# default features) and the desktop app (zip), each with a .sha256.
+# Build and pack the release files of one target: the terminal-only program
+# (tar.gz, default features) and the same program with the window (`--gui`,
+# built with `--features gui`; zip), each with a .sha256.
 #   scripts/package.sh x86_64-apple-darwin v0.11.0 [OUTPUT_DIR]
 set -eu
 
@@ -32,7 +33,10 @@ built="${CARGO_TARGET_DIR:-target}/$target/release"
 stage() {
   rm -rf "${out:?}/$1"
   mkdir "$out/$1"
-  cp "$built/$2" LICENSE README.md "$out/$1/"
+  dir=$1
+  shift
+  for bin in "$@"; do cp "$built/$bin" "$out/$dir/"; done
+  cp LICENSE README.md "$out/$dir/"
 }
 
 sum() {
@@ -45,11 +49,11 @@ stage "$name" maccleanup
 tar -C "$out" -czf "$out/$name.tar.gz" "$name"
 sum "$name.tar.gz"
 
-# Built on its own, so the terminal binary above stays free of the GUI.
-cargo build --release --locked --target "$target" --features gui --bin maccleanup-gui
+# Built after the packing above: the same binary name, now with the window.
+cargo build --release --locked --target "$target" --features gui
 name="maccleanup-gui-$tag-$target"
-stage "$name" maccleanup-gui
-cp -R gui-web/dist/licenses "$out/$name/licenses"
+# `maccleanup-gui` is the old name: it runs the `maccleanup` beside it with --gui
+stage "$name" maccleanup maccleanup-gui
 rm -f "$out/$name.zip" # zip would add to an old archive
 (cd "$out" && zip -qrX "$name.zip" "$name" -x '*.DS_Store')
 sum "$name.zip"

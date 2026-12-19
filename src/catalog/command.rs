@@ -445,12 +445,15 @@ mod fake {
         }
 
         /// Every command "prints" this line as soon as it starts.
+        // Used by the old front end's tests; the nsh dialogs' tests will want it.
+        #[allow(dead_code)]
         pub fn printing(mut self, line: &str) -> FakeRunner {
             self.prints = Some(line.to_string());
             self
         }
 
         /// Commands whose `display()` is the key fail with that output.
+        #[allow(dead_code)]
         pub fn failing_with(mut self, outputs: &[(&str, &str)]) -> FakeRunner {
             self.fail_outputs = outputs
                 .iter()

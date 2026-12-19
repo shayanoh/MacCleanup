@@ -6,7 +6,6 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::app::{SortBy, cmp_rows};
 use crate::bg::Work;
 use crate::catalog::appsdata::AppsInput;
 use crate::catalog::leftovers::LeftoversState;
@@ -18,6 +17,7 @@ use crate::catalog::{ArtifactKind, CommandSpec, Mode, ToolEntry, detect_artifact
 use crate::filter::Query;
 use crate::safety::{Policy, Safety};
 use crate::scan::{Node, Row, SpaceView, file_space, locate};
+use crate::session::{SortBy, cmp_rows};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SectionKind {
@@ -1289,11 +1289,11 @@ impl Targets {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::SortBy;
     use crate::catalog::CommandSpec;
     use crate::catalog::{Mode, ToolEntry};
     use crate::filter;
     use crate::scan::Scanner;
+    use crate::session::SortBy;
     use crate::testutil::{clone_file, write};
     use std::collections::HashSet;
     use std::path::{Path, PathBuf};
