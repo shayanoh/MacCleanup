@@ -4,6 +4,8 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-20
+
 ### Fixed
 
 - The tray (what is marked, and Review) no longer floats over the page and hides its last row: it takes its own room under the page, slides up when something is marked and gives the room back when nothing is. A list that showed its last row still does.
