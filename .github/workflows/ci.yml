@@ -8,6 +8,11 @@ on:
     branches: [main]
   workflow_call:
 
+# Nothing here writes to the repository; only the release workflow's own
+# `release` job needs more, and it asks for it itself.
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
