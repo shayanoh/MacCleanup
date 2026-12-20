@@ -1376,6 +1376,11 @@ pub fn overlay(ctx: Ctx) -> View {
 // ---------------------------------------------------------------- the tray
 
 /// `.tray`: what is marked and what it frees, with the way to the review.
+///
+/// It is part of the layout, not a layer over it: the page above gives it its
+/// own height (so it never hides the last row) and gets it back when nothing
+/// is marked. It slides up when it comes in; the page's change of height and
+/// its going away are `animate_layout`s set by the caller (`app::tray_toggle`).
 pub fn tray(ctx: Ctx) -> View {
     let t = move |f: fn(&crate::bridge::TrayView) -> String| {
         read(ctx.snap, String::new(), |s| f(&s.tray))
@@ -1394,21 +1399,27 @@ pub fn tray(ctx: Ctx) -> View {
             line
         })
     };
+    // `--no-animation`: a motion that never plays stays at rest.
+    let slide = motion();
+    if read(ctx.snap, true, |s| s.animate) {
+        slide.entering(MotionPreset::SlideInUp);
+    }
     view()
-        .absolute()
-        .bottom(gy(18.0, 1.0))
-        .left(gx(250.0, 30.0))
-        .when(!is_terminal(), |v| v.right(px(26.0)))
+        .flex_none()
         .flex_row()
         .items_center()
         .justify_between()
         .gap(gx(24.0, 3.0))
+        .mx(gx(26.0, 0.0))
+        .mt(gy(8.0, 0.0))
+        .mb(gy(18.0, 0.0))
         .px(gx(16.0, 2.0))
         .py(gy(10.0, 0.0))
         .rounded(px(if is_terminal() { 0.0 } else { 14.0 }))
         .bg(ctx.c(|p| p.raise))
         .border_1()
         .border_color(ctx.c(|p| p.line))
+        .bind_motion(&slide)
         .child(txt(ctx, words, 16.0, |p| p.text).font_weight(FontWeight::SEMIBOLD))
         .child(btn(ctx, "Review", true, || send(Command::OpenReview)))
 }

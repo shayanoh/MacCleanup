@@ -3,6 +3,7 @@
 //! `tui_input`). Every way out asks the session, as the old terminal app did.
 
 use std::io::{self, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -25,6 +26,10 @@ use super::tui_input::convert;
 /// the panic hook, which runs before the message is printed.
 struct Screen;
 
+/// Set while the terminal is in app mode, so `restore` leaves a window's
+/// output alone (and can be called from any thread, nsh's state is not read).
+static TAKEN: AtomicBool = AtomicBool::new(false);
+
 impl Screen {
     fn enter() -> io::Result<Screen> {
         enable_raw_mode()?;
@@ -37,6 +42,7 @@ impl Screen {
             let _ = disable_raw_mode();
             return Err(e);
         }
+        TAKEN.store(true, Ordering::SeqCst);
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             restore();
@@ -53,7 +59,10 @@ impl Drop for Screen {
 }
 
 /// Best effort and safe to call twice.
-fn restore() {
+pub(super) fn restore() {
+    if !TAKEN.swap(false, Ordering::SeqCst) {
+        return;
+    }
     let _ = execute!(
         io::stdout(),
         cursor::Show,

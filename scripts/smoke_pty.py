@@ -1,8 +1,9 @@
 """End-to-end smoke test: run the real terminal app in a pseudo-terminal.
 
 It opens the app on a throwaway HOME with a small folder to scan, visits every
-page (1 to 9), then asks to quit with `q` and checks the exit code. Standard
-library only. Usage: python3 -I scripts/smoke_pty.py target/debug/maccleanup
+page (1 to 9), then asks to quit with `q` and checks the exit code. A second
+run closes the terminal under the app and checks that it ends by itself (it
+once spun on the dead terminal and ignored SIGTERM). Standard library only. Usage: python3 -I scripts/smoke_pty.py target/debug/maccleanup
 """
 
 import fcntl
@@ -37,6 +38,34 @@ def read_for(fd, seconds):
     return out
 
 
+def spawn(home, root):
+    """The app in a pseudo-terminal: (pid, master fd)."""
+    env = dict(os.environ, HOME=home, TERM="xterm-256color")
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execve(
+            BIN,
+            [BIN, "--holding-dir", os.path.join(home, "hold"), "--no-animation", root],
+            env,
+        )
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
+    return pid, fd
+
+
+def ends_when_the_terminal_closes(home, root):
+    pid, fd = spawn(home, root)
+    read_for(fd, 3)
+    os.close(fd)  # the terminal window is gone
+    for _ in range(50):
+        done, _ = os.waitpid(pid, os.WNOHANG)
+        if done:
+            return
+        time.sleep(0.1)
+    os.kill(pid, 9)
+    os.waitpid(pid, 0)
+    sys.exit("the app kept running after its terminal closed")
+
+
 def main():
     home = tempfile.mkdtemp(prefix="maccleanup-smoke-")
     try:
@@ -44,15 +73,7 @@ def main():
         os.makedirs(os.path.join(root, "dir"))
         with open(os.path.join(root, "dir", "a.bin"), "wb") as f:
             f.write(b"x" * 100_000)
-        env = dict(os.environ, HOME=home, TERM="xterm-256color")
-        pid, fd = pty.fork()
-        if pid == 0:
-            os.execve(
-                BIN,
-                [BIN, "--holding-dir", os.path.join(home, "hold"), "--no-animation", root],
-                env,
-            )
-        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
+        pid, fd = spawn(home, root)
         seen = read_for(fd, 4)
         if b"Explorer" not in seen:
             sys.exit("the sidebar never appeared:\n" + seen.decode("utf8", "replace")[-600:])
@@ -73,6 +94,7 @@ def main():
             sys.exit("q did not end the app")
         if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0:
             sys.exit(f"the app exited with status {status}")
+        ends_when_the_terminal_closes(home, root)
         print("SMOKE OK")
     finally:
         shutil.rmtree(home, ignore_errors=True)

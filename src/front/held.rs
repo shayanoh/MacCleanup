@@ -135,6 +135,7 @@ pub fn held(ctx: Ctx) -> View {
     })
     .estimated_item_size(gy(54.0, 2.0))
     .element_ref(&ctx.list)
+    .on_scroll(super::ui::list_scrolled(ctx))
     .flex_1();
     view().flex_1().bg(ctx.c(|p| p.bg)).child(top).child(
         view()

@@ -28,6 +28,17 @@ fn between_folders() -> LayoutAnimation {
     }
 }
 
+/// The tray comes in or goes away: the page above glides to its new height,
+/// the tray fades in (it also slides up, see `dialogs::tray`) or out.
+fn tray_toggle() -> LayoutAnimation {
+    let t = || LayoutTransition::new(LayoutCurve::bezier(0.2, 0.0, 0.0, 1.0), 320.0);
+    LayoutAnimation {
+        create: Some(t()),
+        update: Some(t()),
+        delete: Some(t()),
+    }
+}
+
 /// Sizes still arriving during a scan: boxes glide to them.
 fn while_scanning() -> LayoutAnimation {
     let t = || LayoutTransition::new(LayoutCurve::EaseOut, 400.0);
@@ -416,6 +427,7 @@ pub fn App() -> impl IntoElement {
         detail_scroll: element_ref(),
         detail_y: signal(0.0),
         detail_view_h: signal(0.0),
+        list_at_end: signal(false),
         detail_content_h: signal(0.0),
         review_scroll: element_ref(),
         review_y: signal(0.0),
@@ -542,6 +554,7 @@ pub fn App() -> impl IntoElement {
     let last_layout = stored(Instant::now());
     let layout_due = stored(false);
     set_interval(Duration::from_millis(50), move || {
+        super::quit::beat();
         // The session agreed to quit (nothing running, nothing held, or the
         // second ask): end the app, whichever front end this is.
         if should_quit() {
@@ -550,11 +563,28 @@ pub fn App() -> impl IntoElement {
         }
         let Some(mut next) = step() else { return };
         let rows = std::mem::take(&mut next.explorer.rows);
-        let (was_explorer, old_path) = ctx.snap.with(|o| {
-            o.as_ref().map_or((false, String::new()), |o| {
-                (o.screen == "explorer", o.explorer.path.clone())
+        let (was_explorer, old_path, tray_was, old_screen) = ctx.snap.with(|o| {
+            o.as_ref().map_or((false, String::new(), false, ""), |o| {
+                (
+                    o.screen == "explorer",
+                    o.explorer.path.clone(),
+                    o.tray.marked > 0,
+                    o.screen,
+                )
             })
         });
+        // A new page's list has not reported yet: do not trust the last one's.
+        if old_screen != next.screen {
+            ctx.list_at_end.set(false);
+        }
+        let tray_toggles = next.animate && tray_was != (next.tray.marked > 0);
+        if tray_toggles && ctx.list_at_end.get_untracked() {
+            // The tray takes room from the list (or gives it back): a list
+            // that showed its last row still does once the move is over.
+            set_timeout(Duration::from_millis(340), move || {
+                ctx.list.scroll_to_end(false);
+            });
+        }
         let on_explorer = next.screen == "explorer";
         let path_changed = was_explorer && on_explorer && old_path != next.explorer.path;
         // The session drops its filter when the folder changes; the box shows the same.
@@ -577,6 +607,8 @@ pub fn App() -> impl IntoElement {
                 animate_layout(between_folders());
             } else if scanning {
                 animate_layout(while_scanning());
+            } else if tray_toggles {
+                animate_layout(tray_toggle());
             }
             ctx.snap.set(Some(next));
             super::explorer::relayout(
@@ -594,6 +626,9 @@ pub fn App() -> impl IntoElement {
         } else {
             let on_list =
                 super::list::is_list(next.screen) || next.docker.is_some() || next.browse.is_some();
+            if tray_toggles {
+                animate_layout(tray_toggle());
+            }
             ctx.snap.set(Some(next));
             if on_list {
                 // equal boxes notify nobody, so a quiet snapshot redraws nothing
@@ -602,12 +637,13 @@ pub fn App() -> impl IntoElement {
         }
     });
 
-    let panes = move |ctx: Ctx| {
+    // The page (and its details pane) and the tray under them share a column:
+    // the tray takes its own height, the page keeps the rest.
+    let body = move |ctx: Ctx| {
         view()
             .flex_1()
             .flex_row()
-            .bg(ctx.c(|p| p.bg))
-            .child(sidebar(ctx))
+            .min_h(px(0.0))
             .child(when(
                 move || read(ctx.snap, true, |s| s.screen == "home"),
                 move || super::home::home(ctx),
@@ -640,10 +676,24 @@ pub fn App() -> impl IntoElement {
                 move || read(ctx.snap, false, |s| s.screen == "tobedeleted"),
                 move || super::held::held(ctx),
             ))
-            .child(when(
-                move || read(ctx.snap, false, |s| s.tray.marked > 0 && s.dialog.is_none()),
-                move || super::dialogs::tray(ctx),
-            ))
+    };
+    let panes = move |ctx: Ctx| {
+        view()
+            .flex_1()
+            .flex_row()
+            .bg(ctx.c(|p| p.bg))
+            .child(sidebar(ctx))
+            .child(
+                view()
+                    .flex_1()
+                    .flex_col()
+                    .min_h(px(0.0))
+                    .child(body(ctx))
+                    .child(when(
+                        move || read(ctx.snap, false, |s| s.tray.marked > 0),
+                        move || super::dialogs::tray(ctx),
+                    )),
+            )
             .child(when(
                 move || super::dialogs::open(ctx),
                 move || super::dialogs::overlay(ctx),

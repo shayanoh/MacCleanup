@@ -78,6 +78,9 @@ pub struct Ctx {
     pub detail_scroll: ElementRef,
     pub detail_y: Signal<f32>,
     pub detail_view_h: Signal<f32>,
+    /// Whether the list on screen shows its last row (fed by its scroll events):
+    /// when the tray takes room from the list, one that was at its end stays there.
+    pub list_at_end: Signal<bool>,
     pub detail_content_h: Signal<f32>,
     /// The review dialog's scrolling body: the same four things.
     pub review_scroll: ElementRef,
@@ -195,6 +198,16 @@ pub fn btn_dyn(
         .focusable(false)
         .on_press(on_press)
         .child(txt(ctx, label, 13.5, |p| p.text).font_weight(FontWeight::SEMIBOLD))
+}
+
+/// The scroll listener every list gets: it keeps `Ctx::list_at_end`.
+pub fn list_scrolled(ctx: Ctx) -> impl Fn(&ScrollEvent) + 'static {
+    move |e: &ScrollEvent| {
+        let at_end = e.offset.y.0 + e.size.height.0 + 1.0 >= e.content_size.height.0;
+        if ctx.list_at_end.get_untracked() != at_end {
+            ctx.list_at_end.set(at_end);
+        }
+    }
 }
 
 /// `.btn`: a bordered, raised button; `primary` is the accent one.

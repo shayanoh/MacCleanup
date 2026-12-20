@@ -4,6 +4,11 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+### Fixed
+
+- The tray (what is marked, and Review) no longer floats over the page and hides its last row: it takes its own room under the page, slides up when something is marked and gives the room back when nothing is. A list that showed its last row still does.
+- A `maccleanup` whose terminal went away (the window closed, `ssh` dropped) now ends instead of spinning on the dead terminal and ignoring SIGTERM: SIGHUP ends it at once (a running delete still finishes first), and a quit that SIGINT or SIGTERM asked for but the screen never acted on ends the process after 1.5 s.
+
 ## [0.13.0] - 2026-12-19
 
 ### Changed

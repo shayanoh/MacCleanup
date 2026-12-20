@@ -1060,6 +1060,7 @@ pub fn explorer(ctx: Ctx) -> View {
                     .with(|r| r.iter().map(|r| r.key.clone()).collect::<Vec<_>>())
             })
             .element_ref(&ctx.list)
+            .on_scroll(super::ui::list_scrolled(ctx))
             .estimated_item_size(gy(42.0, 1.0))
             .flex_1(),
         );

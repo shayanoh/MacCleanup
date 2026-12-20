@@ -1350,6 +1350,7 @@ pub fn list_page(ctx: Ctx) -> View {
                     })
                 })
                 .element_ref(&ctx.list)
+                .on_scroll(super::ui::list_scrolled(ctx))
                 .estimated_item_size(gy(42.0, 1.0))
                 .flex_1(),
         )
