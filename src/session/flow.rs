@@ -617,6 +617,7 @@ impl Session {
             runner: Arc::clone(&self.runner),
             policy: Arc::clone(&self.policy),
             items_dir: self.holding.dir().join("items"),
+            run_programs: Vec::new(),
         });
         self.job = Some(DeleteJob::start_guarded(
             Arc::clone(&self.holding),

@@ -16,7 +16,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::catalog::{CommandRunner, CommandSpec, RunControl};
-use crate::elevate::{ElevatedMove, Elevator, NoElevator, identity_key};
+use crate::elevate::{ElevatedMove, ElevatedOp, Elevator, NoElevator, bootout_op, identity_key};
 use crate::safety::Policy;
 use crate::softdelete::{DeleteCounters, HeldItem, HoldError, Holding};
 use crate::usage::Usage;
@@ -223,6 +223,7 @@ fn run_move(
             tally.progress(done, moved, Phase::Moving, &path);
             continue;
         }
+        elevator.stop_agent(&path);
         match holding.move_in(policy, &path, usage) {
             Ok(item) => {
                 moved += usage;
@@ -268,15 +269,22 @@ fn run_move(
                 }
             }
         }
-        let moves: Vec<ElevatedMove> = slots
-            .iter()
-            .map(|(p, _, r, key)| ElevatedMove {
+        // A launch daemon is stopped first, in the same batch.
+        let daemons = elevator.daemons_dir();
+        let mut ops: Vec<ElevatedOp> = Vec::new();
+        let mut stopped: Vec<PathBuf> = Vec::new();
+        for (p, _, r, key) in &slots {
+            if let Some(op) = bootout_op(p, &daemons) {
+                ops.push(op);
+                stopped.push(p.clone());
+            }
+            ops.push(ElevatedOp::Mv(ElevatedMove {
                 from: p.clone(),
                 to: r.payload.clone(),
                 key: key.clone(),
-            })
-            .collect();
-        let result = elevator.move_all(&moves);
+            }));
+        }
+        let result = elevator.run_batch(&ops);
         for (path, usage, r, key) in slots {
             // Trust the filesystem, not the report (a batch can fail after
             // some items moved): the item must be gone from where it was and
@@ -292,6 +300,9 @@ fn run_move(
                 let swapped = identity_key(&path).is_ok_and(|now| now != key);
                 let error = match &result {
                     _ if swapped => "changed since the review, look again".to_string(),
+                    _ if stopped.contains(&path) && result.is_ok() => {
+                        "still running after launchctl bootout: left where it was".to_string()
+                    }
                     Err(e) => e.to_string(),
                     Ok(()) => "the item is still where it was".to_string(),
                 };
@@ -509,6 +520,123 @@ mod tests {
         assert_eq!(batches[0].len(), 2);
         assert_eq!(s.holding.list().unwrap().len(), 2);
         assert!(!items[0].0.exists());
+    }
+
+    type LockedDaemons = (Arc<Policy>, Vec<(PathBuf, Usage)>, PathBuf);
+
+    fn daemon_plist(label: &str) -> String {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>{label}</string></dict></plist>"#
+        )
+    }
+
+    /// `outside/locked/{d.plist, e.plist}` in a folder we cannot write.
+    fn locked_daemons(s: &Sandbox) -> Option<LockedDaemons> {
+        if unsafe { libc::geteuid() } == 0 {
+            return None;
+        }
+        let dir = s.home.parent().unwrap().join("outside/locked");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("d.plist"), daemon_plist("com.example.d")).unwrap();
+        fs::write(dir.join("e.txt"), "no label").unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+        let policy = Arc::new(
+            Policy::new(&s.home, s.home.parent().unwrap().join("hold").as_path())
+                .with_extra_root(&s.home.parent().unwrap().join("outside")),
+        );
+        let items = vec![
+            (dir.join("d.plist"), Usage::new(10, 4096)),
+            (dir.join("e.txt"), Usage::new(10, 4096)),
+        ];
+        Some((policy, items, dir))
+    }
+
+    #[test]
+    fn a_launch_daemon_gets_a_bootout_before_its_move() {
+        let s = sandbox();
+        let Some((policy, items, dir)) = locked_daemons(&s) else {
+            return;
+        };
+        let elevator = Arc::new(FakeElevator::moving());
+        *elevator.daemons.lock().unwrap() = dir.clone();
+        let job = DeleteJob::start_with(
+            s.holding.clone(),
+            policy,
+            items,
+            DeleteMode::SoftOnly,
+            elevator.clone(),
+        );
+        let (_, _, failures) = finished(&run_to_end(&job));
+        unlock(&s);
+        assert_eq!(failures, 0);
+        let batches = elevator.batches.lock().unwrap();
+        assert_eq!(batches.len(), 1, "still one prompt");
+        let names: Vec<&str> = batches[0]
+            .iter()
+            .map(|o| match o {
+                ElevatedOp::Bootout { .. } => "bootout",
+                ElevatedOp::Mv(_) => "mv",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(
+            names,
+            ["bootout", "mv", "mv"],
+            "the plain file has no bootout"
+        );
+        assert_eq!(
+            batches[0][0],
+            ElevatedOp::Bootout {
+                target: "system/com.example.d".into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_daemon_still_running_after_bootout_is_left_and_says_so() {
+        let s = sandbox();
+        let Some((policy, items, dir)) = locked_daemons(&s) else {
+            return;
+        };
+        let elevator = Arc::new(FakeElevator::moving());
+        *elevator.daemons.lock().unwrap() = dir.clone();
+        elevator
+            .still_loaded
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let job = DeleteJob::start_with(
+            s.holding.clone(),
+            policy,
+            items,
+            DeleteMode::SoftOnly,
+            elevator,
+        );
+        let events = run_to_end(&job);
+        unlock(&s);
+        let (moved, _, failures) = finished(&events);
+        assert_eq!((moved.size, failures), (10, 1), "the plain file moved");
+        assert!(dir.join("d.plist").exists());
+        let said = events.iter().find_map(|e| match e {
+            DeleteEvent::Failed { path, error } if path.ends_with("d.plist") => Some(error.clone()),
+            _ => None,
+        });
+        assert!(said.is_some_and(|m| m.contains("still running")));
+    }
+
+    #[test]
+    fn every_item_is_offered_to_stop_agent_before_its_move() {
+        let s = sandbox();
+        let items = two_files(&s);
+        let elevator = Arc::new(FakeElevator::moving());
+        let job = DeleteJob::start_with(
+            s.holding.clone(),
+            s.policy.clone(),
+            items.clone(),
+            DeleteMode::SoftOnly,
+            elevator.clone(),
+        );
+        let _ = run_to_end(&job);
+        let asked = elevator.stopped.lock().unwrap().clone();
+        assert_eq!(asked, vec![items[0].0.clone(), items[1].0.clone()]);
     }
 
     #[test]

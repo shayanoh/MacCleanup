@@ -4,7 +4,6 @@
 
 **Uninstall and Leftovers, known gaps** (none of them can delete something it should not; they leave something undone or imprecise):
 
-- `launchctl bootout` is never run. A launch daemon or agent that is moved out keeps running until the next logout or reboot (the elevated script only does `mv` and `chown`; stopping a system daemon needs root too). Next step: add the bootout to the same single password prompt.
 - A launch daemon restored from ToBeDeleted comes back owned by you (the move is followed by `chown -R`), and launchd refuses to load a daemon plist that root does not own. Restore would need to give it back to root.
 - `port uninstall` normally needs root and is run as you, so it may fail with its own message. The fix is to run it through the same password prompt.
 - The apps and leftovers are read once per session. An app installed or removed while the app runs is noticed on the next start (`r` rescans folders but does not re-read the app list), so a just-removed app can briefly look like a leftover.
