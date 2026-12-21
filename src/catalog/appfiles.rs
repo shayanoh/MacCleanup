@@ -354,6 +354,85 @@ fn exact_name_parts(id: &str, exes: &[String], home: &Path, lib: &Path, out: &mu
     }
 }
 
+/// Every place named by one exact id (the app's, or a helper's of its own).
+fn id_parts(id: &str, hl: &Path, lib: &Path, out: &mut Vec<AppPart>) {
+    for dir in [
+        "Caches",
+        "Containers",
+        "HTTPStorages",
+        "WebKit",
+        "Application Scripts",
+    ] {
+        push_if_exists(out, hl.join(dir).join(id), dir, false);
+    }
+    push_if_exists(
+        out,
+        hl.join("Application Support").join(id),
+        "Application Support",
+        false,
+    );
+    push_if_exists(
+        out,
+        hl.join("Preferences").join(format!("{id}.plist")),
+        "Preferences",
+        false,
+    );
+    for p in starting_with(&hl.join("Preferences/ByHost"), &format!("{id}.")) {
+        push_if_exists(out, p, "Preferences", false);
+    }
+    push_if_exists(
+        out,
+        hl.join("Saved Application State")
+            .join(format!("{id}.savedState")),
+        "Saved State",
+        false,
+    );
+    push_if_exists(
+        out,
+        hl.join("Cookies").join(format!("{id}.binarycookies")),
+        "Cookies",
+        false,
+    );
+    for p in starting_with(&hl.join("LaunchAgents"), &format!("{id}.")) {
+        push_if_exists(out, p, "LaunchAgents", false);
+    }
+    if let Ok(rd) = fs::read_dir(hl.join("Group Containers")) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            let bare = strip_team_id(&n);
+            if bare == id || bare == format!("group.{id}") {
+                push_if_exists(out, e.path(), "Group Containers", false);
+            }
+        }
+    }
+    // /Library: needs the password to change.
+    push_if_exists(
+        out,
+        lib.join("Application Support").join(id),
+        "Application Support",
+        true,
+    );
+    push_if_exists(out, lib.join("Caches").join(id), "Caches", true);
+    push_if_exists(
+        out,
+        lib.join("Preferences").join(format!("{id}.plist")),
+        "Preferences",
+        true,
+    );
+    for dir in ["LaunchAgents", "LaunchDaemons", "PrivilegedHelperTools"] {
+        for p in starting_with(&lib.join(dir), &format!("{id}."))
+            .into_iter()
+            .chain(
+                starting_with(&lib.join(dir), id)
+                    .into_iter()
+                    .filter(|p| p.file_name().is_some_and(|f| f == id)),
+            )
+        {
+            push_if_exists(out, p, dir, true);
+        }
+    }
+}
+
 /// Everything that belongs to `app`: its bundle, wrapper bundles, the
 /// per-app folders in `~/Library` and `/Library` (`lib`), a launcher
 /// script's payload, and the vendor folder.
@@ -385,86 +464,31 @@ pub fn parts_of(app: &AppBundle, siblings: &[AppBundle], home: &Path, lib: &Path
     if let Some(p) = launcher_target(app, &hl) {
         push_if_exists(&mut out, p, "payload", false);
     }
-    for dir in [
-        "Caches",
-        "Containers",
-        "HTTPStorages",
-        "WebKit",
-        "Application Scripts",
-    ] {
-        push_if_exists(&mut out, hl.join(dir).join(id), dir, false);
+    // The app's id and its own helpers' ids (`<id>.something`, from nested
+    // bundles) name the same folders; a framework's helper does not count.
+    let child = format!("{id}.");
+    let mut ids = vec![id.to_string()];
+    for (nid, _) in super::apps::nested_bundles(&app.path) {
+        if nid.starts_with(&child) && super::apps::plain_component(&nid) && !ids.contains(&nid) {
+            ids.push(nid);
+        }
     }
-    for n in [id, name] {
-        push_if_exists(
-            &mut out,
-            hl.join("Application Support").join(n),
-            "Application Support",
-            false,
-        );
+    for i in &ids {
+        id_parts(i, &hl, lib, &mut out);
     }
+    push_if_exists(
+        &mut out,
+        hl.join("Application Support").join(name),
+        "Application Support",
+        false,
+    );
     push_if_exists(&mut out, hl.join("Logs").join(name), "Logs", false);
     push_if_exists(
         &mut out,
-        hl.join("Preferences").join(format!("{id}.plist")),
-        "Preferences",
-        false,
-    );
-    for p in starting_with(&hl.join("Preferences/ByHost"), &format!("{id}.")) {
-        push_if_exists(&mut out, p, "Preferences", false);
-    }
-    push_if_exists(
-        &mut out,
-        hl.join("Saved Application State")
-            .join(format!("{id}.savedState")),
-        "Saved State",
-        false,
-    );
-    push_if_exists(
-        &mut out,
-        hl.join("Cookies").join(format!("{id}.binarycookies")),
-        "Cookies",
-        false,
-    );
-    for p in starting_with(&hl.join("LaunchAgents"), &format!("{id}.")) {
-        push_if_exists(&mut out, p, "LaunchAgents", false);
-    }
-    if let Ok(rd) = fs::read_dir(hl.join("Group Containers")) {
-        for e in rd.flatten() {
-            let n = e.file_name().to_string_lossy().into_owned();
-            let bare = strip_team_id(&n);
-            if bare == id || bare == format!("group.{id}") {
-                push_if_exists(&mut out, e.path(), "Group Containers", false);
-            }
-        }
-    }
-    // /Library: needs the password to change.
-    for n in [id, name] {
-        push_if_exists(
-            &mut out,
-            lib.join("Application Support").join(n),
-            "Application Support",
-            true,
-        );
-    }
-    push_if_exists(&mut out, lib.join("Caches").join(id), "Caches", true);
-    push_if_exists(
-        &mut out,
-        lib.join("Preferences").join(format!("{id}.plist")),
-        "Preferences",
+        lib.join("Application Support").join(name),
+        "Application Support",
         true,
     );
-    for dir in ["LaunchAgents", "LaunchDaemons", "PrivilegedHelperTools"] {
-        for p in starting_with(&lib.join(dir), &format!("{id}."))
-            .into_iter()
-            .chain(
-                starting_with(&lib.join(dir), id)
-                    .into_iter()
-                    .filter(|p| p.file_name().is_some_and(|f| f == id)),
-            )
-        {
-            push_if_exists(&mut out, p, dir, true);
-        }
-    }
     // Program names: the app's own and its helpers' (shortcut: one more walk
     // of the bundle per app; reuse the index's walk if discovery gets slow).
     // Only the app's own program: a helper's name (`Installer`, `Updater`,
@@ -1020,6 +1044,98 @@ mod tests {
             "com.foo.kratos.helper",
         );
         assert!(all(&e, &a).iter().any(|p| p.path == c));
+    }
+
+    fn kratos_with_extension(e: &Env) -> AppBundle {
+        let a = kratos(e);
+        bundle(
+            &a.path.join("Contents/PlugIns"),
+            "Share.appex",
+            "com.foo.kratos.share",
+        );
+        bundle(
+            &a.path.join("Contents/XPCServices"),
+            "Svc.xpc",
+            "com.foo.kratos.svc",
+        );
+        a
+    }
+
+    #[test]
+    fn containers_group_containers_application_scripts_use_nested_ids() {
+        let e = env();
+        let a = kratos_with_extension(&e);
+        let hl = e.home.join("Library");
+        let want = [
+            hl.join("Containers/com.foo.kratos.share"),
+            hl.join("Application Scripts/com.foo.kratos.share"),
+            hl.join("Group Containers/ABCDEFGHIJ.com.foo.kratos.share"),
+            hl.join("Group Containers/group.com.foo.kratos.share"),
+            hl.join("Caches/com.foo.kratos.svc"),
+            hl.join("Preferences/com.foo.kratos.share.plist"),
+        ];
+        for p in &want {
+            mk(p);
+        }
+        let got = all(&e, &a);
+        for p in &want {
+            assert!(got.iter().any(|g| &g.path == p), "{p:?} missing in {got:?}");
+        }
+    }
+
+    #[test]
+    fn xpc_and_extension_ids_count() {
+        let e = env();
+        let a = kratos_with_extension(&e);
+        let hl = e.home.join("Library");
+        mk(&hl.join("HTTPStorages/com.foo.kratos.svc"));
+        mk(&hl.join("Saved Application State/com.foo.kratos.share.savedState"));
+        let got = all(&e, &a);
+        assert!(
+            got.iter()
+                .any(|g| g.path.ends_with("HTTPStorages/com.foo.kratos.svc"))
+        );
+        assert!(got.iter().any(|g| {
+            g.path
+                .ends_with("Saved Application State/com.foo.kratos.share.savedState")
+        }));
+    }
+
+    #[test]
+    fn no_substring_leak_from_a_nested_id() {
+        let e = env();
+        let a = kratos_with_extension(&e);
+        let hl = e.home.join("Library");
+        let leaks = [
+            hl.join("Containers/com.foo.kratos.sharex"),
+            hl.join("Application Scripts/xcom.foo.kratos.share"),
+            hl.join("Caches/com.foo.kratos.svc2"),
+            hl.join("Group Containers/ABCDEFGHIJ.com.foo.kratos.shar"),
+        ];
+        for p in &leaks {
+            mk(p);
+        }
+        let got = all(&e, &a);
+        for p in &leaks {
+            assert!(got.iter().all(|g| &g.path != p), "{p:?} must not belong");
+        }
+    }
+
+    #[test]
+    fn a_frameworks_nested_id_does_not_claim_its_folders() {
+        let e = env();
+        let a = kratos(&e);
+        bundle(
+            &a.path
+                .join("Contents/Frameworks/Sparkle.framework/Versions/B"),
+            "Updater.app",
+            "org.sparkle-project.Sparkle.Updater",
+        );
+        let c = e
+            .home
+            .join("Library/Caches/org.sparkle-project.Sparkle.Updater");
+        mk(&c);
+        assert!(all(&e, &a).iter().all(|g| g.path != c));
     }
 
     #[test]
