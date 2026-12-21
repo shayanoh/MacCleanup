@@ -131,8 +131,7 @@ python3 -I scripts/sync-catalog.py --write    # fetches, projects, rewrites data
 
 - ~~Bulk-marking catalog rows~~: **no**, decided by the owner. They are markable one by one,
   `kept` by default, and the review needs `y` when any is marked.
-- Kudu's rules: take them in the first version or later? They cover caches only. The draft
-  says later.
+- ~~Kudu's rules~~: **in the first version** (owner).
 - How big a binary growth is acceptable? The projection is 1.8 MB raw; pruning to casks that have
   a `quit` or `pkgutil` id or a launch label, and dropping `z` for the rest, would cut it, but
   the pruned size is not measured yet.
@@ -337,4 +336,4 @@ Each step is its own commit with its tests, docs and changelog line.
 - **Q4.** ~~Updater placement~~ **a tab of the Uninstall page** (owner), no new menu digit.
 - **Q5.** ~~Updater transport~~ **an HTTP crate** (owner), no child process per fetch.
 - **Q6.** ~~Duplicates~~ **5 MiB minimum, oldest copy kept** (owner), as named constants.
-- **Q7.** Kudu's rules: in the first catalog version or later (draft: later). Explained to the owner 2026-12-21; waiting for the answer.
+- **Q7.** ~~Kudu's rules~~ **in the first catalog version** (owner). `kudu-darwin.jsonl` ships with the first snapshot, apps, browsers, system, gaming and GPU files only (no databases, no `cleanupAction` entries).
