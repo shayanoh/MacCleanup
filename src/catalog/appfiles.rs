@@ -354,6 +354,60 @@ fn exact_name_parts(id: &str, exes: &[String], home: &Path, lib: &Path, out: &mu
     }
 }
 
+/// The program a launch-item plist runs: `Program`, else the first of
+/// `ProgramArguments`. Read as data, never run. `None` for anything but a
+/// regular file of at most 1 MiB with an absolute program path.
+pub fn launch_program(plist: &Path) -> Option<PathBuf> {
+    const CAP: u64 = 1 << 20;
+    let meta = fs::symlink_metadata(plist).ok()?;
+    if !meta.is_file() || meta.len() > CAP {
+        return None;
+    }
+    let v = plist::Value::from_file(plist).ok()?;
+    let d = v.as_dictionary()?;
+    let program = d
+        .get("Program")
+        .and_then(|p| p.as_string())
+        .or_else(|| d.get("ProgramArguments")?.as_array()?.first()?.as_string())?;
+    let path = PathBuf::from(program);
+    path.is_absolute().then_some(path)
+}
+
+/// `path` with every link resolved, also when its last part does not exist
+/// (the folder is resolved and the name added back).
+fn resolved(path: &Path) -> Option<PathBuf> {
+    if let Ok(p) = fs::canonicalize(path) {
+        return Some(p);
+    }
+    let name = path.file_name()?;
+    Some(fs::canonicalize(path.parent()?).ok()?.join(name))
+}
+
+/// Launch items of the user and of `/Library` that run a program inside the
+/// app's bundle, whatever the item's file is called.
+fn launch_item_parts(app: &AppBundle, hl: &Path, lib: &Path, out: &mut Vec<AppPart>) {
+    let Some(bundle) = resolved(&app.path) else {
+        return;
+    };
+    for (dir, label, outside) in [
+        (hl.join("LaunchAgents"), "LaunchAgents", false),
+        (lib.join("LaunchAgents"), "LaunchAgents", true),
+        (lib.join("LaunchDaemons"), "LaunchDaemons", true),
+    ] {
+        for (name, path) in entries(&dir) {
+            if !name.ends_with(".plist") {
+                continue;
+            }
+            let inside = launch_program(&path)
+                .and_then(|prog| resolved(&prog))
+                .is_some_and(|prog| prog.starts_with(&bundle));
+            if inside {
+                push_if_exists(out, path, label, outside);
+            }
+        }
+    }
+}
+
 /// Every place named by one exact id (the app's, or a helper's of its own).
 fn id_parts(id: &str, hl: &Path, lib: &Path, out: &mut Vec<AppPart>) {
     for dir in [
@@ -476,6 +530,7 @@ pub fn parts_of(app: &AppBundle, siblings: &[AppBundle], home: &Path, lib: &Path
     for i in &ids {
         id_parts(i, &hl, lib, &mut out);
     }
+    launch_item_parts(app, &hl, lib, &mut out);
     push_if_exists(
         &mut out,
         hl.join("Application Support").join(name),
@@ -1136,6 +1191,120 @@ mod tests {
             .join("Library/Caches/org.sparkle-project.Sparkle.Updater");
         mk(&c);
         assert!(all(&e, &a).iter().all(|g| g.path != c));
+    }
+
+    fn launch_item(dir: &Path, name: &str, body: &str) -> PathBuf {
+        let p = dir.join(name);
+        fs::create_dir_all(dir).unwrap();
+        fs::write(
+            &p,
+            format!(
+                r#"<?xml version="1.0"?><plist version="1.0"><dict><key>Label</key><string>x</string>{body}</dict></plist>"#
+            ),
+        )
+        .unwrap();
+        p
+    }
+
+    fn program_args(path: &Path) -> String {
+        format!(
+            "<key>ProgramArguments</key><array><string>{}</string><string>--go</string></array>",
+            path.display()
+        )
+    }
+
+    #[test]
+    fn plist_whose_program_is_inside_bundle_belongs_to_app() {
+        let e = env();
+        let a = kratos(&e);
+        let exe = a.path.join("Contents/MacOS/kratosd");
+        touch(&exe);
+        let hl = e.home.join("Library/LaunchAgents");
+        let by_args = launch_item(&hl, "weird-name.plist", &program_args(&exe));
+        let by_program = launch_item(
+            &e.lib.join("LaunchDaemons"),
+            "other-name.plist",
+            &format!("<key>Program</key><string>{}</string>", exe.display()),
+        );
+        let got = all(&e, &a);
+        let agent = got.iter().find(|p| p.path == by_args).expect("agent");
+        assert!(!agent.outside_home);
+        let daemon = got.iter().find(|p| p.path == by_program).expect("daemon");
+        assert!(daemon.outside_home && daemon.label == "LaunchDaemons");
+    }
+
+    #[test]
+    fn program_outside_bundle_not_attached() {
+        let e = env();
+        let a = kratos(&e);
+        let other = e.home.join("bin/tool");
+        touch(&other);
+        let sibling = e.home.join("Applications/Kratos.app.backup/x");
+        touch(&sibling);
+        let hl = e.home.join("Library/LaunchAgents");
+        let p1 = launch_item(&hl, "a.plist", &program_args(&other));
+        let p2 = launch_item(&hl, "b.plist", &program_args(&sibling));
+        let got = all(&e, &a);
+        assert!(got.iter().all(|p| p.path != p1 && p.path != p2));
+    }
+
+    #[test]
+    fn program_through_symlink_resolved_with_canonicalize() {
+        let e = env();
+        let a = kratos(&e);
+        let real = a.path.join("Contents/MacOS/kratosd");
+        touch(&real);
+        let outside_target = e.home.join("elsewhere/tool");
+        touch(&outside_target);
+        // A link in the app that points out of it: the program is not the app's.
+        let link_out = a.path.join("Contents/MacOS/out");
+        std::os::unix::fs::symlink(&outside_target, &link_out).unwrap();
+        // A link outside that points into the app: the program is the app's.
+        let link_in = e.home.join("bin/kratosd");
+        fs::create_dir_all(link_in.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&real, &link_in).unwrap();
+        let hl = e.home.join("Library/LaunchAgents");
+        let out = launch_item(&hl, "out.plist", &program_args(&link_out));
+        let inn = launch_item(&hl, "in.plist", &program_args(&link_in));
+        let got = all(&e, &a);
+        assert!(got.iter().all(|p| p.path != out), "points out of the app");
+        assert!(got.iter().any(|p| p.path == inn), "points into the app");
+    }
+
+    #[test]
+    fn unreadable_plist_is_skipped() {
+        let e = env();
+        let a = kratos(&e);
+        let hl = e.home.join("Library/LaunchAgents");
+        fs::create_dir_all(&hl).unwrap();
+        fs::write(hl.join("junk.plist"), b"\x00 not a plist").unwrap();
+        fs::write(hl.join("big.plist"), vec![b' '; 2 << 20]).unwrap();
+        launch_item(&hl, "noprogram.plist", "");
+        launch_item(
+            &hl,
+            "relative.plist",
+            "<key>Program</key><string>kratosd</string>",
+        );
+        let got = all(&e, &a);
+        assert!(got.iter().all(|p| p.label != "LaunchAgents"), "{got:?}");
+    }
+
+    #[test]
+    fn launch_program_reads_program_then_first_argument() {
+        let d = tempfile::tempdir().unwrap();
+        let both = launch_item(
+            d.path(),
+            "both.plist",
+            "<key>Program</key><string>/a/b</string><key>ProgramArguments</key><array><string>/c/d</string></array>",
+        );
+        assert_eq!(launch_program(&both), Some(PathBuf::from("/a/b")));
+        let args = launch_item(
+            d.path(),
+            "args.plist",
+            "<key>ProgramArguments</key><array><string>/c/d</string></array>",
+        );
+        assert_eq!(launch_program(&args), Some(PathBuf::from("/c/d")));
+        assert_eq!(launch_program(&d.path().join("missing.plist")), None);
     }
 
     #[test]
