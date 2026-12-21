@@ -47,6 +47,12 @@ impl Session {
         if self.screen_shown == Screen::Targets {
             self.start_temp_discovery();
         }
+        // The same for the installed apps: a program installed or removed
+        // since the first look shows up, and the Leftovers follow.
+        self.apps_started = false;
+        if matches!(self.screen_shown, Screen::Uninstall | Screen::Leftovers) {
+            self.start_apps_discovery();
+        }
         Some(root)
     }
 

@@ -621,6 +621,80 @@ mod tests {
         panic!("the temporary folders never reached the list");
     }
 
+    fn write_app(apps: &Path, name: &str, id: &str) {
+        let contents = apps.join(format!("{name}.app/Contents"));
+        std::fs::create_dir_all(contents.join("MacOS")).unwrap();
+        std::fs::write(
+            contents.join("Info.plist"),
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>{id}</string><key>CFBundleName</key><string>{name}</string><key>CFBundleExecutable</key><string>{name}</string></dict></plist>"#
+            ),
+        )
+        .unwrap();
+    }
+
+    fn wait_apps(s: &mut Session) {
+        for _ in 0..4000 {
+            s.poll();
+            if !s.apps_looking() && !s.targets_building() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the app list never settled");
+    }
+
+    fn app_titles(s: &Session) -> Vec<String> {
+        s.targets
+            .groups
+            .iter()
+            .filter(|g| g.section == SectionKind::Apps)
+            .map(|g| g.title.clone())
+            .collect()
+    }
+
+    #[test]
+    fn showing_the_page_does_not_re_read_but_r_does() {
+        let (dir, _home, mut s) = session(&["a.txt"]);
+        let base = dir.path().canonicalize().unwrap();
+        let apps = base.join("Applications");
+        write_app(&apps, "Toy", "com.example.toy");
+        s.runner = Arc::new(FakeRunner::new(&[]));
+        s.set_app_roots(vec![apps.clone()], base.join("lib"));
+        s.show(Screen::Uninstall);
+        wait_apps(&mut s);
+        assert_eq!(app_titles(&s), ["Toy"]);
+        // A new app appears; showing the page again must not read it.
+        write_app(&apps, "Other", "com.example.other");
+        s.show(Screen::Explorer);
+        s.show(Screen::Uninstall);
+        wait_apps(&mut s);
+        assert_eq!(app_titles(&s), ["Toy"], "pages are read once");
+        // `r` asks again, and the page says it is reading while it runs.
+        assert!(s.rescan_everything().is_some());
+        assert!(s.apps_looking(), "reading apps shows at once");
+        while !s.scanner.is_idle() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        wait_apps(&mut s);
+        let mut t = app_titles(&s);
+        t.sort();
+        assert_eq!(t, ["Other", "Toy"]);
+    }
+
+    #[test]
+    fn r_on_another_page_leaves_the_apps_unread_until_shown() {
+        let (dir, _home, mut s) = session(&["a.txt"]);
+        let base = dir.path().canonicalize().unwrap();
+        s.set_app_roots(vec![base.join("Applications")], base.join("lib"));
+        s.runner = Arc::new(FakeRunner::new(&[]));
+        s.show(Screen::Explorer);
+        assert!(s.rescan_everything().is_some());
+        assert!(!s.apps_looking(), "nothing is read for a page nobody shows");
+        s.show(Screen::Uninstall);
+        assert!(s.apps_looking());
+    }
+
     #[test]
     fn an_apps_temp_entries_are_listed_locked_when_open_and_never_escalated() {
         use crate::catalog::tempfiles::{TempKind, TempRoot};

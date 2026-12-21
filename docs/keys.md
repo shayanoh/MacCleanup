@@ -12,7 +12,7 @@ Press `1` to `9` to open a page; `Tab` switches between the menu and the list.
 | `d` | Review marked items, then delete |
 | `t` | Cycle graph type: treemap, hidden, bars |
 | `[` / `]` | Grow / shrink the graph panel |
-| `r` / `R` | Rescan the folder you are viewing / rescan everything (refused while a scan is running; on the ToBeDeleted screen `r` is restore) |
+| `r` / `R` | Rescan the folder you are viewing / rescan everything, which also reads the installed apps again on Uninstall and Leftovers (refused while a scan is running; on the ToBeDeleted screen `r` is restore) |
 | `s` | Cycle sort in header order: name, size, on-disk size (the default), frees, modified. The sorted column is white with an arrow in the header |
 | `j` / `k`, `Enter` or `l`, one click (Home) | Choose a folder or reminder; open it |
 | `J` / `K` | Scroll the details pane (and `j`/`k`, PageUp/PageDown, `g`/`G` scroll an open review) |

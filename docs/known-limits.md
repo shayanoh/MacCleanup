@@ -5,7 +5,7 @@
 **Uninstall and Leftovers, known gaps** (none of them can delete something it should not; they leave something undone or imprecise):
 
 - Restoring an item that went through the password step asks for the password again and gives the whole restored tree the owner and group of its top level (single files such as launch daemons are exact; an `.app` that was `root:admin` inside with user-owned children comes back uniformly owned).
-- The apps and leftovers are read once per session. An app installed or removed while the app runs is noticed on the next start (`r` rescans folders but does not re-read the app list), so a just-removed app can briefly look like a leftover.
+- The apps and leftovers are read when you first open the page and again on `R` (rescan everything) while the Uninstall or Leftovers page is shown; showing the page does not read again. An app installed or removed in between is not noticed until then.
 - An app whose `Info.plist` cannot be read is not listed, and data that might be its is hidden from Leftovers by name. Reading its id with Spotlight (`kMDItemCFBundleIdentifier`) instead would list it.
 - A vendor folder shared by several apps counts in each of their totals.
 - Leftovers groups whose id is a known shared SDK (`com.crashlytics`, `com.install4j`, `io.sentry`, `com.segment`, `org.sparkle-project`, Google's updaters) are listed as "kept" with a note and are never bulk-marked; mark them one by one if you are sure. Other SDK or tool data that other software still uses is not recognised: check what a group is before you delete it; every group says why it is listed.
