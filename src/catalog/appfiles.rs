@@ -354,6 +354,10 @@ fn exact_name_parts(id: &str, exes: &[String], home: &Path, lib: &Path, out: &mu
     }
 }
 
+/// Release channels some apps put after their id in a folder name
+/// (`com.qoder.app.stable`). A closed list: any other word is not evidence.
+const CHANNELS: &[&str] = &["stable", "beta", "nightly", "preview", "dev", "canary"];
+
 /// The program a launch-item plist runs: `Program`, else the first of
 /// `ProgramArguments`. Read as data, never run. `None` for anything but a
 /// regular file of at most 1 MiB with an absolute program path.
@@ -575,6 +579,16 @@ pub fn parts_of(app: &AppBundle, siblings: &[AppBundle], home: &Path, lib: &Path
     }
     for i in &ids {
         id_parts(i, &hl, lib, &mut out);
+    }
+    for dir in ["Application Support", "Caches"] {
+        for ch in CHANNELS {
+            push_if_exists(
+                &mut out,
+                hl.join(dir).join(format!("{id}.{ch}")),
+                dir,
+                false,
+            );
+        }
     }
     launch_item_parts(app, &hl, lib, &mut out);
     native_host_parts(app, &hl, lib, &mut out);
@@ -1478,6 +1492,75 @@ mod tests {
         );
         let got = all(&e, &a);
         assert!(got.iter().any(|p| p.path == m1) && got.iter().any(|p| p.path == m2));
+    }
+
+    #[test]
+    fn id_dot_stable_in_application_support_and_caches_found() {
+        let e = env();
+        let a = kratos(&e);
+        let hl = e.home.join("Library");
+        let want = [
+            hl.join("Application Support/com.foo.kratos.stable"),
+            hl.join("Caches/com.foo.kratos.beta"),
+            hl.join("Caches/com.foo.kratos.canary"),
+        ];
+        for p in &want {
+            mk(p);
+        }
+        let got = all(&e, &a);
+        for p in &want {
+            assert!(got.iter().any(|g| &g.path == p), "{p:?}");
+        }
+    }
+
+    #[test]
+    fn id_dot_stablex_not_found() {
+        let e = env();
+        let a = kratos(&e);
+        let hl = e.home.join("Library");
+        let no = [
+            hl.join("Application Support/com.foo.kratos.stablex"),
+            hl.join("Application Support/xcom.foo.kratos.stable"),
+            hl.join("Application Support/com.foo.kratos.stable.old"),
+            hl.join("Caches/com.foo.kratos.Stable"),
+        ];
+        for p in &no {
+            mk(p);
+        }
+        let got = all(&e, &a);
+        for p in &no {
+            assert!(got.iter().all(|g| &g.path != p), "{p:?}");
+        }
+    }
+
+    #[test]
+    fn unknown_channel_word_not_found() {
+        let e = env();
+        let a = kratos(&e);
+        let p = e
+            .home
+            .join("Library/Application Support/com.foo.kratos.insiders");
+        mk(&p);
+        assert!(all(&e, &a).iter().all(|g| g.path != p));
+    }
+
+    #[test]
+    fn other_places_not_widened() {
+        let e = env();
+        let a = kratos(&e);
+        let hl = e.home.join("Library");
+        let no = [
+            hl.join("Logs/com.foo.kratos.stable"),
+            hl.join("Containers/com.foo.kratos.stable"),
+            e.lib.join("Application Support/com.foo.kratos.stable"),
+        ];
+        for p in &no {
+            mk(p);
+        }
+        let got = all(&e, &a);
+        // Containers/<id>.stable is the one a helper-id rule might find; it
+        // must not come from the channel list.
+        assert!(got.iter().all(|g| g.path != no[0] && g.path != no[2]));
     }
 
     #[test]

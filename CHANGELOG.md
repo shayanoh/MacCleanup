@@ -8,6 +8,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 - Uninstall finds more of an app's files: crash and diagnostic reports (`~/Library/Logs/DiagnosticReports`, `/Library/Logs/DiagnosticReports`, `CrashReporter`), recent-documents lists, background-download and autosave folders, and the per-app folders of crash-reporting SDKs. Only exact ids and exact program names count.
 - Uninstall finds an app's plug-in bundles (preference panes, audio and Internet plug-ins, QuickLook, services, screen savers) by their own bundle id, never by file name.
+- Uninstall finds `<id>.stable`, `.beta`, `.nightly`, `.preview`, `.dev` and `.canary` folders in Application Support and Caches.
 - Uninstall finds the browser native-messaging manifests (Chrome, Chromium, Edge, Brave, Firefox) whose host program is inside the app.
 - Uninstall finds an app's launch agents and daemons by the program they run (inside its bundle, links resolved), whatever the plist is called.
 - Uninstall finds the folders named by the ids of an app's own helpers and extensions (`<id>.helper`) in every exact-id place, not only its containers.
