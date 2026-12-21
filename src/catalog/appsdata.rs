@@ -129,7 +129,13 @@ pub fn discover_apps(
     runner: &dyn CommandRunner,
     work: &Work,
 ) -> AppsInput {
-    let index = build_index_with(roots, runner, work);
+    let mut index = build_index_with(roots, runner, work);
+    // Installer receipts, read once for every app (`pkgutil`, a few calls).
+    // They also name apps the scan did not find (another folder, Spotlight off).
+    work.begin("reading installer receipts (pkgutil)", 0);
+    let receipts = super::receipts::read_receipts(runner, None);
+    let from_receipts = super::receipts::bundles_for_index(&receipts, &index.apps);
+    index.apps.extend(from_receipts);
     work.begin("checking which programs are running", 0);
     let running = running_executables(runner);
     let absorbed: BTreeSet<PathBuf> = index
@@ -146,9 +152,6 @@ pub fn discover_apps(
         .filter(|a| !is_apple_id(&a.id) || a.path.starts_with("/Applications"))
         .collect();
     let total = listed.len();
-    // Installer receipts, read once for every app (`pkgutil`, a few calls).
-    work.begin("reading installer receipts (pkgutil)", 0);
-    let receipts = super::receipts::read_receipts(runner, None);
     // The per-user temporary folders, read once for every app (one `lsof`).
     // SAFETY: getuid has no preconditions.
     let temp = super::tempfiles::discover_temp(temp_roots, runner, unsafe { libc::getuid() });
@@ -197,6 +200,41 @@ mod tests {
             r#"<?xml version="1.0"?><plist version="1.0"><dict><key>install-location</key><string>{loc}</string><key>install-time</key><integer>1</integer><key>pkg-version</key><string>1</string><key>pkgid</key><string>{id}</string><key>volume</key><string>{}</string></dict></plist>"#,
             volume.display()
         )
+    }
+
+    #[test]
+    fn an_app_outside_the_scan_roots_is_listed_from_its_receipt() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        let (home, lib) = (root.join("home"), root.join("Library"));
+        std::fs::create_dir_all(home.join("Library")).unwrap();
+        let elsewhere = root.join("Other/Applications");
+        let contents = elsewhere.join("Kratos.app/Contents");
+        std::fs::create_dir_all(&contents).unwrap();
+        std::fs::write(contents.join("Info.plist"), r#"<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.foo.kratos</string><key>CFBundleName</key><string>Kratos</string></dict></plist>"#).unwrap();
+        let list = r#"<?xml version="1.0"?><plist version="1.0"><array><string>com.foo.kratos.pkg</string></array></plist>"#;
+        let runner = FakeRunner::new(&[]).answering(&[
+            ("--pkgs-plist", list),
+            (
+                "--pkg-info-plist com.foo.kratos.pkg",
+                &info_plist("com.foo.kratos.pkg", &root, "Other/Applications"),
+            ),
+            (
+                "--files com.foo.kratos.pkg",
+                "Kratos.app\nKratos.app/Contents/Info.plist\n",
+            ),
+        ]);
+        // The scan roots do not include `Other/Applications`.
+        let input = discover_apps(
+            &home,
+            &lib,
+            &[root.join("Applications")],
+            &Managers::system(),
+            &[],
+            &runner,
+            &Work::new(),
+        );
+        assert!(input.installed.iter().any(|g| g.app.id == "com.foo.kratos"));
     }
 
     #[test]

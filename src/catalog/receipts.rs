@@ -265,6 +265,36 @@ impl Receipt {
     }
 }
 
+/// Installed apps the receipts name that `known` does not have: every
+/// non-Apple receipt's `.app` that exists as a real folder directly in an
+/// `Applications` folder (or one folder down). The id is read from the
+/// bundle's own `Info.plist`, never from the receipt. A failed read adds
+/// nothing.
+pub fn bundles_for_index(
+    set: &ReceiptSet,
+    known: &[super::apps::AppBundle],
+) -> Vec<super::apps::AppBundle> {
+    if !set.ok {
+        return Vec::new();
+    }
+    let mut out: Vec<super::apps::AppBundle> = Vec::new();
+    for r in set.receipts.iter().filter(|r| !r.is_apple()) {
+        for bundle in r.app_bundles() {
+            let real = std::fs::symlink_metadata(&bundle).is_ok_and(|m| m.is_dir());
+            if !real
+                || !in_applications(&bundle)
+                || known.iter().chain(out.iter()).any(|a| a.path == bundle)
+            {
+                continue;
+            }
+            if let Some(app) = super::apps::read_bundle(&bundle) {
+                out.push(app);
+            }
+        }
+    }
+    out
+}
+
 /// Is this bundle directly in an `Applications` folder, or one folder down?
 /// Only such a bundle is trusted to say the app is gone: a helper deep in
 /// someone's support folder says nothing about the app.
@@ -1365,6 +1395,103 @@ mod tests {
         // The same receipt for a bundle in Applications, or one folder down, is judged.
         let r2 = b.receipt("com.vendor.pkg", &["Applications/Sub/Kratos.app"]);
         assert_eq!(orphaned(&set(vec![r2], true), &index_of(&[]), &[]).len(), 1);
+    }
+
+    fn real_app(dir: &Path, name: &str, id: &str) -> PathBuf {
+        let app = dir.join(format!("{name}.app"));
+        std::fs::create_dir_all(app.join("Contents")).unwrap();
+        std::fs::write(
+            app.join("Contents/Info.plist"),
+            format!(
+                r#"<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>{id}</string><key>CFBundleName</key><string>{name}</string></dict></plist>"#
+            ),
+        )
+        .unwrap();
+        app
+    }
+
+    #[test]
+    fn app_outside_scan_roots_added_from_receipt() {
+        let b = sandbox();
+        let elsewhere =
+            b._d.path()
+                .canonicalize()
+                .unwrap()
+                .join("Volumes-ish/Applications");
+        let app = real_app(&elsewhere, "Kratos", "com.foo.kratos");
+        let r = Receipt {
+            install_location: elsewhere.clone(),
+            ..b.receipt(
+                "com.foo.kratos.pkg",
+                &["Kratos.app", "Kratos.app/Contents/Info.plist"],
+            )
+        };
+        let added = bundles_for_index(&set(vec![r], true), &[]);
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].path, app);
+    }
+
+    #[test]
+    fn id_read_from_the_bundles_own_info_plist() {
+        let b = sandbox();
+        let app = real_app(&b.apps, "Kratos", "com.other.realid");
+        let r = b.receipt("com.foo.differentpkg", &["Applications/Kratos.app"]);
+        let added = bundles_for_index(&set(vec![r], true), &[]);
+        assert_eq!(added[0].id, "com.other.realid");
+        assert_eq!(added[0].path, app);
+    }
+
+    #[test]
+    fn receipt_for_missing_bundle_adds_nothing() {
+        let b = sandbox();
+        let r = b.receipt("com.foo.kratos.pkg", &["Applications/Gone.app"]);
+        assert!(bundles_for_index(&set(vec![r], true), &[]).is_empty());
+    }
+
+    #[test]
+    fn apple_receipts_skipped_and_known_bundles_not_repeated() {
+        let b = sandbox();
+        let app = real_app(&b.apps, "Kratos", "com.foo.kratos");
+        let apple = b.receipt("com.apple.pkg.Kratos", &["Applications/Kratos.app"]);
+        assert!(bundles_for_index(&set(vec![apple], true), &[]).is_empty());
+        let r = b.receipt("com.foo.kratos.pkg", &["Applications/Kratos.app"]);
+        let known = [app_at(&app, "com.foo.kratos")];
+        assert!(bundles_for_index(&set(vec![r], true), &known).is_empty());
+    }
+
+    #[test]
+    fn a_helper_bundle_deep_in_support_folders_is_not_an_app() {
+        let b = sandbox();
+        real_app(
+            &b.lib.join("Application Support/Vendor"),
+            "Helper",
+            "com.foo.helper",
+        );
+        let r = b.receipt(
+            "com.foo.pkg",
+            &["Library/Application Support/Vendor/Helper.app"],
+        );
+        assert!(bundles_for_index(&set(vec![r], true), &[]).is_empty());
+    }
+
+    #[test]
+    fn failed_pkgutil_leaves_index_unchanged() {
+        let b = sandbox();
+        real_app(&b.apps, "Kratos", "com.foo.kratos");
+        let r = b.receipt("com.foo.kratos.pkg", &["Applications/Kratos.app"]);
+        assert!(bundles_for_index(&set(vec![r], false), &[]).is_empty());
+    }
+
+    #[test]
+    fn a_bundle_added_from_a_receipt_is_not_an_orphan() {
+        let b = sandbox();
+        let app = real_app(&b.apps, "Kratos", "com.foo.kratos");
+        let r = b.receipt("com.foo.kratos.pkg", &["Applications/Kratos.app"]);
+        let s = set(vec![r], true);
+        let mut idx = index_of(&[]);
+        idx.apps.extend(bundles_for_index(&s, &idx.apps));
+        assert!(idx.apps.iter().any(|a| a.path == app));
+        assert!(orphaned(&s, &idx, &[]).is_empty());
     }
 
     #[test]
