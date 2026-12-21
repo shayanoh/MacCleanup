@@ -172,9 +172,7 @@ fn uuid_container_parts(app: &AppBundle, hl: &Path, out: &mut Vec<AppPart>) {
         )
         .collect();
     for (name, path) in entries(&hl.join("Containers")) {
-        if is_uuid(&name)
-            && container_identifier(&path).is_some_and(|c| ids.iter().any(|i| *i == c))
-        {
+        if is_uuid(&name) && container_identifier(&path).is_some_and(|c| ids.contains(&c)) {
             push_if_exists(out, path, "Containers", false);
         }
     }
