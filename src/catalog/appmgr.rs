@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use super::apps::AppBundle;
 use super::command::{CommandRunner, CommandSpec};
 use super::runtimes::safe_name;
+use crate::elevate::ElevatedOp;
 
 #[derive(Clone, Debug)]
 pub struct ManagedApp {
@@ -66,6 +67,32 @@ fn cask_token(app: &Path, caskrooms: &[PathBuf]) -> Option<String> {
         }
     }
     None
+}
+
+/// The line the review shows under a MacPorts removal.
+pub const PORT_NOTE: &str = "asks for your password; cannot be cancelled once started";
+
+/// `port uninstall <name>` as a step of the password batch, only for the
+/// exact command `detect` builds for a MacPorts app (no other arguments).
+pub fn port_run(id: &str, spec: &CommandSpec) -> Option<ElevatedOp> {
+    let name = id.strip_prefix("app:port:").filter(|n| !n.is_empty())?;
+    let plain = spec.args == ["uninstall", name] && spec.force_args.is_empty();
+    plain.then(|| ElevatedOp::Run {
+        program: PathBuf::from(&spec.program),
+        name: name.to_string(),
+    })
+}
+
+/// A command's own warning plus, for a MacPorts removal, what the password
+/// step means.
+pub fn review_warn(id: &str, own: Option<String>) -> Option<String> {
+    if !id.starts_with("app:port:") {
+        return own;
+    }
+    Some(match own {
+        Some(w) => format!("{w}; {PORT_NOTE}"),
+        None => PORT_NOTE.to_string(),
+    })
 }
 
 /// The uninstall command for an app that a manager installed, if any. A
@@ -128,6 +155,57 @@ mod tests {
             port: vec!["/opt/local/bin/port".into()],
         };
         (d, m)
+    }
+
+    #[test]
+    fn a_port_command_becomes_a_run_op_for_the_password_step() {
+        let m = Managers::system();
+        let r = FakeRunner::new(&["port"])
+            .answering(&[("provides", "/Applications/Foo.app is provided by: foo-app")]);
+        let got = detect(
+            &app("/Applications/Foo.app", "macports"),
+            Path::new("/h"),
+            &m,
+            &r,
+        )
+        .unwrap();
+        assert_eq!(
+            port_run(&got.id, &got.spec),
+            Some(ElevatedOp::Run {
+                program: "/opt/local/bin/port".into(),
+                name: "foo-app".into()
+            })
+        );
+    }
+
+    #[test]
+    fn only_a_plain_port_uninstall_is_a_run_op() {
+        let mk = |args: &[&str]| CommandSpec::new("/opt/local/bin/port", args);
+        assert_eq!(port_run("app:brew:foo", &mk(&["uninstall", "foo"])), None);
+        assert_eq!(
+            port_run("app:port:foo", &mk(&["uninstall", "bar"])),
+            None,
+            "name differs"
+        );
+        assert_eq!(
+            port_run("app:port:foo", &mk(&["uninstall", "foo", "-f"])),
+            None
+        );
+        assert_eq!(port_run("app:port:foo", &mk(&["install", "foo"])), None);
+        assert_eq!(port_run("app:port:", &mk(&["uninstall", ""])), None);
+    }
+
+    #[test]
+    fn the_review_row_for_port_says_it_cannot_be_cancelled() {
+        let warn = review_warn("app:port:foo", None).unwrap();
+        assert!(warn.contains("password") && warn.contains("cannot be cancelled"));
+        let both = review_warn("app:port:foo", Some("own note".into())).unwrap();
+        assert!(both.contains("own note") && both.contains("password"));
+        assert_eq!(review_warn("app:brew:foo", None), None);
+        assert_eq!(
+            review_warn("app:brew:foo", Some("x".into())).as_deref(),
+            Some("x")
+        );
     }
 
     #[test]

@@ -56,6 +56,14 @@ pub enum DeleteEvent {
     },
 }
 
+/// A MacPorts `uninstall` that runs in the password batch, after the moves;
+/// the job checks `bundle` is gone afterwards, whatever the batch reported.
+#[derive(Clone, Debug)]
+pub struct PortRun {
+    pub op: ElevatedOp,
+    pub bundle: PathBuf,
+}
+
 /// A delete running on its own thread; the UI polls it without blocking.
 /// Asked on the job thread just before the moves, with every path of the
 /// job: the ones that are in use right now, with why (`in use by Safari`).
@@ -93,6 +101,7 @@ impl DeleteJob {
             mode,
             elevator,
             Arc::new(|_| Vec::new()),
+            Vec::new(),
         )
     }
 
@@ -106,6 +115,7 @@ impl DeleteJob {
         mode: DeleteMode,
         elevator: Arc<dyn Elevator>,
         in_use: InUse,
+        runs: Vec<PortRun>,
     ) -> DeleteJob {
         let (tx, rx) = mpsc::channel();
         let thread = thread::spawn(move || {
@@ -115,7 +125,10 @@ impl DeleteJob {
                 items,
                 mode,
                 elevator.as_ref(),
-                &in_use,
+                Extras {
+                    in_use: &in_use,
+                    runs: &runs,
+                },
                 &tx,
             )
         });
@@ -185,15 +198,22 @@ impl Tally<'_> {
     }
 }
 
+/// What a move job asks besides its items.
+struct Extras<'a> {
+    in_use: &'a InUse,
+    runs: &'a [PortRun],
+}
+
 fn run_move(
     holding: &Holding,
     policy: &Policy,
     items: Vec<(PathBuf, Usage)>,
     mode: DeleteMode,
     elevator: &dyn Elevator,
-    in_use: &InUse,
+    extras: Extras<'_>,
     tx: &mpsc::Sender<DeleteEvent>,
 ) {
+    let Extras { in_use, runs } = extras;
     let phases = if mode == DeleteMode::SoftThenEmpty {
         2
     } else {
@@ -202,7 +222,7 @@ fn run_move(
     let items_total: Usage = items.iter().map(|(_, u)| *u).sum();
     let tally = Tally {
         tx,
-        total: items.len() * phases,
+        total: items.len() * phases + runs.len(),
         of: (0..phases).fold(Usage::default(), |acc, _| acc + items_total),
     };
     let (mut done, mut failures) = (0usize, 0usize);
@@ -249,7 +269,7 @@ fn run_move(
         tally.progress(done, moved, Phase::Moving, &path);
     }
 
-    if !denied.is_empty() {
+    if !denied.is_empty() || !runs.is_empty() {
         let mut slots = Vec::new();
         for (path, usage) in denied {
             // Which object the review listed, read before anything else
@@ -284,7 +304,12 @@ fn run_move(
                 key: key.clone(),
             }));
         }
-        let result = elevator.run_batch(&ops);
+        ops.extend(runs.iter().map(|r| r.op.clone()));
+        let result = if ops.is_empty() {
+            Ok(())
+        } else {
+            elevator.run_batch(&ops)
+        };
         for (path, usage, r, key) in slots {
             // Trust the filesystem, not the report (a batch can fail after
             // some items moved): the item must be gone from where it was and
@@ -313,6 +338,22 @@ fn run_move(
             }
             done += 1;
             tally.progress(done, moved, Phase::Moving, &path);
+        }
+        // The filesystem decides whether a MacPorts removal worked.
+        for r in runs {
+            if std::fs::symlink_metadata(&r.bundle).is_ok() {
+                failures += 1;
+                let error = match &result {
+                    Err(e) => e.to_string(),
+                    Ok(()) => "port uninstall did not remove it".to_string(),
+                };
+                let _ = tx.send(DeleteEvent::Failed {
+                    path: r.bundle.clone(),
+                    error,
+                });
+            }
+            done += 1;
+            tally.progress(done, moved, Phase::Moving, &r.bundle);
         }
     }
 
@@ -551,6 +592,138 @@ mod tests {
         Some((policy, items, dir))
     }
 
+    fn port_run(bundle: &Path) -> PortRun {
+        PortRun {
+            op: ElevatedOp::Run {
+                program: "/opt/local/bin/port".into(),
+                name: "foo".into(),
+            },
+            bundle: bundle.to_path_buf(),
+        }
+    }
+
+    fn start_with_runs(
+        s: &Sandbox,
+        policy: Arc<Policy>,
+        items: Vec<(PathBuf, Usage)>,
+        runs: Vec<PortRun>,
+        e: Arc<FakeElevator>,
+    ) -> DeleteJob {
+        DeleteJob::start_guarded(
+            s.holding.clone(),
+            policy,
+            items,
+            DeleteMode::SoftOnly,
+            e,
+            Arc::new(|_| Vec::new()),
+            runs,
+        )
+    }
+
+    #[test]
+    fn a_port_run_follows_the_moves_in_the_same_batch() {
+        let s = sandbox();
+        let Some((policy, items)) = locked_pair(&s) else {
+            return;
+        };
+        let gone = s.home.parent().unwrap().join("outside/Foo.app");
+        let elevator = Arc::new(FakeElevator::moving());
+        let job = start_with_runs(&s, policy, items, vec![port_run(&gone)], elevator.clone());
+        let (_, _, failures) = finished(&run_to_end(&job));
+        unlock(&s);
+        assert_eq!(failures, 0);
+        let batches = elevator.batches.lock().unwrap();
+        assert_eq!(batches.len(), 1, "one prompt");
+        assert_eq!(batches[0].len(), 3);
+        assert!(
+            matches!(batches[0][2], ElevatedOp::Run { .. }),
+            "run is last"
+        );
+    }
+
+    #[test]
+    fn a_port_only_job_runs_one_batch_without_items() {
+        let s = sandbox();
+        let gone = s.home.join("Foo.app");
+        let elevator = Arc::new(FakeElevator::moving());
+        let job = start_with_runs(
+            &s,
+            s.policy.clone(),
+            Vec::new(),
+            vec![port_run(&gone)],
+            elevator.clone(),
+        );
+        let (_, _, failures) = finished(&run_to_end(&job));
+        assert_eq!(failures, 0);
+        assert_eq!(elevator.batches.lock().unwrap()[0].len(), 1);
+    }
+
+    #[test]
+    fn a_port_run_whose_bundle_is_still_there_is_failed() {
+        let s = sandbox();
+        let still = s.home.join("Foo.app");
+        fs::create_dir_all(&still).unwrap();
+        let elevator = Arc::new(FakeElevator::moving());
+        let job = start_with_runs(
+            &s,
+            s.policy.clone(),
+            Vec::new(),
+            vec![port_run(&still)],
+            elevator,
+        );
+        let events = run_to_end(&job);
+        assert_eq!(
+            finished(&events).2,
+            1,
+            "the report said ok, the folder says no"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, DeleteEvent::Failed { path, .. } if *path == still))
+        );
+    }
+
+    #[test]
+    fn a_failed_batch_fails_the_port_run_with_its_error() {
+        let s = sandbox();
+        let still = s.home.join("Foo.app");
+        fs::create_dir_all(&still).unwrap();
+        let elevator = Arc::new(FakeElevator::failing(ElevateError::Failed(
+            "port: boom".into(),
+        )));
+        let job = start_with_runs(
+            &s,
+            s.policy.clone(),
+            Vec::new(),
+            vec![port_run(&still)],
+            elevator,
+        );
+        let events = run_to_end(&job);
+        let said = events.iter().find_map(|e| match e {
+            DeleteEvent::Failed { error, .. } => Some(error.clone()),
+            _ => None,
+        });
+        assert_eq!(said.as_deref(), Some("port: boom"));
+    }
+
+    #[test]
+    fn a_cancelled_prompt_fails_the_port_run_and_leaves_the_bundle() {
+        let s = sandbox();
+        let still = s.home.join("Foo.app");
+        fs::create_dir_all(&still).unwrap();
+        let elevator = Arc::new(FakeElevator::failing(ElevateError::Cancelled));
+        let job = start_with_runs(
+            &s,
+            s.policy.clone(),
+            Vec::new(),
+            vec![port_run(&still)],
+            elevator,
+        );
+        assert_eq!(finished(&run_to_end(&job)).2, 1);
+        assert!(still.exists());
+    }
+
     #[test]
     fn a_launch_daemon_gets_a_bootout_before_its_move() {
         let s = sandbox();
@@ -743,6 +916,7 @@ mod tests {
             DeleteMode::SoftOnly,
             Arc::new(crate::elevate::NoElevator),
             guard,
+            Vec::new(),
         );
         let events = run_to_end(&job);
         assert!(busy.exists(), "left where it was");

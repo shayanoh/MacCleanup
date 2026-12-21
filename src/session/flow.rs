@@ -560,7 +560,7 @@ impl Session {
                         can_force: spec.can_force(),
                         force: false,
                         group: Vec::new(),
-                        warn: notes.warn.clone(),
+                        warn: crate::catalog::appmgr::review_warn(id, notes.warn.clone()),
                     })
                 }
                 _ => None,
@@ -587,25 +587,35 @@ impl Session {
         self.job_failure = None;
         self.last_moves = (Usage::default(), Usage::default(), 0);
         self.cmd_outcomes.clear();
-        self.pending_commands = review
-            .commands
+        // A MacPorts removal runs in the password batch, not as the user.
+        let (mut runs, mut commands) = (Vec::new(), Vec::new());
+        for c in review.commands.iter().cloned() {
+            match crate::catalog::appmgr::port_run(&c.id, &c.spec) {
+                Some(op) => runs.push(crate::jobs::PortRun {
+                    op,
+                    bundle: c.path.clone(),
+                }),
+                None => commands.push(c),
+            }
+        }
+        self.pending_commands = commands
             .iter()
             .flat_map(|c| {
                 std::iter::once((c.id.clone(), c.effective_spec())).chain(c.group.iter().cloned())
             })
             .collect();
-        self.pending_meta = review.commands.clone();
-        let ids: Vec<String> = review.commands.iter().map(|c| c.id.clone()).collect();
+        self.pending_meta = commands.clone();
+        let ids: Vec<String> = commands.iter().map(|c| c.id.clone()).collect();
         self.docker_note_vm_before(&ids);
-        self.docker_note_expected_gone(&review.commands);
-        if items.is_empty() {
+        self.docker_note_expected_gone(&commands);
+        if items.is_empty() && runs.is_empty() {
             self.start_commands();
             return;
         }
         let items_total: Usage = items.iter().map(|(_, u)| *u).sum();
         self.open_dialog(Dialog::Deleting(DeleteProgress {
             done: 0,
-            total: items.len() * phases,
+            total: items.len() * phases + runs.len(),
             usage: Usage::default(),
             of: (0..phases).fold(Usage::default(), |acc, _| acc + items_total),
             phase: Phase::Moving,
@@ -617,7 +627,7 @@ impl Session {
             runner: Arc::clone(&self.runner),
             policy: Arc::clone(&self.policy),
             items_dir: self.holding.dir().join("items"),
-            run_programs: Vec::new(),
+            run_programs: crate::catalog::appmgr::Managers::system().port,
         });
         self.job = Some(DeleteJob::start_guarded(
             Arc::clone(&self.holding),
@@ -626,6 +636,7 @@ impl Session {
             mode,
             elevator,
             self.temp_guard(),
+            runs,
         ));
     }
 

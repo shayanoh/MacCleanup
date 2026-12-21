@@ -6,6 +6,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Changed
 
+- `port uninstall` for a MacPorts app now runs inside the same password prompt as the moves, so it no longer fails for lack of root. It cannot be cancelled once started (the review row says so), and it counts as done only when the app's folder is really gone.
 - Removing a launch daemon or agent now stops it first (`launchctl bootout`: a system daemon inside the same password prompt, an agent as you), so it no longer keeps running after its file is gone. A daemon that is still running afterwards is left where it is and the result says so.
 - The password step now refuses an item that is not the one the review listed (replaced by another file or a link after the review): it stays where it is and the result says "changed since the review, look again". A batch that fails after some items moved no longer reports those items as failed.
 
