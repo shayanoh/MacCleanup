@@ -17,6 +17,7 @@ pub mod appmgr;
 pub mod apppolicy;
 pub mod apps;
 pub mod appsdata;
+pub mod confighint;
 pub mod entitlements;
 pub mod knownapps;
 pub mod leftovers;

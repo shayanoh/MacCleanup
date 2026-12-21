@@ -73,6 +73,8 @@ pub enum DialogBody {
         settling: bool,
         /// `Docker.raw` on the Mac before and after Docker commands.
         vm_disk: Option<(u64, u64)>,
+        /// Config files that still mention what was removed.
+        hints: Vec<String>,
     },
     Notice {
         text: String,
@@ -315,6 +317,7 @@ pub(super) fn dialog_view(dialog: &Dialog, session: &Session) -> DialogView {
                 .collect(),
             can_retry: !f.retry.is_empty(),
             vm_disk: f.vm_disk,
+            hints: f.hints.iter().map(|h| clean_text(h)).collect(),
         },
         Dialog::Notice(text) => DialogBody::Notice {
             text: clean_text(text),

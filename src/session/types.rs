@@ -187,6 +187,8 @@ pub struct FinishInfo {
     /// What the Docker VM disk file took on the Mac before and after the
     /// Docker commands (allocated bytes); `None` when none ran.
     pub vm_disk: Option<(u64, u64)>,
+    /// Config files that still mention what was removed (read-only hints).
+    pub hints: Vec<String>,
 }
 
 /// What the quit warning tells the user is still waiting in ToBeDeleted.

@@ -446,6 +446,7 @@ mod tests {
             retry: Vec::new(),
             started_tick: 0,
             vm_disk: None,
+            hints: Vec::new(),
         }));
         let shown =
             |b: &Bridge| match dialog_view(b.session.dialog.as_ref().unwrap(), &b.session).body {

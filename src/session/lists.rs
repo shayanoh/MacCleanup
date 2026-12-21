@@ -687,6 +687,40 @@ mod tests {
     }
 
     #[test]
+    fn a_config_file_that_mentions_a_moved_path_is_named_in_the_finish_step() {
+        let (_dir, home, mut s) = session(&["a.txt"]);
+        std::fs::write(
+            home.join(".zshrc"),
+            "export PATH=\"$HOME/tools/foo/bin:$PATH\"\n",
+        )
+        .unwrap();
+        // A marked folder that is gone by the time the move job reports.
+        s.insert_mark(home.join("tools/foo"), Usage::default());
+        s.insert_mark(home.join("tools/other"), Usage::default());
+        s.moves_done(Usage::default(), Usage::default());
+        let want = format!(
+            "~/.zshrc still mentions {}",
+            home.join("tools/foo").display()
+        );
+        assert_eq!(s.config_hints.len(), 1);
+        assert_eq!(s.config_hints[0], want);
+        // The finish dialog takes the lines and clears them.
+        s.after_delete(
+            crate::jobs::DeleteMode::SoftThenEmpty,
+            Usage::default(),
+            Usage::default(),
+            0,
+            0,
+        );
+        let Some(Dialog::Finish(f)) = &s.dialog else {
+            panic!("no finish dialog");
+        };
+        assert_eq!(f.hints.len(), 1);
+        assert_eq!(f.hints[0], want);
+        assert!(s.config_hints.is_empty());
+    }
+
+    #[test]
     fn bulk_mark_takes_certain_only_and_likely_marks_one_by_one() {
         use crate::catalog::appfiles::Tier;
         let (dir, home, mut s) = session(&[

@@ -854,6 +854,7 @@ impl Session {
                 retry: Vec::new(),
                 started_tick: tick,
                 vm_disk: None,
+                hints: std::mem::take(&mut self.config_hints),
             }),
             DeleteMode::SoftOnly => {
                 let mut msg = format!(
@@ -866,10 +867,31 @@ impl Session {
                         msg.push_str(&format!(" ({reason})"));
                     }
                 }
+                let hints = std::mem::take(&mut self.config_hints);
+                if !hints.is_empty() {
+                    msg.push_str(&format!(". {}", hints.join("; ")));
+                }
                 Dialog::Notice(msg)
             }
         };
         self.open_dialog(dialog);
+    }
+
+    /// Which of the user's config files still mention the removed paths, as
+    /// lines for the finish step (at most five, then a count). Read-only.
+    fn hints_for(&self, gone: &[PathBuf]) -> Vec<String> {
+        use crate::catalog::confighint::{hint_line, mentions};
+        let home = self.policy.home();
+        let found = mentions(home, gone);
+        let mut lines: Vec<String> = found
+            .iter()
+            .take(5)
+            .map(|(f, r)| hint_line(home, f, r))
+            .collect();
+        if found.len() > 5 {
+            lines.push(format!("and {} more", found.len() - 5));
+        }
+        lines
     }
 
     /// Book what a move job did and refresh everything that shows it.
@@ -890,6 +912,10 @@ impl Session {
             .collect();
         self.marks
             .retain(|p, _| std::fs::symlink_metadata(p).is_ok());
+        // A later call with nothing new (the finish step books again) keeps them.
+        if !gone.is_empty() {
+            self.config_hints = self.hints_for(&gone);
+        }
         self.refresh_queue
             .extend(gone.into_iter().map(Refresh::Gone));
         self.marks_changed();
@@ -1036,6 +1062,7 @@ impl Session {
             retry,
             started_tick: self.tick,
             vm_disk,
+            hints: std::mem::take(&mut self.config_hints),
         };
         self.open_dialog(Dialog::Finish(finish));
         if self.quit_after_job {

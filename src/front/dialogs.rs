@@ -1070,6 +1070,12 @@ fn finish(ctx: Ctx) -> impl IntoElement {
                 _ => None,
             })
         }))
+        .child(warn_line(ctx, move || {
+            dlg(ctx, String::new(), |b| match b {
+                DialogBody::Finish { hints, .. } if !hints.is_empty() => Some(hints.join("; ")),
+                _ => None,
+            })
+        }))
         .child(each(
             move || dlg(ctx, Vec::new(), |b| if let DialogBody::Finish { commands, .. } = b { Some(commands.clone()) } else { None }),
             |c: &crate::bridge::OutcomeView| c.line.clone(),

@@ -1415,6 +1415,7 @@ mod tests {
             retry: Vec::new(),
             started_tick: 0,
             vm_disk: None,
+            hints: Vec::new(),
         }));
         b.session.free_now = b.session.accounting.free_at_start() + 5;
         let d = serde_json::to_value(b.snapshot()).unwrap()["dialog"].clone();
