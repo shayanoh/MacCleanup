@@ -207,6 +207,18 @@ pub enum ForeverTarget {
     },
 }
 
+/// A restore that needs the password: what the question names.
+#[derive(Clone, Debug)]
+pub struct RestoreTarget {
+    pub id: String,
+    pub name: String,
+    pub original: PathBuf,
+    pub from: PathBuf,
+    pub uid: u32,
+    pub gid: u32,
+    pub usage: Usage,
+}
+
 /// How a confirmation was given.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Consent {
@@ -239,6 +251,8 @@ pub enum Dialog {
     Review(Review),
     Irreversible(Review),
     ConfirmForever(ForeverTarget),
+    /// Restoring a root-owned item asks for the password again.
+    ConfirmRestore(RestoreTarget),
     Deleting(DeleteProgress),
     Finish(FinishInfo),
     Notice(String),
@@ -255,6 +269,8 @@ pub struct Manual {
     pub lines: Vec<String>,
     pub copied: bool,
     pub(crate) slots: Vec<crate::softdelete::Reserved>,
+    /// The held item these commands restore (forgotten once they were run).
+    pub(crate) restore: Option<String>,
 }
 
 /// A running tool command as the Working dialog shows it.

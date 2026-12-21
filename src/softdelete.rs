@@ -89,6 +89,19 @@ impl HeldItem {
     }
 }
 
+/// How an item goes back: by us, or through the password prompt because it
+/// was root's and its folder is not ours to write.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RestorePlan {
+    Direct,
+    NeedsPassword {
+        from: PathBuf,
+        to: PathBuf,
+        uid: u32,
+        gid: u32,
+    },
+}
+
 /// The soft-delete holding folder (default `~/ToBeDeleted`).
 pub struct Holding {
     dir: PathBuf,
@@ -377,6 +390,65 @@ impl Holding {
         Ok(self.list()?.iter().map(HeldItem::usage).sum())
     }
 
+    /// Look before restoring: a conflict is refused here, before any prompt,
+    /// and an item that went through the password step into a folder we
+    /// cannot write needs it again.
+    pub fn restore_plan(&self, id: &str) -> Result<RestorePlan, HoldError> {
+        let item_dir = self.item_dir(id)?;
+        let item = {
+            let _g = self.guard_read()?;
+            self.read_manifest()?
+                .into_iter()
+                .find(|i| i.id == id)
+                .ok_or_else(|| HoldError::NotFound(id.to_string()))?
+        };
+        if fs::symlink_metadata(&item.original).is_ok() {
+            return Err(HoldError::Conflict(item.original));
+        }
+        if !item.elevated {
+            return Ok(RestorePlan::Direct);
+        }
+        // The folder that will receive it: the nearest one that exists.
+        let mut dir = item.original.parent();
+        while let Some(d) = dir {
+            if fs::symlink_metadata(d).is_ok() {
+                break;
+            }
+            dir = d.parent();
+        }
+        Ok(match dir {
+            Some(d) if !crate::elevate::can_write(d) => RestorePlan::NeedsPassword {
+                from: item_dir.join("payload"),
+                to: item.original,
+                uid: item.uid,
+                gid: item.gid,
+            },
+            _ => RestorePlan::Direct,
+        })
+    }
+
+    /// After a restore done by someone else (root, through the prompt): drop
+    /// the entry, but only when the payload really left its slot and the
+    /// original is there.
+    pub fn forget_restored(&self, id: &str) -> Result<(), HoldError> {
+        let item_dir = self.item_dir(id)?;
+        let _g = self.guard()?;
+        let mut items = self.read_manifest()?;
+        let pos = items
+            .iter()
+            .position(|i| i.id == id)
+            .ok_or_else(|| HoldError::NotFound(id.to_string()))?;
+        let moved = fs::symlink_metadata(item_dir.join("payload")).is_err()
+            && fs::symlink_metadata(&items[pos].original).is_ok();
+        if !moved {
+            return Err(HoldError::Io(io::Error::other("not restored")));
+        }
+        let _ = fs::remove_dir(&item_dir);
+        items.remove(pos);
+        self.write_manifest(&items)?;
+        Ok(())
+    }
+
     /// Put an item back where it came from.
     pub fn restore(&self, id: &str) -> Result<PathBuf, HoldError> {
         let item_dir = self.item_dir(id)?;
@@ -480,6 +552,119 @@ mod tests {
     fn write(path: &Path, content: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, content).unwrap();
+    }
+
+    fn elevated_item(s: &Sandbox, lock_parent: bool) -> (HeldItem, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let target = s.home.join("sys/file.plist");
+        write(&target, "x");
+        let item = s
+            .holding
+            .move_in(&s.policy, &target, Usage::new(1, 4096))
+            .unwrap();
+        s.holding.mark_elevated(&item.id).unwrap();
+        if lock_parent {
+            fs::set_permissions(s.home.join("sys"), fs::Permissions::from_mode(0o555)).unwrap();
+        }
+        (item, target)
+    }
+
+    #[test]
+    fn restore_plan_is_direct_for_a_plain_item() {
+        let s = sandbox();
+        let t = s.home.join("plain");
+        write(&t, "x");
+        let item = s.holding.move_in(&s.policy, &t, Usage::new(1, 1)).unwrap();
+        assert_eq!(
+            s.holding.restore_plan(&item.id).unwrap(),
+            RestorePlan::Direct
+        );
+    }
+
+    #[test]
+    fn restore_plan_asks_for_the_password_when_elevated_and_the_parent_is_locked() {
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let s = sandbox();
+        let (item, target) = elevated_item(&s, true);
+        let plan = s.holding.restore_plan(&item.id).unwrap();
+        let payload = s.holding.dir().join("items").join(&item.id).join("payload");
+        assert_eq!(
+            plan,
+            RestorePlan::NeedsPassword {
+                from: payload,
+                to: target,
+                uid: unsafe { libc::getuid() },
+                gid: unsafe { libc::getgid() },
+            }
+        );
+    }
+
+    #[test]
+    fn restore_plan_is_direct_when_elevated_but_the_parent_is_writable() {
+        let s = sandbox();
+        let (item, _) = elevated_item(&s, false);
+        assert_eq!(
+            s.holding.restore_plan(&item.id).unwrap(),
+            RestorePlan::Direct
+        );
+    }
+
+    #[test]
+    fn restore_plan_looks_at_the_nearest_existing_folder_when_the_parent_is_gone() {
+        use std::os::unix::fs::PermissionsExt;
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let s = sandbox();
+        let (item, target) = elevated_item(&s, false);
+        // The parent was removed; its parent (home) is locked.
+        fs::remove_dir(s.home.join("sys")).unwrap();
+        fs::set_permissions(&s.home, fs::Permissions::from_mode(0o555)).unwrap();
+        let plan = s.holding.restore_plan(&item.id).unwrap();
+        fs::set_permissions(&s.home, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(matches!(plan, RestorePlan::NeedsPassword { to, .. } if to == target));
+    }
+
+    #[test]
+    fn restore_plan_refuses_a_conflict_before_any_prompt() {
+        let s = sandbox();
+        let (item, target) = elevated_item(&s, false);
+        write(&target, "someone made a new one");
+        assert!(matches!(
+            s.holding.restore_plan(&item.id),
+            Err(HoldError::Conflict(_))
+        ));
+        // A symlink in the way counts too.
+        fs::remove_file(&target).unwrap();
+        symlink("/nonexistent", &target).unwrap();
+        assert!(matches!(
+            s.holding.restore_plan(&item.id),
+            Err(HoldError::Conflict(_))
+        ));
+    }
+
+    #[test]
+    fn restore_plan_for_an_unknown_or_bad_id_is_an_error() {
+        let s = sandbox();
+        assert!(s.holding.restore_plan("123-456").is_err());
+        assert!(s.holding.restore_plan("../x").is_err());
+    }
+
+    #[test]
+    fn forget_restored_drops_the_entry_only_when_the_move_really_happened() {
+        let s = sandbox();
+        let (item, target) = elevated_item(&s, false);
+        // Payload still in its slot: nothing to forget.
+        assert!(s.holding.forget_restored(&item.id).is_err());
+        assert_eq!(s.holding.list().unwrap().len(), 1);
+        // Someone (root, through the prompt) moved it back.
+        let slot = s.holding.dir().join("items").join(&item.id);
+        fs::rename(slot.join("payload"), &target).unwrap();
+        s.holding.forget_restored(&item.id).unwrap();
+        assert!(s.holding.list().unwrap().is_empty());
+        assert!(!slot.exists());
     }
 
     #[test]

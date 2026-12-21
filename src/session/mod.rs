@@ -43,6 +43,11 @@ pub struct Session {
     pub(crate) changes: Vec<Change>,
     pub(crate) held: Vec<HeldItem>,
     pub(crate) job: Option<DeleteJob>,
+    /// A restore waiting on the password prompt.
+    pub(crate) restore_job: Option<(
+        RestoreTarget,
+        std::thread::JoinHandle<Result<(), crate::elevate::ElevateError>>,
+    )>,
     /// Items outside home that the last job could not move, and their sizes.
     pub(crate) job_failed: Vec<PathBuf>,
     pub(crate) job_usage: std::collections::HashMap<PathBuf, Usage>,
@@ -179,6 +184,7 @@ impl Session {
             cmd_ctl: None,
             pending_meta: Vec::new(),
             pending_commands: Vec::new(),
+            restore_job: None,
             cmd_outcomes: Vec::new(),
             last_moves: (Usage::default(), Usage::default(), 0),
             refresh_queue: std::collections::VecDeque::new(),

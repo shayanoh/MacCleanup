@@ -45,6 +45,7 @@ pub fn kind(ctx: Ctx) -> &'static str {
             DialogBody::Review(_) => "review",
             DialogBody::Irreversible(_) => "irreversible",
             DialogBody::ConfirmForever { .. } => "confirm_forever",
+            DialogBody::ConfirmRestore { .. } => "confirm_restore",
             DialogBody::Deleting { .. } => "deleting",
             DialogBody::Finish { .. } => "finish",
             DialogBody::Notice { .. } => "notice",
@@ -1193,6 +1194,37 @@ fn confirm_forever(ctx: Ctx) -> impl IntoElement {
     )
 }
 
+fn confirm_restore(ctx: Ctx) -> impl IntoElement {
+    simple(
+        ctx,
+        "Restore with your password?",
+        move || {
+            dlg(ctx, String::new(), |b| match b {
+                DialogBody::ConfirmRestore { name, original } => Some(format!(
+                    "{name} goes back to {original} and is given back to its owner. macOS asks for your password."
+                )),
+                _ => None,
+            })
+        },
+        vec![
+            button(
+                ctx,
+                || "Cancel".into(),
+                || Look::Plain,
+                always,
+                move || cancel(ctx),
+            ),
+            button(
+                ctx,
+                || "Restore".into(),
+                || Look::Plain,
+                always,
+                move || confirm(ctx, false),
+            ),
+        ],
+    )
+}
+
 fn quit_warning(ctx: Ctx) -> impl IntoElement {
     begin();
     simple(
@@ -1361,6 +1393,9 @@ pub fn overlay(ctx: Ctx) -> View {
         .child(when(when_kind(&["finish"]), move || finish(ctx)))
         .child(when(when_kind(&["confirm_forever"]), move || {
             confirm_forever(ctx)
+        }))
+        .child(when(when_kind(&["confirm_restore"]), move || {
+            confirm_restore(ctx)
         }))
         .child(when(when_kind(&["quit_warning"]), move || {
             quit_warning(ctx)

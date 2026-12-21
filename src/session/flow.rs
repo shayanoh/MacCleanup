@@ -6,10 +6,11 @@ use std::sync::Arc;
 
 use super::*;
 use crate::catalog::{CommandSpec, RunControl, is_lock_wait};
+use crate::elevate::{ElevateError, Elevator};
 use crate::fmt::both_usage;
 use crate::jobs::{CommandEvent, CommandJob, DeleteEvent, DeleteJob, DeleteMode, Phase};
 use crate::scan::{Node, Space, locate};
-use crate::softdelete::HeldItem;
+use crate::softdelete::{HeldItem, RestorePlan};
 
 /// Something that changed on disk after a cleanup, to be reflected in the scan.
 #[derive(Clone, Debug)]
@@ -75,7 +76,10 @@ impl Session {
     /// second job would drop the first one's results, and a new dialog would
     /// hide what is on screen. Checked here so no front end has to remember.
     fn busy(&mut self) -> bool {
-        let busy = self.job.is_some() || self.cmd_job.is_some() || self.dialog.is_some();
+        let busy = self.job.is_some()
+            || self.cmd_job.is_some()
+            || self.restore_job.is_some()
+            || self.dialog.is_some();
         if busy {
             self.notice = Some("Finish what is open first".to_string());
         }
@@ -201,7 +205,19 @@ impl Session {
         let Some(Dialog::Manual(m)) = &self.dialog else {
             return false;
         };
+        if let Some(id) = m.restore.clone() {
+            let usage = self.held.iter().find(|i| i.id == id).map(HeldItem::usage);
+            if self.holding.forget_restored(&id).is_ok()
+                && let Some(u) = usage
+            {
+                self.accounting.record_restore(u);
+                self.list_is_out_of_date();
+            }
+        }
         // Slots whose item never arrived are given back.
+        let Some(Dialog::Manual(m)) = &self.dialog else {
+            return false;
+        };
         for r in &m.slots {
             if std::fs::symlink_metadata(&r.payload).is_err() {
                 self.holding.unreserve(r);
@@ -218,12 +234,26 @@ impl Session {
             return;
         }
         match self.held.iter().find(|i| i.id == id).cloned() {
-            Some(item) => match self.holding.restore(&item.id) {
-                Ok(_) => {
-                    self.accounting.record_restore(item.usage());
-                    self.list_is_out_of_date();
-                    self.notice = Some(format!("Restored {}", item.held_name));
+            Some(item) => match self.holding.restore_plan(&item.id) {
+                Ok(RestorePlan::NeedsPassword { from, to, uid, gid }) => {
+                    self.open_dialog(Dialog::ConfirmRestore(RestoreTarget {
+                        id: item.id.clone(),
+                        name: item.held_name.clone(),
+                        original: to,
+                        from,
+                        uid,
+                        gid,
+                        usage: item.usage(),
+                    }));
                 }
+                Ok(RestorePlan::Direct) => match self.holding.restore(&item.id) {
+                    Ok(_) => {
+                        self.accounting.record_restore(item.usage());
+                        self.list_is_out_of_date();
+                        self.notice = Some(format!("Restored {}", item.held_name));
+                    }
+                    Err(e) => self.notice = Some(e.to_string()),
+                },
                 Err(e) => self.notice = Some(e.to_string()),
             },
             None => self.notice = Some("That item is no longer in ToBeDeleted".to_string()),
@@ -447,7 +477,10 @@ impl Session {
             let needs_explicit = match &self.dialog {
                 Some(Dialog::Review(r)) => r.needs_y(),
                 Some(
-                    Dialog::Irreversible(_) | Dialog::ConfirmForever(_) | Dialog::QuitWarning(_),
+                    Dialog::Irreversible(_)
+                    | Dialog::ConfirmForever(_)
+                    | Dialog::ConfirmRestore(_)
+                    | Dialog::QuitWarning(_),
                 ) => true,
                 _ => false,
             };
@@ -473,6 +506,7 @@ impl Session {
             Some(Dialog::Review(r)) => self.run_delete(r, DeleteMode::SoftOnly),
             Some(Dialog::Irreversible(r)) => self.run_delete(r, DeleteMode::SoftThenEmpty),
             Some(Dialog::ConfirmForever(t)) => self.run_forever(t),
+            Some(Dialog::ConfirmRestore(t)) => self.run_restore(t),
             Some(Dialog::Deleting(p)) => {
                 self.dialog = Some(Dialog::Deleting(p));
                 return false;
@@ -485,6 +519,81 @@ impl Session {
             None => return false,
         }
         true
+    }
+
+    /// The privileged step, built the same way for a delete and a restore.
+    fn elevator(&self) -> crate::elevate::OsascriptElevator {
+        crate::elevate::OsascriptElevator {
+            runner: Arc::clone(&self.runner),
+            policy: Arc::clone(&self.policy),
+            items_dir: self.holding.dir().join("items"),
+            run_programs: crate::catalog::appmgr::Managers::system().port,
+        }
+    }
+
+    /// Give a root-owned item back to root through the password prompt. The
+    /// prompt waits for a person, so it runs on a thread.
+    fn run_restore(&mut self, t: RestoreTarget) {
+        let elevator = self.elevator();
+        let op = crate::elevate::ElevatedOp::Put {
+            from: t.from.clone(),
+            to: t.original.clone(),
+            uid: t.uid,
+            gid: t.gid,
+        };
+        self.notice = Some("Waiting for your password...".to_string());
+        let handle = std::thread::spawn(move || elevator.run_batch(&[op]));
+        self.restore_job = Some((t, handle));
+    }
+
+    /// The restore's prompt finished: the filesystem says whether it worked.
+    pub(crate) fn poll_restore(&mut self) {
+        if !self
+            .restore_job
+            .as_ref()
+            .is_some_and(|(_, h)| h.is_finished())
+        {
+            return;
+        }
+        let Some((t, handle)) = self.restore_job.take() else {
+            return;
+        };
+        let result = handle
+            .join()
+            .unwrap_or_else(|_| Err(ElevateError::Failed("the restore thread panicked".into())));
+        if self.holding.forget_restored(&t.id).is_ok() {
+            self.accounting.record_restore(t.usage);
+            self.list_is_out_of_date();
+            self.notice = Some(format!("Restored {}", t.name));
+        } else {
+            let reason = match result {
+                Err(e) => e.to_string(),
+                Ok(()) => "the item is still in ToBeDeleted".to_string(),
+            };
+            let (from, to) = (t.from.to_string_lossy(), t.original.to_string_lossy());
+            self.notice = Some(format!("{} was not restored ({reason})", t.name));
+            self.open_dialog(Dialog::Manual(Manual {
+                reason,
+                lines: vec![
+                    format!(
+                        "sudo /bin/mv -- {} {}",
+                        shell_quote(&from),
+                        shell_quote(&to)
+                    ),
+                    format!(
+                        "sudo /usr/sbin/chown -R {}:{} {}",
+                        t.uid,
+                        t.gid,
+                        shell_quote(&to)
+                    ),
+                ],
+                copied: false,
+                slots: Vec::new(),
+                restore: Some(t.id.clone()),
+            }));
+        }
+        self.refresh_held();
+        self.changes.push(Change::Rows);
     }
 
     /// `c` in the "run it yourself" dialog: put the commands on the clipboard.
@@ -535,6 +644,7 @@ impl Session {
                 lines,
                 copied: false,
                 slots,
+                restore: None,
             }));
         }
     }
@@ -623,12 +733,7 @@ impl Session {
         }));
         self.job_failed.clear();
         self.job_usage = items.iter().cloned().collect();
-        let elevator = Arc::new(crate::elevate::OsascriptElevator {
-            runner: Arc::clone(&self.runner),
-            policy: Arc::clone(&self.policy),
-            items_dir: self.holding.dir().join("items"),
-            run_programs: crate::catalog::appmgr::Managers::system().port,
-        });
+        let elevator = Arc::new(self.elevator());
         self.job = Some(DeleteJob::start_guarded(
             Arc::clone(&self.holding),
             Arc::clone(&self.policy),
@@ -1229,6 +1334,181 @@ mod tests {
         assert_eq!(s.holding.list().unwrap().len(), 1, "only what moved");
     }
 
+    /// An item moved through the password step whose original folder is locked.
+    fn locked_elevated_item(s: &mut Session, home: &Path) -> (String, PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let target = home.join("lock/f");
+        crate::testutil::write(&target, 10);
+        let item = s
+            .holding
+            .move_in(&s.policy, &target, Usage::new(10, 4096))
+            .unwrap();
+        s.holding.mark_elevated(&item.id).unwrap();
+        std::fs::set_permissions(home.join("lock"), std::fs::Permissions::from_mode(0o555))
+            .unwrap();
+        s.refresh_held();
+        let payload = s.holding.dir().join("items").join(&item.id).join("payload");
+        (item.id, target, payload)
+    }
+
+    fn unlock(home: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(home.join("lock"), std::fs::Permissions::from_mode(0o755));
+    }
+
+    #[test]
+    fn restoring_a_root_item_asks_first_and_needs_y() {
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let (_dir, home, mut s) = session(&["x"]);
+        let runner = Arc::new(FakeRunner::new(&[]));
+        s.runner = runner.clone();
+        let (id, _, _) = locked_elevated_item(&mut s, &home);
+        s.restore(&id);
+        assert!(matches!(s.dialog, Some(Dialog::ConfirmRestore(_))));
+        assert!(
+            !s.confirm(s.dialog_id, Consent::DefaultKey),
+            "Enter never confirms"
+        );
+        assert!(runner.calls().is_empty(), "no prompt yet");
+        unlock(&home);
+    }
+
+    #[test]
+    fn confirming_a_root_restore_runs_one_put_through_the_prompt() {
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let (_dir, home, mut s) = session(&["x"]);
+        let runner = Arc::new(FakeRunner::new(&[]));
+        s.runner = runner.clone();
+        let (id, target, payload) = locked_elevated_item(&mut s, &home);
+        s.restore(&id);
+        assert!(s.confirm(s.dialog_id, Consent::Explicit));
+        poll_until(&mut s, "the prompt", |s, _| s.restore_job.is_none());
+        let calls = runner.calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].program, "/usr/bin/osascript");
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        let rec: Vec<&str> = calls[0].args[3..].iter().map(String::as_str).collect();
+        assert_eq!(
+            rec,
+            [
+                "put",
+                payload.to_str().unwrap(),
+                target.to_str().unwrap(),
+                &format!("{uid}:{gid}")
+            ]
+        );
+        unlock(&home);
+    }
+
+    #[test]
+    fn a_root_restore_the_filesystem_did_not_do_is_reported_not_forgotten() {
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let (_dir, home, mut s) = session(&["x"]);
+        s.runner = Arc::new(FakeRunner::new(&[]));
+        let (id, _, _) = locked_elevated_item(&mut s, &home);
+        s.restore(&id);
+        s.confirm(s.dialog_id, Consent::Explicit);
+        poll_until(&mut s, "the prompt", |s, _| s.restore_job.is_none());
+        assert_eq!(s.holding.list().unwrap().len(), 1, "still held");
+        assert!(
+            s.notice
+                .as_deref()
+                .is_some_and(|n| n.contains("not restored"))
+        );
+        unlock(&home);
+    }
+
+    /// Every `run` is the user closing the password dialog.
+    struct Cancelling;
+
+    impl crate::catalog::CommandRunner for Cancelling {
+        fn run(
+            &self,
+            _: &CommandSpec,
+            _: &crate::catalog::RunControl,
+        ) -> crate::catalog::CommandResult {
+            crate::catalog::CommandResult {
+                ok: false,
+                cancelled: false,
+                output_tail: "execution error: User canceled. (-128)".into(),
+            }
+        }
+        fn query(&self, _: &CommandSpec) -> Option<String> {
+            None
+        }
+        fn available(&self, _: &str) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_cancelled_root_restore_shows_the_manual_commands_and_forgets_after_you_ran_them() {
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let (_dir, home, mut s) = session(&["x"]);
+        s.runner = Arc::new(Cancelling);
+        let (id, target, payload) = locked_elevated_item(&mut s, &home);
+        s.restore(&id);
+        s.confirm(s.dialog_id, Consent::Explicit);
+        poll_until(&mut s, "the prompt", |s, _| s.restore_job.is_none());
+        let Some(Dialog::Manual(m)) = &s.dialog else {
+            panic!("expected the manual dialog, got {:?}", s.dialog);
+        };
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        assert_eq!(m.lines.len(), 2);
+        assert_eq!(
+            m.lines[0],
+            format!(
+                "sudo /bin/mv -- {} {}",
+                super::shell_quote(payload.to_str().unwrap()),
+                super::shell_quote(target.to_str().unwrap())
+            )
+        );
+        assert_eq!(
+            m.lines[1],
+            format!(
+                "sudo /usr/sbin/chown -R {uid}:{gid} {}",
+                super::shell_quote(target.to_str().unwrap())
+            )
+        );
+        // "I ran the commands": the payload is back, so the entry goes.
+        std::fs::rename(&payload, &target).ok();
+        unlock(&home);
+        std::fs::rename(&payload, &target).ok();
+        assert!(s.manual_ran());
+        assert!(s.holding.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_restore_conflict_is_refused_before_any_prompt() {
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let (_dir, home, mut s) = session(&["x"]);
+        let runner = Arc::new(FakeRunner::new(&[]));
+        s.runner = runner.clone();
+        let (id, target, _) = locked_elevated_item(&mut s, &home);
+        unlock(&home);
+        crate::testutil::write(&target, 5);
+        std::fs::set_permissions(
+            home.join("lock"),
+            std::os::unix::fs::PermissionsExt::from_mode(0o555),
+        )
+        .unwrap();
+        s.restore(&id);
+        assert!(s.dialog.is_none());
+        assert!(runner.calls().is_empty());
+        assert!(s.notice.is_some());
+        unlock(&home);
+    }
+
     #[test]
     fn finish_now_gives_back_the_slots_of_an_open_manual_dialog() {
         let (_dir, home, mut s) = session(&["stuck/f"]);
@@ -1241,6 +1521,7 @@ mod tests {
             lines: Vec::new(),
             copied: false,
             slots: vec![slot],
+            restore: None,
         }));
         let s = finish_within_five_seconds(s);
         assert!(s.holding.list().unwrap().is_empty());

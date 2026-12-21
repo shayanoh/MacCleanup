@@ -8,6 +8,7 @@ impl Session {
     pub fn poll(&mut self) -> Vec<Change> {
         self.tick += 1;
         self.poll_job();
+        self.poll_restore();
         self.poll_commands();
         if self.tick.is_multiple_of(20) {
             self.refresh_free();

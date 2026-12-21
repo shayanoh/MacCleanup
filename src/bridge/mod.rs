@@ -828,6 +828,15 @@ impl Bridge {
                     format!("all {count}"),
                 ),
             },
+            Dialog::ConfirmRestore(t) => (
+                "Restore with your password?".to_string(),
+                format!(
+                    "{} goes back to {} and is given back to its owner. macOS asks for your password.",
+                    snapshot::clean_text(&t.name),
+                    snapshot::clean_text(&t.original.to_string_lossy())
+                ),
+                format!("restore {}", t.id),
+            ),
             Dialog::QuitWarning(w) => (
                 "Quit and leave items waiting?".to_string(),
                 format!(

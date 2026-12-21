@@ -4,7 +4,7 @@
 
 **Uninstall and Leftovers, known gaps** (none of them can delete something it should not; they leave something undone or imprecise):
 
-- A launch daemon restored from ToBeDeleted comes back owned by you (the move is followed by `chown -R`), and launchd refuses to load a daemon plist that root does not own. Restore would need to give it back to root.
+- Restoring an item that went through the password step asks for the password again and gives the whole restored tree the owner and group of its top level (single files such as launch daemons are exact; an `.app` that was `root:admin` inside with user-owned children comes back uniformly owned).
 - The apps and leftovers are read once per session. An app installed or removed while the app runs is noticed on the next start (`r` rescans folders but does not re-read the app list), so a just-removed app can briefly look like a leftover.
 - An app whose `Info.plist` cannot be read is not listed, and data that might be its is hidden from Leftovers by name. Reading its id with Spotlight (`kMDItemCFBundleIdentifier`) instead would list it.
 - A vendor folder shared by several apps counts in each of their totals.

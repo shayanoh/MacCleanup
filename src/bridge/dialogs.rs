@@ -37,6 +37,11 @@ pub enum DialogBody {
         count: usize,
         disk: u64,
     },
+    /// Restoring something root owned asks for the password.
+    ConfirmRestore {
+        name: String,
+        original: String,
+    },
     Deleting {
         phase: &'static str,
         done: usize,
@@ -236,7 +241,10 @@ fn review_view(r: &Review, session: &Session) -> ReviewView {
 pub(super) fn dialog_view(dialog: &Dialog, session: &Session) -> DialogView {
     let needs_y = match dialog {
         Dialog::Review(r) => r.needs_y(),
-        Dialog::Irreversible(_) | Dialog::ConfirmForever(_) | Dialog::QuitWarning(_) => true,
+        Dialog::Irreversible(_)
+        | Dialog::ConfirmForever(_)
+        | Dialog::ConfirmRestore(_)
+        | Dialog::QuitWarning(_) => true,
         _ => false,
     };
     let body = match dialog {
@@ -253,6 +261,10 @@ pub(super) fn dialog_view(dialog: &Dialog, session: &Session) -> DialogView {
             name: None,
             count: *count,
             disk: usage.disk,
+        },
+        Dialog::ConfirmRestore(t) => DialogBody::ConfirmRestore {
+            name: clean_text(&t.name),
+            original: clean_text(&t.original.to_string_lossy()),
         },
         Dialog::Deleting(p) => {
             let status = session

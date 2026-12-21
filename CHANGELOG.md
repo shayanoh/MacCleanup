@@ -6,6 +6,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Changed
 
+- Restoring something that needed your password to remove (a launch daemon, a root-owned app) now asks for the password again and puts it back owned by its old owner, instead of failing with a permission error. A cancelled prompt shows the exact `sudo` commands.
 - ToBeDeleted now remembers who owned each item (owner, group, permissions) and whether its move needed the password, so a later restore of a root-owned item can give it back to root. Older entries keep working as before.
 - `port uninstall` for a MacPorts app now runs inside the same password prompt as the moves, so it no longer fails for lack of root. It cannot be cancelled once started (the review row says so), and it counts as done only when the app's folder is really gone.
 - Removing a launch daemon or agent now stops it first (`launchctl bootout`: a system daemon inside the same password prompt, an agent as you), so it no longer keeps running after its file is gone. A daemon that is still running afterwards is left where it is and the result says so.
