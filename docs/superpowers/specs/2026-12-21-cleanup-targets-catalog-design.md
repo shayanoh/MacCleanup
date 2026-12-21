@@ -14,6 +14,7 @@ item G). Nothing here is built. A plan comes after this draft is approved.
 | H2 | Add the **cleanup targets** of section 2 (all of Mole's and MacOSCleaner's list except Mail attachments). |
 | H3 | Add a **duplicate finder** (section 3). |
 | H4 | Add an **app updater** (section 4). |
+| H7 | **Answered 2026-12-21 (round 2):** only the **boot volume** is in scope, so T13 is out; the updater fetches with an **HTTP crate**, not `curl`; duplicates use **5 MiB** and keep the **oldest** copy, both as named constants (section 3). |
 | H6 | **Answered 2026-12-21:** catalog rows are never bulk-marked (Q1); the updater is a **tab of the Uninstall page** (Q2); T11 is **dropped** (Q3). |
 | H5 | Not wanted: maintenance tasks, startup items, privacy and malware tools, large and old files, storage history, per-app space, slimming, package views, a journal, JSON output. |
 
@@ -158,7 +159,7 @@ and MacOSCleaner's sources; **"here" is what exists on this Mac today**. Every t
 | T10 | **Handoff clipboard cache** | contents of `~/Library/Group Containers/group.com.apple.coreservices.useractivityd/shared-pasteboard` | 308 KiB | Apple's folder, so `kept` like Apple-named temp entries (markable one by one). It can hold what was copied (a privacy gain) |
 | T11 | ~~Notification Center database~~ | **dropped by the owner**: a live SQLite database that the service holds open; pruning it is maintenance, which is not wanted | 6.7 MB | not built |
 | T12 | **Failed Time Machine backups** | `*.inProgress` folders under `/Volumes/<destination>/Backups.backupdb/<machine>/` (older backup layout), destination from `tmutil destinationinfo`, only when mounted | destination "Lenovo PS8S Time Machine" is configured but **not mounted** | removing one needs root and `tmutil delete`, which is a new pinned program in the elevated step (evidence design A2's `run`). Not designed here: a section on the Time Machine page, after the batch of A2 to A4 is proven. Deferred |
-| T13 | **`.DS_Store` on external and network volumes** | exact name `.DS_Store`, regular file, on a volume the user opened as the scan root | none on mounted volumes | **cannot be soft-deleted**: the holding folder is on the home volume and a move across volumes is refused (`softdelete.rs` maps `EXDEV` to an error). Needs a decision: a permanent delete with its own review, or a copy-then-remove move (the files are tiny). Deferred; open question Q2 |
+| T13 | ~~`.DS_Store` on external and network volumes~~ | **out of scope (owner): only the boot volume is handled.** Other volumes, and the cross-volume soft-delete problem (`softdelete.rs` maps `EXDEV` to an error), are not worked on | | not built |
 | T14 | **Docker build cache** (Kudu) | | | already built (milestone 3) |
 
 Mail attachments (CleanMyMac) are not taken, by the owner's choice.
@@ -189,7 +190,7 @@ default. CleanMyMac limits itself to Downloads, Documents and Desktop-like folde
 - **Where.** The folder the Explorer shows, or the folder given on the command line. Not the
   whole home folder by default and never `Library`. A folder is chosen with a key on the
   Explorer ("find duplicates here"), so the walk is small and the user knows what it covers.
-- **Which files.** Regular files of **1 MiB or more** (below that the count explodes and the
+- **Which files.** Regular files of **5 MiB or more** (`MIN_DUPLICATE_BYTES`; below that the count explodes and the
   gain is nothing), not inside an app bundle, a `.git`, `node_modules`, a photo library or
   another package (`LSTypeIsPackage`-style folder), not protected by `Policy`.
 - **Stages.** Group by exact size; within a group, hash the first 64 KiB; within what still
@@ -203,7 +204,20 @@ default. CleanMyMac limits itself to Downloads, Documents and Desktop-like folde
   (`Scanner::space_of_set`). No other tool says this, and it is the number that matters.
 - **A group always keeps one.** The session refuses a mark that would leave a group with
   nothing, whatever key or click made it (a rule in `session/marks.rs`, with a test). The
-  kept copy is the oldest by default, and the user can change which.
+  kept copy is the **oldest** by default (`KEEP_DEFAULT`), and the user can change which.
+- **Tunables in one place.** The module starts with a block the owner can edit later:
+
+  ```rust
+  // Tunables for the duplicate finder. Change them here only.
+  /// Files smaller than this are never looked at: below it the groups are many and the gain small.
+  pub const MIN_DUPLICATE_BYTES: u64 = 5 * 1024 * 1024;
+  /// Which copy of a group stays unmarked when the group is first shown.
+  pub const KEEP_DEFAULT: Keep = Keep::Oldest; // Oldest | Newest
+  /// Bytes hashed in the cheap second stage before a full hash.
+  pub const HEADER_HASH_BYTES: usize = 64 * 1024;
+  ```
+
+  The tests use these constants, not literal numbers.
 - **Where it shows.** A new page "Duplicates" in the sidebar, built like the Explorer's list
   (same columns, sort cycle, graph keys and filter), rows are groups with the copies beneath.
   A new sidebar entry **shifts the menu digits**: `front/keys.rs` `PAGES` and the
@@ -212,7 +226,7 @@ default. CleanMyMac limits itself to Downloads, Documents and Desktop-like folde
   the only evidence used: two files with the same hash are the same bytes. Names, dates and
   similarity are never evidence ("similar photos" is not part of this).
 
-Open: the minimum size, the BLAKE3 or SHA-256 choice, whether the page can also be opened on the
+Open: the BLAKE3 or SHA-256 choice, whether the page can also be opened on the
 folder of the row selected on Home (the draft says yes), and the cost on a spinning or network
 volume (the walk shows its progress and can be cancelled; it never starts by itself).
 
@@ -247,11 +261,15 @@ On this Mac: 142 apps, 18 with a Sparkle feed, 20 from the App Store, 4 Homebrew
   tab of the Uninstall page, which already has the installed index and each app's id, version
   and owner (`macports`, `brew`, `pkg:<id>`). **Decided: a tab of the Uninstall page**
   (no new digit, the data is the same), titled "Updates".
-- **Crates.** An XML reader for appcasts and an HTTP client are new dependencies. Both are
-  `cargo add`, with their current docs read through Context7 first (`quick-xml` and a small
-  blocking client are candidates, not decisions). An alternative with no HTTP crate is
-  `curl` through `CommandRunner`, as Docker does; it keeps tests on `FakeRunner` and fixtures.
-  The draft prefers `curl` for the same reason (no TLS stack in our binary).
+- **Crates (owner: an HTTP crate, no child process per fetch).** An HTTP client and an XML
+  reader are new dependencies, added with `cargo add` after their current docs are read through
+  Context7 (candidates, not decisions: `ureq` for a small blocking client, `quick-xml` for
+  appcasts; check the TLS backend, the binary size and the `cargo install` build time on
+  Rust 1.95). Fetches run on the background pool, one at a time per host, with a timeout and a
+  size cap on the body, never on the UI thread. Tests cannot use `FakeRunner` for this, so a
+  small `Fetcher` trait (get a URL, return status and bytes) has a real implementation over the
+  crate and a fake that answers from `tests/fixtures/updates/`, as `CommandRunner` does for
+  commands. The `User-Agent` stays the generic `maccleanup`.
 - **Limits (say them in the page).** Sparkle feeds have channels, phased rollouts, critical
   flags and minimum versions that only Sparkle fully understands: the page can show "an update
   may exist" for a feed whose newest item is not for this user. A feed behind login or on a
@@ -287,7 +305,7 @@ whether "likely" rows without the download link are worth showing at all.
   names go through `safe_name`; a backup folder is `kept` and needs `y`).
 - Duplicates: equal size different content (not a group), equal content (a group), a clone pair
   (`cp -c`, APFS only) saves nothing, a hard link saves nothing, a group cannot be emptied,
-  1 MiB threshold, protected and package folders skipped.
+  the size threshold (`MIN_DUPLICATE_BYTES`), protected and package folders skipped.
 - Updater: feeds and lookups come from fixtures through `FakeRunner`; HTTP-only feed "not
   checked"; a beta-channel item ignored; an offline switch makes no call.
 - `session_is_ui_free` stays green.
@@ -307,17 +325,16 @@ whether "likely" rows without the download link are worth showing at all.
 2. **Targets** that need no new idea: T1, T6, T2, T4, T5 (Ollama command last), T8, T9, T10, T7.
 3. **Duplicates** (new page, the digit shift).
 4. **Updater** (the network paragraph and the first run text first).
-5. Deferred, decided later: T3, T12, T13. (T11 is dropped.)
+5. Deferred, decided later: T3, T12. (T11 is dropped, T13 is out of scope.)
 
 Each step is its own commit with its tests, docs and changelog line.
 
 ## Open questions
 
 - **Q1.** ~~Catalog rows bulk-marked?~~ **No** (owner). Markable one by one, `kept`, `y` to confirm.
-- **Q2.** T13 (`.DS_Store` on other volumes): a permanent delete with its own review, or a
-  copy-then-remove move, or drop it.
+- **Q2.** ~~T13~~ **out of scope** (owner): boot volume only.
 - **Q3.** ~~T11~~ **dropped** (owner).
 - **Q4.** ~~Updater placement~~ **a tab of the Uninstall page** (owner), no new menu digit.
-- **Q5.** Updater: `curl` through the runner (draft) or an HTTP crate.
-- **Q6.** Duplicates: the minimum size (draft: 1 MiB) and the default kept copy (draft: oldest).
-- **Q7.** Kudu's rules: in the first catalog version or later (draft: later).
+- **Q5.** ~~Updater transport~~ **an HTTP crate** (owner), no child process per fetch.
+- **Q6.** ~~Duplicates~~ **5 MiB minimum, oldest copy kept** (owner), as named constants.
+- **Q7.** Kudu's rules: in the first catalog version or later (draft: later). Explained to the owner 2026-12-21; waiting for the answer.
