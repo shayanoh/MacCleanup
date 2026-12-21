@@ -37,6 +37,61 @@ pub fn default_roots(home: &Path) -> Vec<PathBuf> {
     ]
 }
 
+/// The places an app's installer receipts add (launch items, helpers, the
+/// shared folders the installer wrote into). The receipt's own `.plist` and
+/// `.bom` are not offered yet: they are root's, behind the system folder rule.
+fn receipt_parts(
+    a: &AppBundle,
+    set: &super::receipts::ReceiptSet,
+    lib: &Path,
+    have: &[AppPart],
+) -> Vec<AppPart> {
+    use super::receipts::{Places, parts_for_app};
+    let mut ids: BTreeSet<String> = std::iter::once(a.id.clone()).collect();
+    let child = format!("{}.", a.id);
+    ids.extend(
+        super::apps::nested_bundles(&a.path)
+            .into_iter()
+            .map(|(id, _)| id)
+            .filter(|id| id.starts_with(&child)),
+    );
+    let places = Places {
+        lib,
+        applications: Path::new("/Applications"),
+        receipts_dir: Path::new("/private/var/db/receipts"),
+    };
+    let Some(found) = parts_for_app(a, &ids, set, places) else {
+        return Vec::new();
+    };
+    let part = |path: PathBuf, label: &str, kept: bool, warn: Option<&str>| AppPart {
+        path,
+        label: label.to_string(),
+        shared_vendor: false,
+        outside_home: true,
+        temp: false,
+        locked: None,
+        kept,
+        warn: warn.map(str::to_string),
+    };
+    let mut out = Vec::new();
+    for p in found.strict {
+        if !have.iter().any(|x| x.path == p) {
+            out.push(part(p, "Installer items", false, None));
+        }
+    }
+    for p in found.other {
+        if !have.iter().any(|x| x.path == p) && p != a.path {
+            out.push(part(
+                p,
+                "Other files this installer put down",
+                true,
+                Some("Put down by this app's installer; other software may use it too"),
+            ));
+        }
+    }
+    out
+}
+
 /// Read the apps, their folders and the leftovers. Slow (it asks Spotlight and
 /// walks `/Applications`): call it on a thread.
 pub fn discover_apps(
@@ -65,6 +120,9 @@ pub fn discover_apps(
         .filter(|a| !is_apple_id(&a.id) || a.path.starts_with("/Applications"))
         .collect();
     let total = listed.len();
+    // Installer receipts, read once for every app (`pkgutil`, a few calls).
+    work.begin("reading installer receipts (pkgutil)", 0);
+    let receipts = super::receipts::read_receipts(runner, None);
     // The per-user temporary folders, read once for every app (one `lsof`).
     // SAFETY: getuid has no preconditions.
     let temp = super::tempfiles::discover_temp(temp_roots, runner, unsafe { libc::getuid() });
@@ -74,6 +132,9 @@ pub fn discover_apps(
         .map(|(i, a)| {
             work.stage(i, total, &format!("finding the folders of {}", a.name));
             let mut parts = parts_of(a, &index.apps, home, lib);
+            if !is_apple_id(&a.id) {
+                parts.extend(receipt_parts(a, &receipts, lib, &parts));
+            }
             if !is_apple_id(&a.id) && super::apps::plain_component(&a.id) {
                 for p in super::appfiles::temp_parts(&a.id, &temp) {
                     if !parts.iter().any(|x| x.path == p.path) {
@@ -102,7 +163,67 @@ pub fn discover_apps(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog::command::SystemRunner;
+    use crate::catalog::command::{FakeRunner, SystemRunner};
+
+    fn info_plist(id: &str, volume: &Path, loc: &str) -> String {
+        format!(
+            r#"<?xml version="1.0"?><plist version="1.0"><dict><key>install-location</key><string>{loc}</string><key>install-time</key><integer>1</integer><key>pkg-version</key><string>1</string><key>pkgid</key><string>{id}</string><key>volume</key><string>{}</string></dict></plist>"#,
+            volume.display()
+        )
+    }
+
+    #[test]
+    fn an_apps_receipt_adds_its_launch_items_and_a_kept_shared_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        let (home, lib, apps) = (
+            root.join("home"),
+            root.join("Library"),
+            root.join("Applications"),
+        );
+        std::fs::create_dir_all(home.join("Library")).unwrap();
+        let contents = apps.join("Kratos.app/Contents");
+        std::fs::create_dir_all(contents.join("MacOS")).unwrap();
+        std::fs::write(contents.join("Info.plist"), r#"<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.foo.kratos</string><key>CFBundleName</key><string>Kratos</string><key>CFBundleExecutable</key><string>Kratos</string></dict></plist>"#).unwrap();
+        for f in [
+            "LaunchDaemons/com.foo.kratos-helper.plist",
+            "Application Support/KratosCo/x",
+        ] {
+            std::fs::create_dir_all(lib.join(f).parent().unwrap()).unwrap();
+            std::fs::write(lib.join(f), b"x").unwrap();
+        }
+        let list = r#"<?xml version="1.0"?><plist version="1.0"><array><string>com.foo.kratos.pkg</string></array></plist>"#;
+        let runner = FakeRunner::new(&[]).answering(&[
+            ("--pkgs-plist", list),
+            ("--pkg-info-plist com.foo.kratos.pkg", &info_plist("com.foo.kratos.pkg", &root, "")),
+            ("--files com.foo.kratos.pkg", "Applications/Kratos.app\nLibrary/LaunchDaemons/com.foo.kratos-helper.plist\nLibrary/Application Support/KratosCo/x\n"),
+        ]);
+        let input = discover_apps(
+            &home,
+            &lib,
+            &[apps],
+            &Managers::system(),
+            &[],
+            &runner,
+            &Work::new(),
+        );
+        let g = input
+            .installed
+            .iter()
+            .find(|g| g.app.id == "com.foo.kratos")
+            .unwrap();
+        let by = |l: &str| g.parts.iter().find(|p| p.label == l);
+        let item = by("Installer items").expect("launch item");
+        assert!(
+            item.path.ends_with("com.foo.kratos-helper.plist") && item.outside_home && !item.kept
+        );
+        let other = by("Other files this installer put down").expect("shared folder");
+        assert!(
+            other.path.ends_with("Application Support/KratosCo")
+                && other.kept
+                && other.warn.is_some()
+        );
+    }
 
     /// Read-only report on this machine: `cargo test real_machine_report --
     /// --ignored --nocapture`. Prints what the Uninstall and Leftovers pages

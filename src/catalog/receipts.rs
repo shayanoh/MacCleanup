@@ -158,7 +158,67 @@ pub fn read_receipts(runner: &dyn CommandRunner, only: Option<&[String]>) -> Rec
     }
 }
 
+/// Where the receipt rules look (the real places, or a sandbox in tests).
+#[derive(Clone, Copy)]
+pub struct Places<'a> {
+    /// `/Library`
+    pub lib: &'a Path,
+    /// `/Applications`
+    pub applications: &'a Path,
+    /// `/private/var/db/receipts`
+    pub receipts_dir: &'a Path,
+}
+
+impl Places<'static> {
+    pub fn system() -> Places<'static> {
+        Places {
+            lib: Path::new("/Library"),
+            applications: Path::new("/Applications"),
+            receipts_dir: Path::new("/private/var/db/receipts"),
+        }
+    }
+}
+
+/// Folders below `/Library` whose direct children an installer may own.
+const OTHER_LIB_DIRS: &[&str] = &[
+    "Application Support",
+    "Preferences",
+    "PreferencePanes",
+    "Internet Plug-Ins",
+    "Caches",
+    "Frameworks",
+    "Java/JavaVirtualMachines",
+];
+
+/// What an app's receipts add. Every path exists and came out of a fixed rule.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReceiptParts {
+    /// Launch items and helper tools named by the app's id: the same
+    /// confidence as the id rules.
+    pub strict: Vec<PathBuf>,
+    /// Top-level entries the installer put in shared places: listed but kept
+    /// out of bulk marks, with a warning.
+    pub other: Vec<PathBuf>,
+    /// The receipt's own `.plist` and `.bom`.
+    pub receipt_files: Vec<PathBuf>,
+    /// Entries left out because another package lists them too.
+    pub shared: usize,
+}
+
+/// Does `name` start with `id` and then end, or continue after `.` or `-`?
+fn at_id_boundary(name: &str, id: &str) -> bool {
+    name.len() >= id.len()
+        && name.is_char_boundary(id.len())
+        && name[..id.len()].eq_ignore_ascii_case(id)
+        && matches!(name[id.len()..].chars().next(), None | Some('.' | '-'))
+}
+
 impl Receipt {
+    fn belongs_to(&self, app_path: &Path, ids: &std::collections::BTreeSet<String>) -> bool {
+        ids.iter().any(|i| i.eq_ignore_ascii_case(&self.id))
+            || self.app_bundles().iter().any(|b| b == app_path)
+    }
+
     /// Every file as an absolute path.
     pub fn absolute_files(&self) -> Vec<PathBuf> {
         self.files
@@ -194,6 +254,89 @@ impl Receipt {
     pub fn is_apple(&self) -> bool {
         super::apppolicy::is_apple_id(&self.id)
     }
+}
+
+/// What the receipts of `app` add: launch items and helper tools at an id
+/// boundary, the shared places the installer wrote into, and the receipt
+/// itself. A receipt belongs to the app when it lists the app's bundle at the
+/// path found, or has the same id as the app (or a helper in it).
+/// `others` are the receipts that do not belong to it; `complete` says the
+/// whole list was read (without that nothing is called "not shared").
+pub fn parts_for_app(
+    app: &super::apps::AppBundle,
+    ids: &std::collections::BTreeSet<String>,
+    set: &ReceiptSet,
+    places: Places<'_>,
+) -> Option<ReceiptParts> {
+    let own: Vec<&Receipt> = set
+        .receipts
+        .iter()
+        .filter(|r| !r.is_apple() && r.belongs_to(&app.path, ids))
+        .collect();
+    if own.is_empty() {
+        return None;
+    }
+    let others: Vec<&Receipt> = set
+        .receipts
+        .iter()
+        .filter(|r| !own.iter().any(|o| o.id == r.id))
+        .collect();
+    let other_files: Vec<PathBuf> = others.iter().flat_map(|r| r.absolute_files()).collect();
+    let mut parts = ReceiptParts::default();
+    let push = |v: &mut Vec<PathBuf>, p: PathBuf| {
+        if std::fs::symlink_metadata(&p).is_ok() && !v.contains(&p) {
+            v.push(p);
+        }
+    };
+    for r in &own {
+        for file in r.absolute_files() {
+            // Launch items and helpers directly inside their folders.
+            for dir in ["LaunchAgents", "LaunchDaemons", "PrivilegedHelperTools"] {
+                let Ok(rest) = file.strip_prefix(places.lib.join(dir)) else {
+                    continue;
+                };
+                let mut comps = rest.components();
+                let (Some(Component::Normal(name)), None) = (comps.next(), comps.next()) else {
+                    continue;
+                };
+                let name = name.to_string_lossy();
+                let name = name.strip_suffix(".plist").unwrap_or(&name);
+                if ids.iter().any(|i| at_id_boundary(name, i)) {
+                    push(&mut parts.strict, file.clone());
+                }
+            }
+            // The first level under a shared folder.
+            let roots = std::iter::once(places.applications.to_path_buf())
+                .chain(OTHER_LIB_DIRS.iter().map(|d| places.lib.join(d)));
+            for root in roots {
+                let Ok(rest) = file.strip_prefix(&root) else {
+                    continue;
+                };
+                let Some(Component::Normal(first)) = rest.components().next() else {
+                    continue;
+                };
+                let entry = root.join(first);
+                if app.path == entry || app.path.starts_with(&entry) || entry.starts_with(&app.path)
+                {
+                    continue; // the app itself is its own row
+                }
+                if !set.ok || other_files.iter().any(|f| f.starts_with(&entry)) {
+                    parts.shared += 1;
+                    continue;
+                }
+                push(&mut parts.other, entry);
+            }
+        }
+        for ext in ["plist", "bom"] {
+            push(
+                &mut parts.receipt_files,
+                places.receipts_dir.join(format!("{}.{ext}", r.id)),
+            );
+        }
+    }
+    parts.strict.sort();
+    parts.other.sort();
+    Some(parts)
 }
 
 #[cfg(test)]
@@ -385,6 +528,290 @@ mod tests {
             None,
         );
         assert!(!junk.ok && junk.receipts.is_empty());
+    }
+
+    struct Box_ {
+        _d: tempfile::TempDir,
+        lib: PathBuf,
+        apps: PathBuf,
+        rec: PathBuf,
+    }
+
+    fn sandbox() -> Box_ {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        let (lib, apps, rec) = (
+            root.join("Library"),
+            root.join("Applications"),
+            root.join("receipts"),
+        );
+        for p in [&lib, &apps, &rec] {
+            std::fs::create_dir_all(p).unwrap();
+        }
+        Box_ {
+            _d: d,
+            lib,
+            apps,
+            rec,
+        }
+    }
+
+    impl Box_ {
+        fn places(&self) -> Places<'_> {
+            Places {
+                lib: &self.lib,
+                applications: &self.apps,
+                receipts_dir: &self.rec,
+            }
+        }
+        fn touch(&self, p: &Path) {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b"x").unwrap();
+        }
+        /// A receipt rooted at the sandbox, listing these paths relative to it.
+        fn receipt(&self, id: &str, files: &[&str]) -> Receipt {
+            let root = self.lib.parent().unwrap().to_path_buf();
+            Receipt {
+                id: id.into(),
+                install_location: root,
+                installed: 0,
+                version: String::new(),
+                volume: PathBuf::from("/"),
+                files: files.iter().map(PathBuf::from).collect(),
+                dropped: 0,
+            }
+        }
+    }
+
+    fn app_at(path: &Path, id: &str) -> crate::catalog::apps::AppBundle {
+        crate::catalog::apps::AppBundle {
+            path: path.to_path_buf(),
+            id: id.into(),
+            name: "Kratos".into(),
+            version: String::new(),
+            executable: path.join("Contents/MacOS/Kratos"),
+            owner: "u".into(),
+            last_used: 0,
+        }
+    }
+
+    fn ids(v: &[&str]) -> std::collections::BTreeSet<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn set(r: Vec<Receipt>, ok: bool) -> ReceiptSet {
+        ReceiptSet { receipts: r, ok }
+    }
+
+    #[test]
+    fn strict_part_found_at_id_boundary() {
+        let b = sandbox();
+        let app = app_at(&b.apps.join("Kratos.app"), "com.foo.kratos");
+        for f in [
+            "Library/LaunchAgents/com.foo.kratos.agent.plist",
+            "Library/LaunchDaemons/com.foo.kratos-helper.plist",
+            "Library/LaunchDaemons/com.foo.kratos.plist",
+            "Library/PrivilegedHelperTools/com.foo.kratos.helper",
+            "Library/LaunchAgents/com.foo.kratosx.plist",
+            "Library/LaunchAgents/com.foo.krato.plist",
+        ] {
+            b.touch(&b.lib.parent().unwrap().join(f));
+        }
+        let r = b.receipt(
+            "com.foo.kratos.pkg",
+            &[
+                "Library/LaunchAgents/com.foo.kratos.agent.plist",
+                "Library/LaunchDaemons/com.foo.kratos-helper.plist",
+                "Library/LaunchDaemons/com.foo.kratos.plist",
+                "Library/PrivilegedHelperTools/com.foo.kratos.helper",
+                "Library/LaunchAgents/com.foo.kratosx.plist",
+                "Library/LaunchAgents/com.foo.krato.plist",
+            ],
+        );
+        let p = parts_for_app(
+            &app,
+            &ids(&["com.foo.kratos", "com.foo.kratos.pkg"]),
+            &set(vec![r], true),
+            b.places(),
+        )
+        .unwrap();
+        let mut names: Vec<String> = p
+            .strict
+            .iter()
+            .map(|x| x.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "com.foo.kratos-helper.plist",
+                "com.foo.kratos.agent.plist",
+                "com.foo.kratos.helper",
+                "com.foo.kratos.plist",
+            ],
+            "id_x_not_found: kratosx and krato are not ours"
+        );
+    }
+
+    #[test]
+    fn a_receipt_of_another_app_gives_nothing() {
+        let b = sandbox();
+        let app = app_at(&b.apps.join("Kratos.app"), "com.foo.kratos");
+        let r = b.receipt(
+            "com.other.pkg",
+            &["Library/LaunchAgents/com.foo.kratos.agent.plist"],
+        );
+        assert!(
+            parts_for_app(
+                &app,
+                &ids(&["com.foo.kratos"]),
+                &set(vec![r], true),
+                b.places()
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn belongs_by_listing_the_bundle_at_the_path_found() {
+        let b = sandbox();
+        let bundle = b.apps.join("Kratos.app");
+        b.touch(&bundle.join("Contents/Info.plist"));
+        let app = app_at(&bundle, "com.foo.kratos");
+        let r = b.receipt(
+            "com.vendor.installer",
+            &[
+                "Applications/Kratos.app",
+                "Applications/Kratos.app/Contents/Info.plist",
+            ],
+        );
+        assert!(
+            parts_for_app(
+                &app,
+                &ids(&["com.foo.kratos"]),
+                &set(vec![r], true),
+                b.places()
+            )
+            .is_some()
+        );
+        // The same name somewhere else is another app.
+        let elsewhere = app_at(
+            &b.lib.parent().unwrap().join("Other/Kratos.app"),
+            "com.foo.kratos2",
+        );
+        let r2 = b.receipt("com.vendor.installer", &["Applications/Kratos.app"]);
+        assert!(
+            parts_for_app(
+                &elsewhere,
+                &ids(&["com.foo.kratos2"]),
+                &set(vec![r2], true),
+                b.places()
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn other_part_is_listed_and_a_shared_one_is_skipped_and_counted() {
+        let b = sandbox();
+        let app = app_at(&b.apps.join("Kratos.app"), "com.foo.kratos");
+        let root = b.lib.parent().unwrap().to_path_buf();
+        b.touch(&b.lib.join("Application Support/Kratos/data"));
+        b.touch(&b.lib.join("Application Support/Vendor/x"));
+        b.touch(&b.lib.join("Fonts/f.ttf"));
+        b.touch(&b.lib.join("Frameworks/Shared.framework/x"));
+        let mine = b.receipt(
+            "com.foo.kratos",
+            &[
+                "Library/Application Support/Kratos/data",
+                "Library/Application Support/Vendor/x",
+                "Library/Fonts/f.ttf",
+                "Library/Frameworks/Shared.framework/x",
+            ],
+        );
+        let theirs = b.receipt(
+            "com.vendor.other",
+            &["Library/Application Support/Vendor/x"],
+        );
+        let sh = b.receipt("com.vendor.fw", &["Library/Frameworks/Shared.framework/x"]);
+        let p = parts_for_app(
+            &app,
+            &ids(&["com.foo.kratos"]),
+            &set(vec![mine, theirs, sh], true),
+            b.places(),
+        )
+        .unwrap();
+        assert_eq!(
+            p.other,
+            [b.lib.join("Application Support/Kratos")],
+            "fonts are not offered; vendor and framework are shared"
+        );
+        assert_eq!(p.shared, 2);
+        let _ = root;
+    }
+
+    #[test]
+    fn an_incomplete_list_offers_no_other_part() {
+        let b = sandbox();
+        let app = app_at(&b.apps.join("Kratos.app"), "com.foo.kratos");
+        b.touch(&b.lib.join("Application Support/Kratos/data"));
+        let mine = b.receipt(
+            "com.foo.kratos",
+            &["Library/Application Support/Kratos/data"],
+        );
+        let p = parts_for_app(
+            &app,
+            &ids(&["com.foo.kratos"]),
+            &set(vec![mine], false),
+            b.places(),
+        )
+        .unwrap();
+        assert!(p.other.is_empty());
+        assert_eq!(p.shared, 1);
+    }
+
+    #[test]
+    fn receipt_files_join_as_last_part_and_only_when_they_exist() {
+        let b = sandbox();
+        let app = app_at(&b.apps.join("Kratos.app"), "com.foo.kratos");
+        b.touch(&b.rec.join("com.foo.kratos.plist"));
+        let mine = b.receipt("com.foo.kratos", &[]);
+        let p = parts_for_app(
+            &app,
+            &ids(&["com.foo.kratos"]),
+            &set(vec![mine], true),
+            b.places(),
+        )
+        .unwrap();
+        assert_eq!(
+            p.receipt_files,
+            [b.rec.join("com.foo.kratos.plist")],
+            "no .bom on disk, none offered"
+        );
+    }
+
+    #[test]
+    fn hostile_receipt_paths_only_ever_give_existing_fixed_rule_paths() {
+        let b = sandbox();
+        let app = app_at(&b.apps.join("Kratos.app"), "com.foo.kratos");
+        // Entries that were cleaned (no `..`, no absolute) can only land under the receipt's
+        // own install location; none of these lies in a rule folder.
+        let mine = b.receipt(
+            "com.foo.kratos",
+            &[
+                "etc/passwd",
+                "System/Library/x",
+                "Library/Preferences/../../etc",
+            ],
+        );
+        let p = parts_for_app(
+            &app,
+            &ids(&["com.foo.kratos"]),
+            &set(vec![mine], true),
+            b.places(),
+        )
+        .unwrap();
+        assert!(p.strict.is_empty() && p.other.is_empty(), "{p:?}");
     }
 
     #[test]
