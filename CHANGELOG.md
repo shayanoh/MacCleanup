@@ -4,6 +4,10 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+### Added
+
+- Uninstall finds more of an app's files: crash and diagnostic reports (`~/Library/Logs/DiagnosticReports`, `/Library/Logs/DiagnosticReports`, `CrashReporter`), recent-documents lists, background-download and autosave folders, and the per-app folders of crash-reporting SDKs. Only exact ids and exact program names count.
+
 ### Changed
 
 - Restoring something that needed your password to remove (a launch daemon, a root-owned app) now asks for the password again and puts it back owned by its old owner, instead of failing with a permission error. A cancelled prompt shows the exact `sudo` commands.

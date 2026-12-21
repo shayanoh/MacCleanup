@@ -112,6 +112,107 @@ fn starting_with(dir: &Path, prefix: &str) -> Vec<PathBuf> {
     v
 }
 
+/// Shortest program name or id used to match by name (the `s-s-h` case).
+pub const MIN_NAME: usize = 5;
+
+/// Entries of `dir` as (name, path), sorted; empty when it cannot be read.
+fn entries(dir: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut v: Vec<(String, PathBuf)> = rd
+        .flatten()
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+        .collect();
+    v.sort();
+    v
+}
+
+/// `2026-12-16...`: a date where a crash report puts it after the program name.
+fn starts_with_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 10
+        && b[..10].iter().enumerate().all(|(i, c)| match i {
+            4 | 7 => *c == b'-',
+            _ => c.is_ascii_digit(),
+        })
+}
+
+fn is_uuid(s: &str) -> bool {
+    s.len() == 36
+        && s.bytes().enumerate().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => c == b'-',
+            _ => c.is_ascii_hexdigit(),
+        })
+}
+
+/// Locations named only by the exact id or by the exact name of the program
+/// (diagnostic and crash reports, recent documents, autosave, SDK folders).
+/// Each rule is an equality or a fixed shape; nothing is a substring match.
+fn exact_name_parts(id: &str, exes: &[String], home: &Path, lib: &Path, out: &mut Vec<AppPart>) {
+    let hl = home.join("Library");
+    for (base, outside) in [(&hl, false), (&lib.to_path_buf(), true)] {
+        for sub in ["Logs/DiagnosticReports", "Logs/DiagnosticReports/Retired"] {
+            for (name, path) in entries(&base.join(sub)) {
+                let mine = exes.iter().any(|x| {
+                    name.strip_prefix(x.as_str())
+                        .and_then(|r| r.strip_prefix('_'))
+                        .is_some_and(starts_with_date)
+                });
+                if mine {
+                    push_if_exists(out, path, "Diagnostic reports", outside);
+                }
+            }
+        }
+        for (name, path) in entries(&base.join("Application Support/CrashReporter")) {
+            let mine = exes.iter().any(|x| {
+                name.strip_prefix(x.as_str())
+                    .and_then(|r| r.strip_prefix('_'))
+                    .and_then(|r| r.strip_suffix(".plist"))
+                    .is_some_and(is_uuid)
+            });
+            if mine {
+                push_if_exists(out, path, "Crash reporter", outside);
+            }
+        }
+    }
+    // The recent-documents lists are named by the lowercased id.
+    let lower = id.to_lowercase();
+    let recent = hl.join(
+        "Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments",
+    );
+    for (name, path) in entries(&recent) {
+        if name == format!("{lower}.sfl2") || name == format!("{lower}.sfl3") {
+            push_if_exists(out, path, "Recent documents", false);
+        }
+    }
+    let exact = [
+        (
+            hl.join("Caches/com.apple.nsurlsessiond/Downloads").join(id),
+            "Downloads",
+        ),
+        (
+            hl.join("Application Support/Autosave Information").join(id),
+            "Autosave",
+        ),
+        (hl.join("Autosave Information").join(id), "Autosave"),
+        (
+            hl.join("Caches/com.plausiblelabs.crashreporter.data")
+                .join(id),
+            "SDK data",
+        ),
+        (hl.join("Caches/com.crashlytics.data").join(id), "SDK data"),
+        (hl.join("Caches").join(format!("{id}.ShipIt")), "ShipIt"),
+        (
+            hl.join("SyncedPreferences").join(format!("{id}.plist")),
+            "Synced preferences",
+        ),
+    ];
+    for (path, label) in exact {
+        push_if_exists(out, path, label, false);
+    }
+}
+
 /// Everything that belongs to `app`: its bundle, wrapper bundles, the
 /// per-app folders in `~/Library` and `/Library` (`lib`), a launcher
 /// script's payload, and the vendor folder.
@@ -223,6 +324,23 @@ pub fn parts_of(app: &AppBundle, siblings: &[AppBundle], home: &Path, lib: &Path
             push_if_exists(&mut out, p, dir, true);
         }
     }
+    // Program names: the app's own and its helpers' (shortcut: one more walk
+    // of the bundle per app; reuse the index's walk if discovery gets slow).
+    let mut exes: Vec<String> = app
+        .executable
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .into_iter()
+        .chain(
+            super::apps::nested_bundles(&app.path)
+                .into_iter()
+                .map(|(_, exe)| exe),
+        )
+        .filter(|x| x.chars().count() >= MIN_NAME && super::apps::plain_component(x))
+        .collect();
+    exes.sort();
+    exes.dedup();
+    exact_name_parts(id, &exes, home, lib, &mut out);
     // The vendor folder (`Application Support/Autodesk`).
     let vendor = vendor_of(id);
     if !BIG_VENDORS.contains(&vendor.as_str())
@@ -291,6 +409,226 @@ mod tests {
             .iter()
             .map(|p| p.path.file_name().unwrap().to_string_lossy().into_owned())
             .collect()
+    }
+
+    fn files(parts: &[AppPart]) -> Vec<String> {
+        let mut v = labels(parts);
+        v.sort();
+        v
+    }
+
+    fn all(e: &Env, a: &AppBundle) -> Vec<AppPart> {
+        parts_of(a, std::slice::from_ref(a), &e.home, &e.lib)
+    }
+
+    fn touch(p: &Path) {
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, b"x").unwrap();
+    }
+
+    fn kratos(e: &Env) -> AppBundle {
+        let a = app(
+            &e.home.join("Applications/Kratos.app"),
+            "com.foo.kratos",
+            "Kratos",
+        );
+        mk(&a.path);
+        a
+    }
+
+    #[test]
+    fn diagnostic_report_starts_with_exe_then_date() {
+        let e = env();
+        let a = kratos(&e);
+        let hd = e.home.join("Library/Logs/DiagnosticReports");
+        let ld = e.lib.join("Logs/DiagnosticReports");
+        for f in [
+            "Kratos_2026-12-16-203839_Mac.diag",
+            "Kratos_2026-12-16-203839_Mac.ips",
+            "Retired/Kratos_2026-01-02-000000_Mac.ips",
+        ] {
+            touch(&hd.join(f));
+        }
+        touch(&ld.join("Kratos_2026-12-16-203839_Mac.crash"));
+        // Not ours: another program that only contains or starts like it.
+        for f in [
+            "Kratos2_2026-12-16-203839_Mac.diag",
+            "Kratos_notadate_Mac.diag",
+            "xKratos_2026-12-16-203839_Mac.diag",
+            "Kratos.diag",
+        ] {
+            touch(&hd.join(f));
+        }
+        let parts = all(&e, &a);
+        let reports: Vec<&AppPart> = parts
+            .iter()
+            .filter(|p| p.label == "Diagnostic reports")
+            .collect();
+        assert_eq!(reports.len(), 4, "{reports:?}");
+        assert_eq!(
+            reports.iter().filter(|p| p.outside_home).count(),
+            1,
+            "the /Library one"
+        );
+    }
+
+    #[test]
+    fn crash_reporter_plist_exe_underscore_uuid() {
+        let e = env();
+        let a = kratos(&e);
+        let uuid = "FA4B16EA-1111-2222-3333-444455556666";
+        let home_dir = e.home.join("Library/Application Support/CrashReporter");
+        touch(&home_dir.join(format!("Kratos_{uuid}.plist")));
+        touch(&e.lib.join(format!(
+            "Application Support/CrashReporter/Kratos_{uuid}.plist"
+        )));
+        for bad in [
+            "Kratos_notauuid.plist",
+            "Kratos_FA4B16EA-1111-2222-3333-44445555666.plist",
+            "Other_FA4B16EA-1111-2222-3333-444455556666.plist",
+        ] {
+            touch(&home_dir.join(bad));
+        }
+        let parts = all(&e, &a);
+        let got: Vec<&AppPart> = parts
+            .iter()
+            .filter(|p| p.label == "Crash reporter")
+            .collect();
+        assert_eq!(got.len(), 2, "{got:?}");
+    }
+
+    #[test]
+    fn recent_documents_sfl_lowercased_id_sfl2_and_sfl3() {
+        let e = env();
+        let a = app(
+            &e.home.join("Applications/Kratos.app"),
+            "com.Foo.Kratos",
+            "Kratos",
+        );
+        mk(&a.path);
+        let d = e.home.join("Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments");
+        touch(&d.join("com.foo.kratos.sfl2"));
+        touch(&d.join("com.foo.kratos.sfl3"));
+        touch(&d.join("com.foo.kratos2.sfl3"));
+        touch(&d.join("com.foo.kratos.sfl4"));
+        let parts = all(&e, &a);
+        let got = files(
+            &parts
+                .iter()
+                .filter(|p| p.label == "Recent documents")
+                .cloned()
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(got, ["com.foo.kratos.sfl2", "com.foo.kratos.sfl3"]);
+    }
+
+    #[test]
+    fn a_case_only_difference_gives_one_part_not_two() {
+        let e = env();
+        let a = app(
+            &e.home.join("Applications/Kratos.app"),
+            "com.Foo.Kratos",
+            "Kratos",
+        );
+        mk(&a.path);
+        let d = e.home.join("Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments");
+        touch(&d.join("com.foo.kratos.sfl3"));
+        let parts = all(&e, &a);
+        assert_eq!(
+            parts
+                .iter()
+                .filter(|p| p.label == "Recent documents")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn nsurlsessiond_downloads_exact_id() {
+        let e = env();
+        let a = kratos(&e);
+        let d = e
+            .home
+            .join("Library/Caches/com.apple.nsurlsessiond/Downloads");
+        mk(&d.join("com.foo.kratos"));
+        mk(&d.join("com.foo.kratos2"));
+        let parts = all(&e, &a);
+        let got: Vec<&AppPart> = parts.iter().filter(|p| p.label == "Downloads").collect();
+        assert_eq!(got.len(), 1);
+        assert!(got[0].path.ends_with("Downloads/com.foo.kratos"));
+    }
+
+    #[test]
+    fn autosave_information_exact_id_both_places() {
+        let e = env();
+        let a = kratos(&e);
+        mk(&e
+            .home
+            .join("Library/Application Support/Autosave Information/com.foo.kratos"));
+        mk(&e.home.join("Library/Autosave Information/com.foo.kratos"));
+        mk(&e.home.join("Library/Autosave Information/com.foo.kratosx"));
+        let parts = all(&e, &a);
+        assert_eq!(parts.iter().filter(|p| p.label == "Autosave").count(), 2);
+    }
+
+    #[test]
+    fn sdk_per_id_subfolder_only() {
+        let e = env();
+        let a = kratos(&e);
+        let c = e.home.join("Library/Caches");
+        mk(&c.join("com.plausiblelabs.crashreporter.data/com.foo.kratos"));
+        mk(&c.join("com.plausiblelabs.crashreporter.data/other.id"));
+        mk(&c.join("com.crashlytics.data/com.foo.kratos"));
+        let parts = all(&e, &a);
+        let got: Vec<&AppPart> = parts.iter().filter(|p| p.label == "SDK data").collect();
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(
+            parts
+                .iter()
+                .all(|p| p.path != c.join("com.crashlytics.data")),
+            "never the shared SDK folder itself"
+        );
+    }
+
+    #[test]
+    fn shipit_and_synced_preferences_exact() {
+        let e = env();
+        let a = kratos(&e);
+        mk(&e.home.join("Library/Caches/com.foo.kratos.ShipIt"));
+        mk(&e.home.join("Library/Caches/com.foo.kratos.ShipItx"));
+        touch(
+            &e.home
+                .join("Library/SyncedPreferences/com.foo.kratos.plist"),
+        );
+        touch(
+            &e.home
+                .join("Library/SyncedPreferences/com.foo.kratosx.plist"),
+        );
+        let parts = all(&e, &a);
+        assert_eq!(parts.iter().filter(|p| p.label == "ShipIt").count(), 1);
+        assert_eq!(
+            parts
+                .iter()
+                .filter(|p| p.label == "Synced preferences")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_short_program_name_matches_no_reports() {
+        let e = env();
+        let a = app(
+            &e.home.join("Applications/Dash.app"),
+            "com.foo.dash",
+            "Dash",
+        );
+        mk(&a.path);
+        touch(
+            &e.home
+                .join("Library/Logs/DiagnosticReports/Dash_2026-12-16-203839_Mac.diag"),
+        );
+        assert!(all(&e, &a).iter().all(|p| p.label != "Diagnostic reports"));
     }
 
     #[test]

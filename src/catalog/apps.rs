@@ -153,6 +153,12 @@ pub fn read_bundle(path: &Path) -> Option<AppBundle> {
 /// Ids of bundles nested inside an app (`.app`, `.xpc`, `.appex`), a few
 /// levels deep under `Contents`. Symlinks are not followed.
 fn nested_ids(app: &Path, out: &mut BTreeSet<String>) {
+    out.extend(nested_bundles(app).into_iter().map(|(id, _)| id));
+}
+
+/// The id and executable name of every bundle nested inside an app.
+pub fn nested_bundles(app: &Path) -> Vec<(String, String)> {
+    let mut out = Vec::new();
     let mut stack = vec![(app.join("Contents"), 0usize)];
     while let Some((dir, depth)) = stack.pop() {
         let Ok(entries) = fs::read_dir(&dir) else {
@@ -171,13 +177,15 @@ fn nested_ids(app: &Path, out: &mut BTreeSet<String>) {
                 && let Some(info) = read_plist(&p)
                 && let Some(id) = plist_string(&info, "CFBundleIdentifier")
             {
-                out.insert(id);
+                let exe = plist_string(&info, "CFBundleExecutable").unwrap_or_default();
+                out.push((id, exe));
             }
             if depth < 12 {
                 stack.push((p, depth + 1));
             }
         }
     }
+    out
 }
 
 /// Apps under `root`, descending into plain subfolders (`Utilities`,
