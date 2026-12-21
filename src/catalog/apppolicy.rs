@@ -75,7 +75,13 @@ pub fn is_apple_path(path: &Path) -> bool {
         return true;
     };
     if SYSTEM_ROOTS.contains(&first.as_str()) {
-        return true;
+        // `/usr/local` is where installers put their own files: what is
+        // inside it is judged by the receipt rules, not called the system's.
+        let inside_usr_local =
+            first == "usr" && names.get(1).is_some_and(|n| n == "local") && names.len() > 2;
+        if !inside_usr_local {
+            return true;
+        }
     }
     if first == "Library" && names.get(1).is_some_and(|n| n.starts_with("Apple")) {
         return true;
@@ -117,6 +123,27 @@ pub fn app_location(path: &Path) -> Option<Safety> {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn usr_local_is_not_system_but_the_rest_of_usr_is() {
+        assert!(!is_apple_path(Path::new("/usr/local/mysql-8.0")));
+        assert!(!is_apple_path(Path::new("/usr/local/bin/mytool")));
+        assert!(is_apple_path(Path::new("/usr/bin/ls")));
+        assert!(is_apple_path(Path::new("/usr/lib/x")));
+        assert!(
+            is_apple_path(Path::new("/usr/localx/y")),
+            "a lookalike folder"
+        );
+        assert!(is_apple_path(Path::new("/usr")));
+        assert!(
+            is_apple_path(Path::new("/usr/local")),
+            "the folder itself stays system"
+        );
+        assert!(
+            is_apple_path(Path::new("/usr/local/Safari.app")),
+            "Apple names still count"
+        );
+    }
 
     #[test]
     fn app_in_applications_is_caution() {

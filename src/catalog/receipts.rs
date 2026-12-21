@@ -298,6 +298,83 @@ pub fn orphaned<'a>(
         .collect()
 }
 
+/// Standard folders of `/usr/local`: never offered themselves, only what is
+/// directly inside them.
+const USR_STD: &[&str] = &[
+    "bin", "sbin", "etc", "lib", "include", "share", "opt", "var",
+];
+
+/// Homebrew's own places under `/usr/local`: never offered.
+const USR_BREW: &[&str] = &["Cellar", "Caskroom", "Homebrew", "Frameworks"];
+
+/// What an installer put in `/usr/local`, from its receipt: a file or link
+/// directly inside a standard folder, or a real folder directly inside one or
+/// directly under `/usr/local` (`mysql-8.0`, `share/doc`). Never the standard
+/// folders, Homebrew's places, a link into them, a formula's name from
+/// `Cellar`, or anything another receipt lists. Every path exists.
+pub fn usr_local_parts(r: &Receipt, others: &[&Receipt], usr_local: &Path) -> Vec<PathBuf> {
+    let formulas: Vec<std::ffi::OsString> = std::fs::read_dir(usr_local.join("Cellar"))
+        .map(|rd| rd.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default();
+    let other_files: Vec<PathBuf> = others.iter().flat_map(|o| o.absolute_files()).collect();
+    let mut out: Vec<PathBuf> = Vec::new();
+    for file in r.absolute_files() {
+        let Ok(rest) = file.strip_prefix(usr_local) else {
+            continue;
+        };
+        let names: Vec<&std::ffi::OsStr> = rest
+            .components()
+            .filter_map(|c| match c {
+                Component::Normal(n) => Some(n),
+                _ => None,
+            })
+            .collect();
+        let Some(first) = names.first().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if USR_BREW.contains(&first) {
+            continue;
+        }
+        let std_dir = USR_STD.contains(&first);
+        let entry = if std_dir {
+            match names.get(1) {
+                Some(n) => usr_local.join(first).join(n),
+                None => continue, // the standard folder itself
+            }
+        } else {
+            usr_local.join(first)
+        };
+        if entry
+            .file_name()
+            .is_some_and(|n| formulas.iter().any(|f| f == n))
+            && std_dir
+        {
+            continue; // a Homebrew formula's link or folder
+        }
+        let Ok(meta) = std::fs::symlink_metadata(&entry) else {
+            continue;
+        };
+        let ok = if meta.file_type().is_symlink() {
+            // Only directly inside a standard folder, and not into Homebrew's places.
+            std_dir
+                && std::fs::read_link(&entry).is_ok_and(|t| {
+                    !t.components().any(|c| {
+                        matches!(c, Component::Normal(n) if n.to_str().is_some_and(|n| USR_BREW.contains(&n)))
+                    })
+                })
+        } else if meta.is_dir() {
+            true
+        } else {
+            std_dir && meta.is_file()
+        };
+        if ok && !other_files.iter().any(|f| f.starts_with(&entry)) && !out.contains(&entry) {
+            out.push(entry);
+        }
+    }
+    out.sort();
+    out
+}
+
 /// What the receipts of `app` add: launch items and helper tools at an id
 /// boundary, the shared places the installer wrote into, and the receipt
 /// itself. A receipt belongs to the app when it lists the app's bundle at the
@@ -956,6 +1033,129 @@ mod tests {
         let b = sandbox();
         let s = set(vec![gone_app_receipt(&b, "com.foo.kratos.pkg")], false);
         assert!(orphaned(&s, &index_of(&[]), &[]).is_empty());
+    }
+
+    fn ul(b: &Box_) -> PathBuf {
+        b.lib.parent().unwrap().join("usr/local")
+    }
+
+    fn ul_receipt(b: &Box_, id: &str, files: &[&str]) -> Receipt {
+        let mut r = b.receipt(id, files);
+        r.install_location = ul(b);
+        r
+    }
+
+    fn usr(b: &Box_, r: &Receipt, others: &[Receipt]) -> Vec<PathBuf> {
+        let refs: Vec<&Receipt> = others.iter().collect();
+        usr_local_parts(r, &refs, &ul(b))
+    }
+
+    #[test]
+    fn file_in_usr_local_bin_offered() {
+        let b = sandbox();
+        b.touch(&ul(&b).join("bin/mytool"));
+        b.touch(&ul(&b).join("etc/mytool.conf"));
+        let r = ul_receipt(
+            &b,
+            "org.example.tool",
+            &["bin", "bin/mytool", "etc/mytool.conf"],
+        );
+        let got = usr(&b, &r, &[]);
+        assert_eq!(
+            got,
+            [ul(&b).join("bin/mytool"), ul(&b).join("etc/mytool.conf")]
+        );
+    }
+
+    #[test]
+    fn mysql_folder_offered() {
+        let b = sandbox();
+        b.touch(&ul(&b).join("mysql-8.0/bin/mysqld"));
+        b.touch(&ul(&b).join("share/doc/mysql/x"));
+        let r = ul_receipt(
+            &b,
+            "com.mysql.server",
+            &["mysql-8.0/bin/mysqld", "share/doc/mysql/x"],
+        );
+        let got = usr(&b, &r, &[]);
+        assert_eq!(got, [ul(&b).join("mysql-8.0"), ul(&b).join("share/doc")]);
+    }
+
+    #[test]
+    fn standard_folder_never_offered() {
+        let b = sandbox();
+        for d in [
+            "bin", "etc", "lib", "share", "include", "opt", "var", "sbin",
+        ] {
+            b.touch(&ul(&b).join(d).join("keep"));
+        }
+        let r = ul_receipt(
+            &b,
+            "org.example.tool",
+            &[
+                "bin", "etc", "lib", "share", "include", "opt", "var", "sbin", "bin/keep",
+            ],
+        );
+        let got = usr(&b, &r, &[]);
+        assert_eq!(
+            got,
+            [ul(&b).join("bin/keep")],
+            "the file yes, never the standard folders"
+        );
+    }
+
+    #[test]
+    fn homebrew_paths_never_offered() {
+        let b = sandbox();
+        let u = ul(&b);
+        b.touch(&u.join("Cellar/wget/1.0/bin/wget"));
+        b.touch(&u.join("Caskroom/x/y"));
+        b.touch(&u.join("Homebrew/x"));
+        std::fs::create_dir_all(u.join("bin")).unwrap();
+        std::os::unix::fs::symlink(u.join("Cellar/wget/1.0/bin/wget"), u.join("bin/wget")).unwrap();
+        b.touch(&u.join("opt/wget/x"));
+        let r = ul_receipt(
+            &b,
+            "org.example.tool",
+            &[
+                "Cellar/wget/1.0/bin/wget",
+                "Caskroom/x/y",
+                "Homebrew/x",
+                "bin/wget",
+                "opt/wget/x",
+            ],
+        );
+        assert!(usr(&b, &r, &[]).is_empty(), "{:?}", usr(&b, &r, &[]));
+    }
+
+    #[test]
+    fn shared_path_skipped() {
+        let b = sandbox();
+        b.touch(&ul(&b).join("bin/shared"));
+        b.touch(&ul(&b).join("mysql/x"));
+        let r = ul_receipt(&b, "org.example.tool", &["bin/shared", "mysql/x"]);
+        let other = ul_receipt(&b, "org.other", &["bin/shared", "mysql/y"]);
+        assert!(usr(&b, &r, &[other]).is_empty());
+    }
+
+    #[test]
+    fn symlink_escape_out_of_usr_local_refused() {
+        let b = sandbox();
+        let outside = b.lib.parent().unwrap().join("somewhere");
+        b.touch(&outside.join("data"));
+        std::fs::create_dir_all(ul(&b)).unwrap();
+        // A "folder" that is a link out: never offered as a folder.
+        std::os::unix::fs::symlink(&outside, ul(&b).join("mysql")).unwrap();
+        let r = ul_receipt(&b, "org.example.tool", &["mysql/data"]);
+        assert!(usr(&b, &r, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_missing_path_and_usr_local_itself_are_never_offered() {
+        let b = sandbox();
+        std::fs::create_dir_all(ul(&b)).unwrap();
+        let r = ul_receipt(&b, "org.example.tool", &["", "bin/gone"]);
+        assert!(usr(&b, &r, &[]).is_empty());
     }
 
     #[test]

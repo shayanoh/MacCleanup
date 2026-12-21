@@ -37,6 +37,10 @@ pub fn default_roots(home: &Path) -> Vec<PathBuf> {
     ]
 }
 
+pub const USR_LOCAL_LABEL: &str = "Installed outside the usual folders (/usr/local)";
+pub const USR_LOCAL_WARN: &str =
+    "Put in /usr/local by this app's installer; other software may use it too";
+
 /// The places an app's installer receipts add (launch items, helpers, the
 /// shared folders the installer wrote into). The receipt's own `.plist` and
 /// `.bom` are not offered yet: they are root's, behind the system folder rule.
@@ -74,6 +78,28 @@ fn receipt_parts(
         warn: warn.map(str::to_string),
     };
     let mut out = Vec::new();
+    // `/Library`'s parent is `/`: the same place in a sandbox.
+    let usr_local = lib
+        .parent()
+        .map_or_else(|| PathBuf::from("/usr/local"), |p| p.join("usr/local"));
+    // Files the installer put in /usr/local, kept and warned about.
+    let (own, others): (
+        Vec<&super::receipts::Receipt>,
+        Vec<&super::receipts::Receipt>,
+    ) = set.receipts.iter().partition(|r| {
+        !r.is_apple()
+            && (ids.iter().any(|i| i.eq_ignore_ascii_case(&r.id))
+                || r.app_bundles().contains(&a.path))
+    });
+    if set.ok {
+        for r in own {
+            for p in super::receipts::usr_local_parts(r, &others, &usr_local) {
+                if !have.iter().any(|x| x.path == p) && !out.iter().any(|x: &AppPart| x.path == p) {
+                    out.push(part(p, USR_LOCAL_LABEL, true, Some(USR_LOCAL_WARN)));
+                }
+            }
+        }
+    }
     for p in found.strict {
         if !have.iter().any(|x| x.path == p) {
             out.push(part(p, "Installer items", false, None));
@@ -185,6 +211,8 @@ mod tests {
         let contents = apps.join("Kratos.app/Contents");
         std::fs::create_dir_all(contents.join("MacOS")).unwrap();
         std::fs::write(contents.join("Info.plist"), r#"<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.foo.kratos</string><key>CFBundleName</key><string>Kratos</string><key>CFBundleExecutable</key><string>Kratos</string></dict></plist>"#).unwrap();
+        std::fs::create_dir_all(root.join("usr/local/mysql-8.0/bin")).unwrap();
+        std::fs::write(root.join("usr/local/mysql-8.0/bin/mysqld"), b"x").unwrap();
         for f in [
             "LaunchDaemons/com.foo.kratos-helper.plist",
             "Application Support/KratosCo/x",
@@ -196,7 +224,7 @@ mod tests {
         let runner = FakeRunner::new(&[]).answering(&[
             ("--pkgs-plist", list),
             ("--pkg-info-plist com.foo.kratos.pkg", &info_plist("com.foo.kratos.pkg", &root, "")),
-            ("--files com.foo.kratos.pkg", "Applications/Kratos.app\nLibrary/LaunchDaemons/com.foo.kratos-helper.plist\nLibrary/Application Support/KratosCo/x\n"),
+            ("--files com.foo.kratos.pkg", "Applications/Kratos.app\nusr/local/mysql-8.0/bin/mysqld\nLibrary/LaunchDaemons/com.foo.kratos-helper.plist\nLibrary/Application Support/KratosCo/x\n"),
         ]);
         let input = discover_apps(
             &home,
@@ -216,6 +244,13 @@ mod tests {
         let item = by("Installer items").expect("launch item");
         assert!(
             item.path.ends_with("com.foo.kratos-helper.plist") && item.outside_home && !item.kept
+        );
+        let usr = by(USR_LOCAL_LABEL).expect("/usr/local folder");
+        assert!(
+            usr.path.ends_with("usr/local/mysql-8.0")
+                && usr.kept
+                && usr.warn.is_some()
+                && usr.outside_home
         );
         let other = by("Other files this installer put down").expect("shared folder");
         assert!(

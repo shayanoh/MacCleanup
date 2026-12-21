@@ -426,6 +426,38 @@ mod tests {
     }
 
     #[test]
+    fn usr_local_is_offered_only_for_what_a_receipt_listed() {
+        let s = sandbox();
+        for p in [
+            "/usr/local",
+            "/usr/local/mysql-8.0",
+            "/usr/local/bin/other",
+            "/usr/localx",
+        ] {
+            assert_eq!(s.policy.classify(Path::new(p)), Safety::Protected, "{p}");
+        }
+        s.policy
+            .allow_outside(vec![PathBuf::from("/usr/local/mysql-8.0")]);
+        assert_eq!(
+            s.policy.classify(Path::new("/usr/local/mysql-8.0")),
+            Safety::Caution
+        );
+        assert_eq!(
+            s.policy
+                .classify(Path::new("/usr/local/mysql-8.0/bin/mysqld")),
+            Safety::Caution
+        );
+        for p in [
+            "/usr/local",
+            "/usr/local/bin/other",
+            "/usr/bin/ls",
+            "/usr/localx",
+        ] {
+            assert_eq!(s.policy.classify(Path::new(p)), Safety::Protected, "{p}");
+        }
+    }
+
+    #[test]
     fn outside_home_is_protected() {
         let s = sandbox();
         let sibling = s.home.parent().unwrap().join("sibling");

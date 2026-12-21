@@ -225,6 +225,28 @@ fn add_receipt_groups(
                 why.clone(),
             );
         }
+        let usr_local = lib
+            .parent()
+            .map_or_else(|| PathBuf::from("/usr/local"), |p| p.join("usr/local"));
+        let others: Vec<&super::receipts::Receipt> =
+            set.receipts.iter().filter(|o| o.id != r.id).collect();
+        for p in super::receipts::usr_local_parts(r, &others, &usr_local) {
+            add_part_why(
+                groups,
+                r.id.clone(),
+                p,
+                super::appsdata::USR_LOCAL_LABEL,
+                true,
+                why.clone(),
+            );
+            if let Some(part) = groups
+                .get_mut(&r.id.to_ascii_lowercase())
+                .and_then(|g| g.parts.last_mut())
+            {
+                part.kept = true;
+                part.warn = Some(super::appsdata::USR_LOCAL_WARN.into());
+            }
+        }
         for p in found.other {
             add_part_why(
                 groups,
@@ -620,6 +642,29 @@ mod tests {
                 .parts
                 .iter()
                 .any(|p| p.path.ends_with("com.foo.kratos-helper.plist") && !p.kept)
+        );
+    }
+
+    #[test]
+    fn a_gone_apps_usr_local_folder_is_listed_kept() {
+        let e = env();
+        let root = e.lib.parent().unwrap().to_path_buf();
+        touch(&root.join("usr/local/mysql-8.0/bin/mysqld"));
+        let r = receipt(
+            "com.mysql.server",
+            &root,
+            &["Applications/MySQL.app", "usr/local/mysql-8.0/bin/mysqld"],
+        );
+        let g = with_receipts(&e, vec![r], true);
+        let found = g
+            .iter()
+            .find(|g| g.id == "com.mysql.server")
+            .expect("listed");
+        assert!(
+            found
+                .parts
+                .iter()
+                .any(|p| p.path.ends_with("usr/local/mysql-8.0") && p.kept && p.warn.is_some())
         );
     }
 
