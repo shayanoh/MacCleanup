@@ -9,6 +9,7 @@ pub enum DeleteMode {
     EmptyHeld,
 }
 
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
@@ -117,6 +118,33 @@ impl DeleteJob {
         in_use: InUse,
         runs: Vec<PortRun>,
     ) -> DeleteJob {
+        DeleteJob::start_checked(
+            holding,
+            policy,
+            items,
+            mode,
+            elevator,
+            in_use,
+            runs,
+            HashMap::new(),
+        )
+    }
+
+    /// Like [`start_guarded`](Self::start_guarded); `expected` holds the
+    /// identity key ([`identity_key`]) each item had when the review listed
+    /// it. An item that is a different object now (a folder swapped for a
+    /// link) is left alone and reported as changed since the review.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_checked(
+        holding: Arc<Holding>,
+        policy: Arc<Policy>,
+        items: Vec<(PathBuf, Usage)>,
+        mode: DeleteMode,
+        elevator: Arc<dyn Elevator>,
+        in_use: InUse,
+        runs: Vec<PortRun>,
+        expected: HashMap<PathBuf, String>,
+    ) -> DeleteJob {
         let (tx, rx) = mpsc::channel();
         let thread = thread::spawn(move || {
             run_move(
@@ -128,6 +156,7 @@ impl DeleteJob {
                 Extras {
                     in_use: &in_use,
                     runs: &runs,
+                    expected: &expected,
                 },
                 &tx,
             )
@@ -202,6 +231,7 @@ impl Tally<'_> {
 struct Extras<'a> {
     in_use: &'a InUse,
     runs: &'a [PortRun],
+    expected: &'a HashMap<PathBuf, String>,
 }
 
 fn run_move(
@@ -213,7 +243,11 @@ fn run_move(
     extras: Extras<'_>,
     tx: &mpsc::Sender<DeleteEvent>,
 ) {
-    let Extras { in_use, runs } = extras;
+    let Extras {
+        in_use,
+        runs,
+        expected,
+    } = extras;
     let phases = if mode == DeleteMode::SoftThenEmpty {
         2
     } else {
@@ -238,6 +272,19 @@ fn run_move(
             let _ = tx.send(DeleteEvent::Failed {
                 path: path.clone(),
                 error: format!("{why}: left where it was"),
+            });
+            done += 1;
+            tally.progress(done, moved, Phase::Moving, &path);
+            continue;
+        }
+        // The object the review listed must still be the one at this path.
+        if let Some(key) = expected.get(&path)
+            && identity_key(&path).is_ok_and(|now| now != *key)
+        {
+            failures += 1;
+            let _ = tx.send(DeleteEvent::Failed {
+                path: path.clone(),
+                error: "changed since the review, look again".to_string(),
             });
             done += 1;
             tally.progress(done, moved, Phase::Moving, &path);
@@ -476,6 +523,47 @@ mod tests {
 
     use crate::elevate::{ElevateError, FakeElevator};
     use std::os::unix::fs::PermissionsExt;
+
+    /// The owner's test 4: the folder the review listed was swapped for a
+    /// link between the review and the `y`.
+    #[test]
+    fn an_item_swapped_for_a_link_after_the_review_is_left_alone() {
+        let s = sandbox();
+        let items = two_files(&s);
+        let (a, b) = (items[0].0.clone(), items[1].0.clone());
+        let expected: HashMap<PathBuf, String> = items
+            .iter()
+            .map(|(p, _)| (p.clone(), identity_key(p).unwrap()))
+            .collect();
+        // `a` becomes a link to somewhere else; `b` is untouched.
+        let real = s.home.join("p/a.real");
+        std::fs::rename(&a, &real).unwrap();
+        std::os::unix::fs::symlink(&real, &a).unwrap();
+        let job = DeleteJob::start_checked(
+            s.holding.clone(),
+            s.policy.clone(),
+            items,
+            DeleteMode::SoftOnly,
+            Arc::new(crate::elevate::NoElevator),
+            Arc::new(|_| Vec::new()),
+            Vec::new(),
+            expected,
+        );
+        let events = run_to_end(&job);
+        assert!(
+            a.is_symlink() && real.exists(),
+            "the link and its target stay"
+        );
+        assert!(!b.exists(), "the unchanged item moved");
+        assert!(
+            events.iter().any(|e| matches!(
+                e,
+                DeleteEvent::Failed { path, error }
+                    if *path == a && error.contains("changed since the review")
+            )),
+            "{events:?}"
+        );
+    }
 
     /// Two files in a folder we cannot write to, outside home but counted as
     /// an app location by the policy. Skipped as root.

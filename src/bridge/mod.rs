@@ -1840,6 +1840,7 @@ mod tests {
             safety: crate::safety::Safety::Caution,
             needs_admin: true,
             warn: None,
+            key: None,
         };
         command_review(&mut b, vec![item], Vec::new());
         let p = ask(&mut b);

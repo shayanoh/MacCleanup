@@ -115,6 +115,7 @@ impl Session {
                 needs_admin: !path.starts_with(self.policy.home())
                     && path.parent().is_none_or(|p| !crate::elevate::can_write(p)),
                 warn: self.part_warning(path),
+                key: crate::elevate::identity_key(path).ok(),
             })
             .collect();
         items.sort_by(|a, b| {
@@ -857,10 +858,15 @@ impl Session {
             phase: Phase::Moving,
             current: PathBuf::new(),
         }));
+        let expected: std::collections::HashMap<PathBuf, String> = review
+            .items
+            .iter()
+            .filter_map(|i| Some((i.path.clone(), i.key.clone()?)))
+            .collect();
         self.job_failed.clear();
         self.job_usage = items.iter().cloned().collect();
         let elevator = Arc::new(self.elevator());
-        self.job = Some(DeleteJob::start_guarded(
+        self.job = Some(DeleteJob::start_checked(
             Arc::clone(&self.holding),
             Arc::clone(&self.policy),
             items,
@@ -868,6 +874,7 @@ impl Session {
             elevator,
             self.temp_guard(),
             runs,
+            expected,
         ));
     }
 

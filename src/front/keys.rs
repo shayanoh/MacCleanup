@@ -41,6 +41,14 @@ pub fn page_named(name: &str) -> Option<(PageName, &'static str)> {
     })
 }
 
+/// Does this screen draw the filter box (`explorer::filter_box`)?
+fn has_filter(screen: &str) -> bool {
+    matches!(
+        screen,
+        "explorer" | "browse" | "docker" | "caches" | "runtimes" | "uninstall" | "leftovers"
+    )
+}
+
 fn screen(ctx: Ctx) -> String {
     read(ctx.snap, String::new(), |s| {
         if s.browse.is_some() {
@@ -433,7 +441,7 @@ pub fn bind_all(ctx: Ctx) {
     // The window's Cmd shortcuts (`docs/keys.md`, desktop app): Cmd+F the filter,
     // Cmd+R / Shift+Cmd+R rescan, Cmd+1..9 the pages.
     bind(ctx, "mod+f", move || {
-        if screen(ctx) == "explorer" {
+        if has_filter(&screen(ctx)) {
             ctx.menu_focus.set(false);
             ctx.filter_box.focus();
         }
@@ -630,7 +638,7 @@ pub fn bind_all(ctx: Ctx) {
     });
     bind(ctx, "shift+r", move || send(Command::Rescan { all: true }));
     bind(ctx, "/", move || {
-        if screen(ctx) == "explorer" {
+        if has_filter(&screen(ctx)) {
             ctx.menu_focus.set(false);
             ctx.filter_box.focus();
         }
@@ -644,4 +652,25 @@ pub fn bind_all(ctx: Ctx) {
     bind(ctx, "7", move || open_menu_page(ctx, 6));
     bind(ctx, "8", move || open_menu_page(ctx, 7));
     bind(ctx, "9", move || open_menu_page(ctx, 8));
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_filter_key_works_on_every_page_that_draws_a_filter_box() {
+        for s in [
+            "explorer",
+            "browse",
+            "docker",
+            "caches",
+            "runtimes",
+            "uninstall",
+            "leftovers",
+        ] {
+            assert!(super::has_filter(s), "{s}");
+        }
+        for s in ["home", "tobedeleted", "time_machine"] {
+            assert!(!super::has_filter(s), "{s}");
+        }
+    }
 }

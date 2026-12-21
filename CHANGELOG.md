@@ -8,6 +8,8 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 - Uninstall finds more of an app's files: crash and diagnostic reports (`~/Library/Logs/DiagnosticReports`, `/Library/Logs/DiagnosticReports`, `CrashReporter`), recent-documents lists, background-download and autosave folders, and the per-app folders of crash-reporting SDKs. Only exact ids and exact program names count.
 - Uninstall finds an app's plug-in bundles (preference panes, audio and Internet plug-ins, QuickLook, services, screen savers) by their own bundle id, never by file name.
+- Fixed: `/` and `Cmd-F` focus the filter box on every page that has one (Caches & Projects, Runtimes, Uninstall, Leftovers, Docker, the file browser), not only on the Explorer.
+- Fixed: a folder that was swapped for a link between the review and `y` is now refused ("changed since the review, look again"): its identity is read when the review opens, not when the move starts.
 - Uninstall tells copies of one app apart: each shows its version and the folder it is in.
 - Removing an app bundle also lists, in the review, `lsregister -u <app>` (drops it from Launch Services) and, when the Dock has a tile of it, one `defaults import com.apple.dock -` that removes only that tile followed by one `killall Dock`. They run as you after the move, only for a bundle that is really gone; a failure is one line and stops nothing. A removed daemon, helper tool or kernel/system extension adds a "Restart the Mac" line.
 - After removing an app, the finish step says how many other things of that app (its known folders) are still on disk; press `R` to see them on the Leftovers page.

@@ -63,6 +63,9 @@ pub struct ReviewItem {
     /// Said under it: the user's own data (a browser profile). A review with
     /// one needs `y` to confirm.
     pub warn: Option<String>,
+    /// What this path was when the review listed it (`elevate::identity_key`):
+    /// the move refuses a different object at the same path.
+    pub key: Option<String>,
 }
 
 /// A tool's own cleanup command in the review.
