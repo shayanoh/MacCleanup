@@ -280,6 +280,26 @@ On this Mac: 142 apps, 18 with a Sparkle feed, 20 from the App Store, 4 Homebrew
 Open: the Sparkle approximation is acceptable only if the wording is honest; the owner decides
 whether "likely" rows without the download link are worth showing at all.
 
+## Work that comes back to milestone 8
+
+**G14 (evidence design): brew casks without `--zap`. Revisit it as soon as the catalog reader
+exists** (order of work, step 1, second half). It was left out of milestone 8 on purpose because
+its data is this catalog's. What to do then:
+
+- For an app owned by Homebrew (`owner` is `brew`), build the Uninstall group from the cask's
+  `zap` paths (section 1.2) as ordinary rows, instead of letting `brew uninstall --zap` delete
+  them unseen. The uninstall command stays plain `brew uninstall --cask <token>` and runs after
+  the folder moves, as it does today.
+- A cask that shares the bundle id with another install is plain `brew uninstall` and gets no
+  zap rows (the same-id sibling guard, evidence design G2).
+- Tests: a brew-owned app gets the zap rows; the command carries no `--zap`; a shared-id pair
+  gets none.
+- Docs: remove the "waits for milestone 9" note in the evidence design and its "deferred"
+  line in the plan; add the behaviour to `docs/features.md`.
+
+The milestone 8 plan lists G14 as blocked on this; the milestone 9 plan must list it as a task
+right after the reader.
+
 ## Safety summary
 
 1. The catalog never widens reach: the Rust path rules, `Policy` and the usual checks decide,
@@ -320,7 +340,8 @@ whether "likely" rows without the download link are worth showing at all.
 ## Order of work
 
 1. **Catalog snapshot and `scripts/sync-catalog.py`** (no app code; the first `--write`, the
-   notices, the release-checklist step), then the reader and its matching rules in `catalog/`.
+   notices, the release-checklist step), then the reader and its matching rules in `catalog/`,
+   then **G14 of milestone 8** (see "Work that comes back to milestone 8" above).
 2. **Targets** that need no new idea: T1, T6, T2, T4, T5 (Ollama command last), T8, T9, T10, T7.
 3. **Duplicates** (new page, the digit shift).
 4. **Updater** (the network paragraph and the first run text first).

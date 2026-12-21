@@ -415,6 +415,14 @@ uninstaller). Every item keeps the rules in "Safety summary".
 | G16 | **Container stubs** (Mole) | an empty container whose only entry is its metadata plist (a leftover with nothing in it) is offered as one row of size 0 and removed by moving the folder; no special op |
 | G17 | **Helper collapsing and versions** (MacOSCleaner, Pearcleaner) | UI: helper `.app`s inside a bundle fold into their parent row; several installed copies of one app group under one header with each copy's version. Only a display change in `front/list.rs` and the bridge, no new evidence |
 
+> **G14 waits for milestone 9. Do not build it here.** Its zap paths come from the catalog
+> (`data/catalog/casks.jsonl`, `catalog/rules.rs`), which does not exist until milestone 9, step 1
+> and the reader. Until then a Homebrew-managed app keeps today's behaviour (plain
+> `brew uninstall --cask`, then our own file-by-file review). When milestone 9's reader is
+> built, **revisit G14 there**: it is listed in milestone 9's "Work that comes back to
+> milestone 8". The plan for this milestone should show G14 as "deferred, blocked on
+> milestone 9" and not as a task.
+
 Already covered and not repeated: identity-bound confirmation (A1), `bootout`, the receipt reader
 and the known-apps table. Not taken: G7's bundle-id-leaf guess ("the last label of the id may be a
 folder name"), because it is a substring in disguise.
@@ -506,7 +514,8 @@ Small and independent first, the privileged change before the new evidence that 
    receipt-move through the prompt. E1 is the strict rule of D14 from the start.
 6. **G** in this order, each small: G6, G5, G4, G8 (exact, no new reader), G2, G9 (guards and
    labels), G1 (uses E's reader), G3, G11 (tiers, touches the list rows), G7, G15, G16, G10,
-   G12, G13, G17, G14 (needs the catalog design).
+   G12, G13, G17. **G14 is not built in this milestone: it waits for the rule catalog of
+   milestone 9** (see the note below).
 
 Each step is its own commit with its tests, docs and changelog line.
 
