@@ -778,6 +778,13 @@ impl Session {
         };
         self.pending_commands.retain(|(id, _)| keep(id));
         self.pending_meta.retain(|m| keep(&m.id));
+        // The Dock edit and the unregistering come first, while the Dock was
+        // just read (the other commands can take minutes); the restart of the
+        // Dock stays last, once, at the end of the whole review.
+        let first = |id: &str| id.starts_with(ar::PREFIX) && id != ar::DOCK_RESTART_ID;
+        self.pending_commands
+            .sort_by_key(|(id, _)| (!first(id), id == ar::DOCK_RESTART_ID));
+        self.pending_meta.sort_by_key(|m| !first(&m.id));
         if let Some(spec) = fresh {
             for (id, s) in &mut self.pending_commands {
                 if id == ar::DOCK_ID {
@@ -831,7 +838,14 @@ impl Session {
         self.docker_note_vm_before(&ids);
         self.docker_note_expected_gone(&commands);
         if items.is_empty() && runs.is_empty() {
-            self.start_commands();
+            self.prune_after_removal();
+            if self.pending_commands.is_empty() {
+                // Only after-removal commands were listed, and none applies.
+                self.pending_meta.clear();
+                self.commands_done();
+            } else {
+                self.start_commands();
+            }
             return;
         }
         let items_total: Usage = items.iter().map(|(_, u)| *u).sum();
@@ -900,6 +914,9 @@ impl Session {
         }
         if let Some((moved, emptied, failures)) = finished {
             self.job = None;
+            // After-removal commands only for bundles that really moved: when
+            // none is left, a refused move still gets its manual-commands dialog.
+            self.prune_after_removal();
             if !self.pending_commands.is_empty() {
                 // The folders are moved; now the tools' own commands run.
                 self.moves_done(moved, emptied);
@@ -1047,13 +1064,6 @@ impl Session {
 
     /// Run the marked tool commands on a thread and show their progress.
     pub(crate) fn start_commands(&mut self) {
-        self.prune_after_removal();
-        if self.pending_commands.is_empty() {
-            // Only after-removal commands were left, and none applies.
-            self.pending_meta.clear();
-            self.commands_done();
-            return;
-        }
         let specs: Vec<CommandSpec> = self
             .pending_commands
             .iter()
@@ -1532,6 +1542,37 @@ mod tests {
         let shown: Vec<String> = fake.calls().iter().map(|c| c.display()).collect();
         assert_eq!(shown.len(), 1, "{shown:?}");
         assert!(shown[0].starts_with("lsregister -u"));
+    }
+
+    #[test]
+    fn dock_edit_runs_before_slow_commands_and_the_restart_is_last() {
+        use crate::catalog::afterremoval as ar;
+        let (_dir, home, mut s) = session(&["a.txt"]);
+        let gone = home.join("Gone.app");
+        let fake = FakeRunner::new(&[])
+            .answering(&[("defaults export com.apple.dock -", &dock_with(&gone))]);
+        s.runner = Arc::new(fake);
+        let tool = CommandSpec::new("pnpm", &["store", "prune"]);
+        s.pending_commands = vec![
+            ("pnpm:store".into(), tool),
+            (ar::DOCK_ID.into(), ar::killall_dock_spec()),
+            (ar::DOCK_RESTART_ID.into(), ar::killall_dock_spec()),
+            (ar::lsregister_id(&gone), ar::lsregister_spec(&gone)),
+            ("docker:x".into(), CommandSpec::new("docker", &["rm", "x"])),
+        ];
+        s.prune_after_removal();
+        let ids: Vec<&str> = s.pending_commands.iter().map(|(i, _)| i.as_str()).collect();
+        assert_eq!(ids.last(), Some(&ar::DOCK_RESTART_ID), "{ids:?}");
+        let pos = |p: &str| ids.iter().position(|i| *i == p).unwrap();
+        assert!(pos(ar::DOCK_ID) < pos("pnpm:store"), "{ids:?}");
+        assert!(
+            pos(&ar::lsregister_id(&gone)) < pos("pnpm:store"),
+            "{ids:?}"
+        );
+        assert!(
+            pos("pnpm:store") < pos("docker:x"),
+            "tool order kept: {ids:?}"
+        );
     }
 
     #[test]

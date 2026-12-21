@@ -497,6 +497,10 @@ fn launch_item_parts(app: &AppBundle, hl: &Path, lib: &Path, out: &mut Vec<AppPa
 pub fn steam_shortcut(app: &AppBundle) -> Option<u64> {
     use std::io::Read;
     const CAP: u64 = 1 << 20;
+    // A FIFO would block the open for ever: look before opening.
+    if !fs::metadata(&app.executable).ok()?.is_file() {
+        return None;
+    }
     let mut f = fs::File::open(&app.executable).ok()?;
     if !f.metadata().ok()?.is_file() {
         return None;
