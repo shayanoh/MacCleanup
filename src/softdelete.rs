@@ -408,22 +408,37 @@ impl Holding {
         if !item.elevated {
             return Ok(RestorePlan::Direct);
         }
-        // The folder that will receive it: the nearest one that exists.
-        let mut dir = item.original.parent();
-        while let Some(d) = dir {
-            if fs::symlink_metadata(d).is_ok() {
-                break;
+        // Its owner is root's business: the folder it goes into must still be
+        // the real folder, not gone and not a link, or root's move could land
+        // somewhere else.
+        let parent = item.original.parent().filter(|p| p.is_absolute());
+        let real = parent.and_then(|p| p.canonicalize().ok());
+        let parent = match (parent, real) {
+            (Some(p), None) if fs::symlink_metadata(p).is_err() => {
+                return Err(HoldError::Io(io::Error::other(
+                    "its folder no longer exists",
+                )));
             }
-            dir = d.parent();
-        }
-        Ok(match dir {
-            Some(d) if !crate::elevate::can_write(d) => RestorePlan::NeedsPassword {
+            (Some(p), Some(r)) if r == p => p,
+            _ => {
+                return Err(HoldError::Io(io::Error::other(
+                    "its folder is a link now; restore it by hand",
+                )));
+            }
+        };
+        // Back to its owner takes the password unless it was ours already
+        // and we can write the folder.
+        // SAFETY: getuid has no preconditions.
+        let ours = item.uid == unsafe { libc::getuid() };
+        Ok(if ours && crate::elevate::can_write(parent) {
+            RestorePlan::Direct
+        } else {
+            RestorePlan::NeedsPassword {
                 from: item_dir.join("payload"),
                 to: item.original,
                 uid: item.uid,
                 gid: item.gid,
-            },
-            _ => RestorePlan::Direct,
+            }
         })
     }
 
@@ -612,19 +627,39 @@ mod tests {
     }
 
     #[test]
-    fn restore_plan_looks_at_the_nearest_existing_folder_when_the_parent_is_gone() {
-        use std::os::unix::fs::PermissionsExt;
-        if unsafe { libc::geteuid() } == 0 {
-            return;
-        }
+    fn restore_plan_refuses_an_elevated_item_whose_folder_is_gone() {
+        let s = sandbox();
+        let (item, _) = elevated_item(&s, false);
+        fs::remove_dir(s.home.join("sys")).unwrap();
+        let err = s.holding.restore_plan(&item.id).unwrap_err();
+        assert!(err.to_string().contains("no longer exists"), "{err}");
+    }
+
+    #[test]
+    fn restore_plan_refuses_an_elevated_item_whose_folder_became_a_link() {
+        let s = sandbox();
+        let (item, _) = elevated_item(&s, false);
+        fs::remove_dir(s.home.join("sys")).unwrap();
+        fs::create_dir(s.home.join("elsewhere")).unwrap();
+        symlink(s.home.join("elsewhere"), s.home.join("sys")).unwrap();
+        let err = s.holding.restore_plan(&item.id).unwrap_err();
+        assert!(err.to_string().contains("link"), "{err}");
+    }
+
+    #[test]
+    fn restore_plan_asks_for_the_password_when_the_item_was_not_ours_even_in_a_writable_folder() {
         let s = sandbox();
         let (item, target) = elevated_item(&s, false);
-        // The parent was removed; its parent (home) is locked.
-        fs::remove_dir(s.home.join("sys")).unwrap();
-        fs::set_permissions(&s.home, fs::Permissions::from_mode(0o555)).unwrap();
+        // The manifest says root owned it (what an elevated move of a root item records).
+        let mut v: serde_json::Value =
+            serde_json::from_slice(&fs::read(s.holding.manifest_path()).unwrap()).unwrap();
+        v[0]["uid"] = 0.into();
+        v[0]["gid"] = 80.into();
+        fs::write(s.holding.manifest_path(), serde_json::to_vec(&v).unwrap()).unwrap();
         let plan = s.holding.restore_plan(&item.id).unwrap();
-        fs::set_permissions(&s.home, fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(matches!(plan, RestorePlan::NeedsPassword { to, .. } if to == target));
+        assert!(
+            matches!(plan, RestorePlan::NeedsPassword { to, uid: 0, gid: 80, .. } if to == target)
+        );
     }
 
     #[test]

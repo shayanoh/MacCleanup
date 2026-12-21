@@ -312,10 +312,10 @@ fn run_move(
         };
         for (path, usage, r, key) in slots {
             // Trust the filesystem, not the report (a batch can fail after
-            // some items moved): the item must be gone from where it was and
-            // present in its slot.
-            let landed = std::fs::symlink_metadata(&path).is_err()
-                && std::fs::symlink_metadata(&r.payload).is_ok();
+            // some items moved): what matters is that the payload is in its
+            // slot. The original may be back by now (an updater): that must
+            // never turn a moved item into an untracked payload.
+            let landed = std::fs::symlink_metadata(&r.payload).is_ok();
             if landed {
                 // A failure to note it only costs a plainer restore later.
                 let _ = holding.mark_elevated(&r.item.id);
@@ -758,6 +758,40 @@ mod tests {
         );
         let _ = run_to_end(&job);
         assert!(s.holding.list().unwrap().iter().all(|i| !i.elevated));
+    }
+
+    #[test]
+    fn a_payload_that_landed_keeps_its_entry_even_if_the_original_reappears() {
+        let s = sandbox();
+        let Some((policy, items)) = locked_pair(&s) else {
+            return;
+        };
+        let (a, b) = (items[0].0.clone(), items[1].0.clone());
+        let elevator = Arc::new(FakeElevator::moving());
+        {
+            // An updater puts its file back right after the move.
+            let a = a.clone();
+            *elevator.after.lock().unwrap() = Some(Box::new(move || {
+                fs::write(&a, "recreated").unwrap();
+            }));
+        }
+        let job = DeleteJob::start_with(
+            s.holding.clone(),
+            policy,
+            items,
+            DeleteMode::SoftOnly,
+            elevator,
+        );
+        let events = run_to_end(&job);
+        unlock(&s);
+        assert_eq!(finished(&events).2, 0, "both moved, nothing failed");
+        let held = s.holding.list().unwrap();
+        assert_eq!(held.len(), 2, "no payload without an entry");
+        for i in &held {
+            let payload = s.holding.dir().join("items").join(&i.id).join("payload");
+            assert!(payload.exists(), "{payload:?}");
+        }
+        assert!(a.exists() && !b.exists());
     }
 
     #[test]

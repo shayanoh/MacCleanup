@@ -295,8 +295,21 @@ impl OsascriptElevator {
                 if !self.is_slot_payload(from) {
                     return Err(bad("source is not a holding slot"));
                 }
+                // A folder on the way that is a link would send root's move
+                // somewhere else.
+                if to.parent().and_then(|d| d.canonicalize().ok()).as_deref() != to.parent() {
+                    return Err(bad("its folder is a link or does not exist"));
+                }
                 let to = Self::resolved(to)?;
-                if self.policy.classify_real(&to) == Safety::Protected {
+                // The place it came from was allowed when it was moved; now
+                // only Apple's and the system's stay out (nothing has found
+                // the app again after a restart). Inside home, the usual rules.
+                let refused = if to.starts_with(self.policy.home()) {
+                    self.policy.classify_real(&to) == Safety::Protected
+                } else {
+                    crate::catalog::apppolicy::is_apple_path(&to)
+                };
+                if refused {
                     return Err(bad("protected"));
                 }
                 Ok(ElevatedOp::Put {
@@ -411,6 +424,8 @@ mod fake {
         /// Runs once at the start of `run_batch` (a test swaps an item here,
         /// after it was booked and before "the password was typed").
         pub before: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+        /// Runs once after the moves (an updater recreating the original).
+        pub after: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         pub daemons: Mutex<PathBuf>,
         /// A daemon whose `bootout` did not stop it: its `Mv` is skipped.
         pub still_loaded: AtomicBool,
@@ -425,6 +440,7 @@ mod fake {
                 result: Mutex::new(result),
                 really_move,
                 before: Mutex::new(None),
+                after: Mutex::new(None),
                 daemons: Mutex::new(PathBuf::from("/Library/LaunchDaemons")),
                 still_loaded: AtomicBool::new(false),
                 stopped: Mutex::new(Vec::new()),
@@ -475,6 +491,9 @@ mod fake {
                         }
                         ElevatedOp::Put { .. } | ElevatedOp::Run { .. } => {}
                     }
+                }
+                if let Some(f) = self.after.lock().unwrap().take() {
+                    f();
                 }
             }
             r
@@ -672,12 +691,57 @@ mod tests {
         );
         for bad in [
             put(base.join("elsewhere"), "/Applications/Foo.app"),
-            put(slot(&base), "/Applications/Safari.app"),
+            put(slot(&base), "/System/Applications/Mail.app"),
             put(slot(&base), "/Applications/../etc/hosts"),
             put(slot(&base), "relative"),
         ] {
             assert!(e.run_batch(&[bad]).is_err());
         }
+        assert_eq!(runner.calls().len(), 1);
+    }
+
+    #[test]
+    fn put_to_an_outside_home_original_needs_no_seeded_allow_list() {
+        // After a restart nothing has found the app again: the allow list is empty.
+        let runner = Arc::new(FakeRunner::new(&[]));
+        let (_d, e, base) = elevator(runner.clone());
+        e.policy.allow_outside(Vec::new());
+        let put = |to: &str| ElevatedOp::Put {
+            from: slot(&base),
+            to: to.into(),
+            uid: 0,
+            gid: 0,
+        };
+        assert!(e.run_batch(&[put("/Applications/Foo.app")]).is_ok());
+        assert!(
+            e.run_batch(&[put("/Library/LaunchDaemons/x.plist")])
+                .is_ok()
+        );
+        for bad in [
+            "/System/Library/x",
+            "/usr/bin/x",
+            "/Library/Apple/x",
+            "/bin/sh",
+        ] {
+            assert!(e.run_batch(&[put(bad)]).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn put_refuses_when_the_original_parent_is_a_symlink() {
+        let runner = Arc::new(FakeRunner::new(&[]));
+        let (_d, e, base) = elevator(runner.clone());
+        let home = base.join("home");
+        std::fs::create_dir_all(home.join("real")).unwrap();
+        std::os::unix::fs::symlink(home.join("real"), home.join("link")).unwrap();
+        let op = |to: PathBuf| ElevatedOp::Put {
+            from: slot(&base),
+            to,
+            uid: 0,
+            gid: 0,
+        };
+        assert!(e.run_batch(&[op(home.join("link/Foo.app"))]).is_err());
+        assert!(e.run_batch(&[op(home.join("real/Foo.app"))]).is_ok());
         assert_eq!(runner.calls().len(), 1);
     }
 

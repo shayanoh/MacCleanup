@@ -221,6 +221,9 @@ impl Session {
         for r in &m.slots {
             if std::fs::symlink_metadata(&r.payload).is_err() {
                 self.holding.unreserve(r);
+            } else {
+                // Moved by hand with sudo: a restore needs the password too.
+                let _ = self.holding.mark_elevated(&r.item.id);
             }
         }
         self.dialog = None;
@@ -574,19 +577,15 @@ impl Session {
             self.notice = Some(format!("{} was not restored ({reason})", t.name));
             self.open_dialog(Dialog::Manual(Manual {
                 reason,
-                lines: vec![
-                    format!(
-                        "sudo /bin/mv -- {} {}",
-                        shell_quote(&from),
-                        shell_quote(&to)
-                    ),
-                    format!(
-                        "sudo /usr/sbin/chown -R {}:{} {}",
-                        t.uid,
-                        t.gid,
-                        shell_quote(&to)
-                    ),
-                ],
+                // One line, guarded like the script: never into something that
+                // appeared at the original place meanwhile.
+                lines: vec![format!(
+                    "[ ! -e {to} ] && [ ! -L {to} ] && sudo /bin/mv -- {} {to} && sudo /usr/sbin/chown -R {}:{} {to}",
+                    shell_quote(&from),
+                    t.uid,
+                    t.gid,
+                    to = shell_quote(&to)
+                )],
                 copied: false,
                 slots: Vec::new(),
                 restore: Some(t.id.clone()),
@@ -1462,20 +1461,15 @@ mod tests {
             panic!("expected the manual dialog, got {:?}", s.dialog);
         };
         let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
-        assert_eq!(m.lines.len(), 2);
+        assert_eq!(m.lines.len(), 1);
+        let (q_from, q_to) = (
+            super::shell_quote(payload.to_str().unwrap()),
+            super::shell_quote(target.to_str().unwrap()),
+        );
         assert_eq!(
             m.lines[0],
             format!(
-                "sudo /bin/mv -- {} {}",
-                super::shell_quote(payload.to_str().unwrap()),
-                super::shell_quote(target.to_str().unwrap())
-            )
-        );
-        assert_eq!(
-            m.lines[1],
-            format!(
-                "sudo /usr/sbin/chown -R {uid}:{gid} {}",
-                super::shell_quote(target.to_str().unwrap())
+                "[ ! -e {q_to} ] && [ ! -L {q_to} ] && sudo /bin/mv -- {q_from} {q_to} && sudo /usr/sbin/chown -R {uid}:{gid} {q_to}"
             )
         );
         // "I ran the commands": the payload is back, so the entry goes.
@@ -1484,6 +1478,33 @@ mod tests {
         std::fs::rename(&payload, &target).ok();
         assert!(s.manual_ran());
         assert!(s.holding.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn items_the_user_moved_by_hand_become_elevated_so_a_restore_asks_the_password() {
+        let (_dir, home, mut s) = session(&["stuck/f"]);
+        let slot = s
+            .holding
+            .reserve(&s.policy, &home.join("stuck"), Usage::new(9, 9))
+            .unwrap();
+        std::fs::rename(home.join("stuck"), &slot.payload).unwrap(); // "sudo mv" done
+        let id = slot.item.id.clone();
+        s.open_dialog(Dialog::Manual(Manual {
+            reason: String::new(),
+            lines: Vec::new(),
+            copied: false,
+            slots: vec![slot],
+            restore: None,
+        }));
+        assert!(s.manual_ran());
+        let item = s
+            .holding
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|i| i.id == id)
+            .unwrap();
+        assert!(item.elevated);
     }
 
     #[test]
