@@ -317,6 +317,8 @@ fn run_move(
             let landed = std::fs::symlink_metadata(&path).is_err()
                 && std::fs::symlink_metadata(&r.payload).is_ok();
             if landed {
+                // A failure to note it only costs a plainer restore later.
+                let _ = holding.mark_elevated(&r.item.id);
                 moved += usage;
                 held.push((r.item.id.clone(), path.clone()));
             } else {
@@ -722,6 +724,40 @@ mod tests {
         );
         assert_eq!(finished(&run_to_end(&job)).2, 1);
         assert!(still.exists());
+    }
+
+    #[test]
+    fn items_moved_through_the_password_step_are_marked_elevated() {
+        let s = sandbox();
+        let Some((policy, items)) = locked_pair(&s) else {
+            return;
+        };
+        let job = DeleteJob::start_with(
+            s.holding.clone(),
+            policy,
+            items,
+            DeleteMode::SoftOnly,
+            Arc::new(FakeElevator::moving()),
+        );
+        let _ = run_to_end(&job);
+        unlock(&s);
+        let held = s.holding.list().unwrap();
+        assert_eq!(held.len(), 2);
+        assert!(held.iter().all(|i| i.elevated));
+    }
+
+    #[test]
+    fn plain_moves_are_not_marked_elevated() {
+        let s = sandbox();
+        let items = two_files(&s);
+        let job = DeleteJob::start(
+            s.holding.clone(),
+            s.policy.clone(),
+            items,
+            DeleteMode::SoftOnly,
+        );
+        let _ = run_to_end(&job);
+        assert!(s.holding.list().unwrap().iter().all(|i| !i.elevated));
     }
 
     #[test]
