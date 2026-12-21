@@ -699,7 +699,97 @@ impl Session {
             })
             .chain(self.docker_review_commands())
             .chain(self.snap_review_commands())
+            .chain(self.after_removal_commands())
             .collect()
+    }
+
+    /// The marked app bundles (a folder ending `.app`).
+    fn marked_bundles(&self) -> Vec<PathBuf> {
+        self.marks
+            .keys()
+            .filter(|p| p.extension().is_some_and(|e| e == "app"))
+            .cloned()
+            .collect()
+    }
+
+    /// What runs after a marked bundle is moved: forget it in Launch Services
+    /// and, if the Dock has a tile of it, remove the tile and restart the Dock
+    /// once. Listed like any command so it is seen before `y`.
+    fn after_removal_commands(&self) -> Vec<ReviewCommand> {
+        use crate::catalog::afterremoval as ar;
+        let bundles = self.marked_bundles();
+        let make =
+            |id: String, line: String, spec: CommandSpec, warn: Option<String>| ReviewCommand {
+                id,
+                tool: "After removal".to_string(),
+                line,
+                spec,
+                up_to: 0,
+                path: PathBuf::new(),
+                can_force: false,
+                force: false,
+                group: Vec::new(),
+                warn,
+            };
+        let mut out: Vec<ReviewCommand> = bundles
+            .iter()
+            .map(|b| {
+                let spec = ar::lsregister_spec(b);
+                make(ar::lsregister_id(b), spec.display(), spec, None)
+            })
+            .collect();
+        if let Some(spec) = ar::dock_edit(self.runner.as_ref(), &bundles) {
+            let mut c = make(
+                ar::DOCK_ID.to_string(),
+                format!(
+                    "{} && {}",
+                    spec.display(),
+                    ar::killall_dock_spec().display()
+                ),
+                spec,
+                Some("removes the Dock tile of a removed app and restarts the Dock".into()),
+            );
+            c.group = vec![(ar::DOCK_RESTART_ID.to_string(), ar::killall_dock_spec())];
+            out.push(c);
+        }
+        out
+    }
+
+    /// Just before the commands run, the folders have moved (or not): keep an
+    /// after-removal command only for a bundle that is really gone, and read
+    /// the Dock again so the edit is made from what it is now.
+    fn prune_after_removal(&mut self) {
+        use crate::catalog::afterremoval as ar;
+        let bundles: Vec<PathBuf> = self
+            .pending_commands
+            .iter()
+            .filter_map(|(id, _)| ar::lsregister_bundle(id))
+            .collect();
+        let gone: Vec<PathBuf> = bundles
+            .iter()
+            .filter(|b| std::fs::symlink_metadata(b).is_err())
+            .cloned()
+            .collect();
+        let fresh = ar::dock_edit(self.runner.as_ref(), &gone);
+        let keep = |id: &str| match ar::lsregister_bundle(id) {
+            Some(b) => gone.contains(&b),
+            None if id == ar::DOCK_ID || id == ar::DOCK_RESTART_ID => fresh.is_some(),
+            None => true,
+        };
+        self.pending_commands.retain(|(id, _)| keep(id));
+        self.pending_meta.retain(|m| keep(&m.id));
+        if let Some(spec) = fresh {
+            for (id, s) in &mut self.pending_commands {
+                if id == ar::DOCK_ID {
+                    *s = spec.clone();
+                }
+            }
+            for m in &mut self.pending_meta {
+                if m.id == ar::DOCK_ID {
+                    m.spec = spec.clone();
+                }
+            }
+        }
     }
 
     /// Start the delete on a background thread and show its progress.
@@ -884,6 +974,12 @@ impl Session {
         let home = self.policy.home();
         let found = mentions(home, gone);
         let mut lines: Vec<String> = self.leftover_lines(gone);
+        if let Some(why) = gone
+            .iter()
+            .find_map(|p| crate::catalog::afterremoval::restart_reason(p))
+        {
+            lines.push(format!("Restart the Mac to stop {why} that was removed"));
+        }
         lines.extend(found.iter().take(5).map(|(f, r)| hint_line(home, f, r)));
         if found.len() > 5 {
             lines.push(format!("and {} more", found.len() - 5));
@@ -951,6 +1047,13 @@ impl Session {
 
     /// Run the marked tool commands on a thread and show their progress.
     pub(crate) fn start_commands(&mut self) {
+        self.prune_after_removal();
+        if self.pending_commands.is_empty() {
+            // Only after-removal commands were left, and none applies.
+            self.pending_meta.clear();
+            self.commands_done();
+            return;
+        }
         let specs: Vec<CommandSpec> = self
             .pending_commands
             .iter()
@@ -1358,6 +1461,105 @@ mod tests {
         assert!(matches!(s.dialog, Some(Dialog::Review(_))));
         s.report_commands_shown(id);
         assert!(s.confirm(id, Consent::Explicit));
+    }
+
+    fn dock_with(app: &Path) -> String {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>persistent-apps</key><array><dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>file://{}/</string></dict></dict></dict></array></dict></plist>"#,
+            app.display()
+        )
+    }
+
+    #[test]
+    fn killall_dock_is_listed_in_the_review_commands() {
+        let (_dir, home, mut s) = session(&["Foo.app/Contents/x"]);
+        let app = home.join("Foo.app");
+        let fake = FakeRunner::new(&[])
+            .answering(&[("defaults export com.apple.dock -", &dock_with(&app))]);
+        s.runner = Arc::new(fake);
+        assert!(s.toggle_path(app.clone(), Usage::default(), "Foo.app"));
+        s.open_review();
+        let Some(Dialog::Review(r)) = &s.dialog else {
+            panic!("no review")
+        };
+        let ids: Vec<&str> = r.commands.iter().map(|c| c.id.as_str()).collect();
+        assert!(
+            ids.iter().any(|i| i.starts_with("after:lsregister:")),
+            "{ids:?}"
+        );
+        let dock = r
+            .commands
+            .iter()
+            .find(|c| c.id == "after:dock")
+            .expect("dock");
+        assert_eq!(dock.group[0].1.display(), "killall Dock");
+    }
+
+    #[test]
+    fn killall_dock_once_at_end_and_only_if_changed() {
+        // Tile present: import then one killall, after the lsregister.
+        let (_dir, home, mut s) = session(&["Foo.app/Contents/x"]);
+        let app = home.join("Foo.app");
+        let fake = Arc::new(
+            FakeRunner::new(&[])
+                .answering(&[("defaults export com.apple.dock -", &dock_with(&app))]),
+        );
+        s.runner = fake.clone();
+        assert!(s.toggle_path(app.clone(), Usage::default(), "Foo.app"));
+        confirm_review(&mut s);
+        poll_until(&mut s, "the commands", |_, _| fake.calls().len() >= 3);
+        let shown: Vec<String> = fake.calls().iter().map(|c| c.display()).collect();
+        assert!(!app.exists());
+        assert_eq!(
+            shown.iter().filter(|c| *c == "killall Dock").count(),
+            1,
+            "{shown:?}"
+        );
+        assert!(shown.last().unwrap() == "killall Dock", "{shown:?}");
+        assert!(
+            shown.iter().any(|c| c.starts_with("lsregister -u")),
+            "{shown:?}"
+        );
+
+        // No tile: lsregister only, no import and no killall.
+        let (_dir, home, mut s) = session(&["Bar.app/Contents/x"]);
+        let fake = Arc::new(FakeRunner::new(&[]));
+        s.runner = fake.clone();
+        assert!(s.toggle_path(home.join("Bar.app"), Usage::default(), "Bar.app"));
+        confirm_review(&mut s);
+        poll_until(&mut s, "the command", |_, _| !fake.calls().is_empty());
+        std::thread::sleep(Duration::from_millis(100));
+        let shown: Vec<String> = fake.calls().iter().map(|c| c.display()).collect();
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert!(shown[0].starts_with("lsregister -u"));
+    }
+
+    #[test]
+    fn an_after_removal_command_for_a_bundle_that_did_not_move_is_dropped() {
+        let (_dir, home, mut s) = session(&["Foo.app/Contents/x"]);
+        let app = home.join("Foo.app");
+        let fake = Arc::new(
+            FakeRunner::new(&[])
+                .answering(&[("defaults export com.apple.dock -", &dock_with(&app))]),
+        );
+        s.runner = fake.clone();
+        s.pending_commands = vec![
+            (
+                crate::catalog::afterremoval::lsregister_id(&app),
+                crate::catalog::afterremoval::lsregister_spec(&app),
+            ),
+            (
+                "after:dock".into(),
+                crate::catalog::afterremoval::killall_dock_spec(),
+            ),
+            (
+                "after:dock-restart".into(),
+                crate::catalog::afterremoval::killall_dock_spec(),
+            ),
+        ];
+        // The bundle is still there: nothing may run.
+        s.prune_after_removal();
+        assert!(s.pending_commands.is_empty(), "{:?}", s.pending_commands);
     }
 
     /// The session itself refuses; a front end need not remember to.

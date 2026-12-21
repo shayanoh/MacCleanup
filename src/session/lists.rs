@@ -738,6 +738,15 @@ mod tests {
     }
 
     #[test]
+    fn a_removed_launch_daemon_says_a_restart_is_needed() {
+        let (_dir, home, mut s) = session(&["a.txt"]);
+        s.insert_mark(home.join("Library/LaunchDaemons/x.plist"), Usage::default());
+        s.moves_done(Usage::default(), Usage::default());
+        assert_eq!(s.config_hints.len(), 1, "{:?}", s.config_hints);
+        assert!(s.config_hints[0].starts_with("Restart the Mac"));
+    }
+
+    #[test]
     fn no_line_when_nothing_left() {
         let (_dir, home, mut s) = session(&["a.txt"]);
         let app = home.join("Applications/Foo.app");

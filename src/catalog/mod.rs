@@ -12,6 +12,7 @@ pub use command::{
 pub mod resolve;
 pub mod runtimes;
 pub use tools::{Mode, ToolEntry, discover_tools};
+pub mod afterremoval;
 pub mod appfiles;
 pub mod appmgr;
 pub mod apppolicy;
