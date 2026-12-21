@@ -69,6 +69,30 @@ fn plist_program(path: &Path) -> Option<PathBuf> {
     Some(PathBuf::from(prog))
 }
 
+/// Is a launch item's program really gone? Only "not found" means gone: a
+/// program in a folder we may not read is still there, one on a volume that is
+/// not mounted is only away, and one inside an app bundle that is on disk or in
+/// the index belongs to an app that exists.
+fn program_gone(prog: &Path, index: &InstalledIndex) -> bool {
+    if let Ok(rest) = prog.strip_prefix("/Volumes")
+        && let Some(volume) = rest.components().next()
+        && fs::symlink_metadata(Path::new("/Volumes").join(volume)).is_err()
+    {
+        return false;
+    }
+    for anc in prog.ancestors() {
+        let is_app = anc.extension().is_some_and(|x| x == "app");
+        if is_app && (fs::symlink_metadata(anc).is_ok() || index.apps.iter().any(|a| a.path == anc))
+        {
+            return false;
+        }
+    }
+    matches!(
+        fs::metadata(prog),
+        Err(ref e) if e.kind() == std::io::ErrorKind::NotFound
+    )
+}
+
 fn add_part(
     groups: &mut BTreeMap<String, LeftoverGroup>,
     id: String,
@@ -397,11 +421,8 @@ pub fn find_leftovers_with_receipts(
             };
             // Only "not found" means gone: a program in a folder we may not
             // read is still there.
-            let gone = matches!(
-                fs::metadata(&prog),
-                Err(ref e) if e.kind() == std::io::ErrorKind::NotFound
-            );
-            if allowed(&id) && gone {
+            let gone = program_gone(&prog, index);
+            if allowed(&id) && gone && !super::sdkids::brew_service(&id) {
                 let outside = !e.path().starts_with(home);
                 add_part(&mut groups, id, e.path(), dir, outside);
             }
@@ -432,10 +453,13 @@ pub fn find_leftovers_with_receipts(
                 .iter()
                 .any(|u| squashed.contains(u.as_str()))
     });
+    groups.retain(|_, g| !super::sdkids::brew_service(&g.id));
     let mut found = merge_children(groups);
     for g in &mut found {
         if super::sdkids::shared_sdk(&g.id) {
             g.note = Some(super::sdkids::SHARED_SDK_NOTE.to_string());
+        } else if super::sdkids::vendor_protected(&g.id) {
+            g.note = Some(super::sdkids::PROTECTED_VENDOR_NOTE.to_string());
         }
     }
     LeftoversState::Ready(found)
@@ -880,6 +904,110 @@ mod tests {
             plist::Value::Array(vec![program.into()]),
         );
         plist::Value::Dictionary(d).to_file_xml(path).unwrap();
+    }
+
+    #[test]
+    fn protected_vendor_item_listed_dimmed_with_vendor_uninstaller_reason() {
+        let e = env();
+        daemon(
+            &e.lib.join("LaunchDaemons/com.crowdstrike.falcon.plist"),
+            "/nonexistent/falcond",
+        );
+        touch(&e.lib.join("PrivilegedHelperTools/com.crowdstrike.falcon"));
+        // A lookalike is an ordinary leftover.
+        daemon(
+            &e.lib.join("LaunchDaemons/com.crowdstrikes.other.plist"),
+            "/nonexistent/x",
+        );
+        let g = run(&e, &index(&[], &[], true));
+        let falcon = g
+            .iter()
+            .find(|g| g.id == "com.crowdstrike.falcon")
+            .expect("listed");
+        assert!(
+            falcon
+                .note
+                .as_deref()
+                .unwrap()
+                .contains("vendor's own uninstaller")
+        );
+        let other = g
+            .iter()
+            .find(|g| g.id == "com.crowdstrikes.other")
+            .expect("lookalike");
+        assert!(other.note.is_none());
+    }
+
+    #[test]
+    fn sh_brew_and_homebrew_mxcl_never_listed() {
+        let e = env();
+        daemon(
+            &e.home
+                .join("Library/LaunchAgents/homebrew.mxcl.postgresql.plist"),
+            "/nonexistent/pg",
+        );
+        daemon(
+            &e.lib.join("LaunchDaemons/sh.brew.thing.plist"),
+            "/nonexistent/t",
+        );
+        mk(&e.home.join("Library/Caches/homebrew.mxcl.redis"));
+        assert!(run(&e, &index(&[], &[], true)).is_empty());
+    }
+
+    #[test]
+    fn program_on_unmounted_volume_not_listed() {
+        let e = env();
+        daemon(
+            &e.lib.join("LaunchDaemons/com.gone.disk.plist"),
+            "/Volumes/ZZ-not-mounted-volume/helper",
+        );
+        assert!(run(&e, &index(&[], &[], true)).is_empty());
+        // On a mounted volume a missing program still means gone.
+        let mounted = fs::read_dir("/Volumes")
+            .unwrap()
+            .flatten()
+            .next()
+            .map(|d| d.path());
+        if let Some(v) = mounted {
+            daemon(
+                &e.lib.join("LaunchDaemons/com.gone.mounted.plist"),
+                v.join("definitely-missing-helper").to_str().unwrap(),
+            );
+            let g = run(&e, &index(&[], &[], true));
+            assert!(g.iter().any(|g| g.id == "com.gone.mounted"), "{g:?}");
+        }
+    }
+
+    #[test]
+    fn program_inside_a_bundle_that_exists_or_is_indexed_is_not_gone() {
+        let e = env();
+        let bundle = e.lib.join("Foo.app");
+        mk(&bundle.join("Contents/MacOS"));
+        daemon(
+            &e.lib.join("LaunchDaemons/com.pres.helper.plist"),
+            bundle.join("Contents/MacOS/missing").to_str().unwrap(),
+        );
+        let elsewhere = e.lib.join("Bar.app");
+        daemon(
+            &e.lib.join("LaunchDaemons/com.idx.helper.plist"),
+            elsewhere.join("Contents/MacOS/x").to_str().unwrap(),
+        );
+        daemon(
+            &e.lib.join("LaunchDaemons/com.vanished.helper.plist"),
+            e.lib.join("Baz.app/Contents/MacOS/x").to_str().unwrap(),
+        );
+        let mut idx = index(&[], &[], true);
+        idx.apps.push(AppBundle {
+            path: elsewhere,
+            id: "com.idx.helper".into(),
+            name: "Bar".into(),
+            version: String::new(),
+            executable: PathBuf::new(),
+            owner: "u".into(),
+            last_used: 0,
+        });
+        let ids: Vec<String> = run(&e, &idx).into_iter().map(|g| g.id).collect();
+        assert_eq!(ids, ["com.vanished.helper"], "{ids:?}");
     }
 
     #[test]
