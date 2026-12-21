@@ -383,6 +383,52 @@ fn resolved(path: &Path) -> Option<PathBuf> {
     Some(fs::canonicalize(path.parent()?).ok()?.join(name))
 }
 
+/// Browsers' native-messaging folders under `Application Support`.
+const NATIVE_HOST_DIRS: &[&str] = &[
+    "Google/Chrome/NativeMessagingHosts",
+    "Chromium/NativeMessagingHosts",
+    "Microsoft Edge/NativeMessagingHosts",
+    "BraveSoftware/Brave-Browser/NativeMessagingHosts",
+    "Mozilla/NativeMessagingHosts",
+];
+
+/// The `path` a native-messaging manifest names. Regular file of at most
+/// 64 KiB, parsed as JSON data, never run or shell-parsed; absolute only.
+fn manifest_path(file: &Path) -> Option<PathBuf> {
+    const CAP: u64 = 64 << 10;
+    let meta = fs::symlink_metadata(file).ok()?;
+    if !meta.is_file() || meta.len() > CAP {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
+    let p = PathBuf::from(v.get("path")?.as_str()?);
+    p.is_absolute().then_some(p)
+}
+
+/// Native-messaging manifests whose host program is inside the app's bundle
+/// (links resolved), whatever the manifest is called.
+fn native_host_parts(app: &AppBundle, hl: &Path, lib: &Path, out: &mut Vec<AppPart>) {
+    let Some(bundle) = resolved(&app.path) else {
+        return;
+    };
+    for (base, outside) in [
+        (hl.join("Application Support"), false),
+        (lib.join("Application Support"), true),
+    ] {
+        for rel in NATIVE_HOST_DIRS {
+            for (name, path) in entries(&base.join(rel)) {
+                if name.ends_with(".json")
+                    && manifest_path(&path)
+                        .and_then(|prog| resolved(&prog))
+                        .is_some_and(|prog| prog.starts_with(&bundle))
+                {
+                    push_if_exists(out, path, "Browser integration", outside);
+                }
+            }
+        }
+    }
+}
+
 /// Launch items of the user and of `/Library` that run a program inside the
 /// app's bundle, whatever the item's file is called.
 fn launch_item_parts(app: &AppBundle, hl: &Path, lib: &Path, out: &mut Vec<AppPart>) {
@@ -531,6 +577,7 @@ pub fn parts_of(app: &AppBundle, siblings: &[AppBundle], home: &Path, lib: &Path
         id_parts(i, &hl, lib, &mut out);
     }
     launch_item_parts(app, &hl, lib, &mut out);
+    native_host_parts(app, &hl, lib, &mut out);
     push_if_exists(
         &mut out,
         hl.join("Application Support").join(name),
@@ -1305,6 +1352,132 @@ mod tests {
         );
         assert_eq!(launch_program(&args), Some(PathBuf::from("/c/d")));
         assert_eq!(launch_program(&d.path().join("missing.plist")), None);
+    }
+
+    fn manifest(dir: &Path, name: &str, path: &Path) -> PathBuf {
+        fs::create_dir_all(dir).unwrap();
+        let p = dir.join(name);
+        fs::write(
+            &p,
+            format!(
+                r#"{{"name":"x","type":"stdio","path":"{}"}}"#,
+                path.display()
+            ),
+        )
+        .unwrap();
+        p
+    }
+
+    #[test]
+    fn manifest_path_inside_bundle_found() {
+        let e = env();
+        let a = kratos(&e);
+        let host = a.path.join("Contents/MacOS/host");
+        touch(&host);
+        let chrome = e
+            .home
+            .join("Library/Application Support/Google/Chrome/NativeMessagingHosts");
+        let m = manifest(&chrome, "com.vendor.host.json", &host);
+        let sys = manifest(
+            &e.lib
+                .join("Application Support/Mozilla/NativeMessagingHosts"),
+            "other-name.json",
+            &host,
+        );
+        let got = all(&e, &a);
+        let home_part = got.iter().find(|p| p.path == m).expect("home manifest");
+        assert!(!home_part.outside_home && home_part.label == "Browser integration");
+        assert!(
+            got.iter()
+                .find(|p| p.path == sys)
+                .expect("library")
+                .outside_home
+        );
+    }
+
+    #[test]
+    fn path_outside_not_found() {
+        let e = env();
+        let a = kratos(&e);
+        let other = e.home.join("tools/host");
+        touch(&other);
+        let dir = e
+            .home
+            .join("Library/Application Support/Microsoft Edge/NativeMessagingHosts");
+        let m = manifest(&dir, "a.json", &other);
+        let rel = dir.join("rel.json");
+        fs::write(&rel, r#"{"path":"host"}"#).unwrap();
+        let got = all(&e, &a);
+        assert!(got.iter().all(|p| p.path != m && p.path != rel));
+    }
+
+    #[test]
+    fn symlinked_manifest_refused() {
+        let e = env();
+        let a = kratos(&e);
+        let host = a.path.join("Contents/MacOS/host");
+        touch(&host);
+        let real = manifest(&e.home.join("elsewhere"), "real.json", &host);
+        let dir = e
+            .home
+            .join("Library/Application Support/BraveSoftware/Brave-Browser/NativeMessagingHosts");
+        fs::create_dir_all(&dir).unwrap();
+        let link = dir.join("link.json");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(all(&e, &a).iter().all(|p| p.path != link));
+    }
+
+    #[test]
+    fn over_64_kib_refused_and_invalid_json_skipped() {
+        let e = env();
+        let a = kratos(&e);
+        let host = a.path.join("Contents/MacOS/host");
+        touch(&host);
+        let dir = e
+            .home
+            .join("Library/Application Support/Chromium/NativeMessagingHosts");
+        fs::create_dir_all(&dir).unwrap();
+        let big = dir.join("big.json");
+        fs::write(
+            &big,
+            format!(
+                r#"{{"path":"{}","pad":"{}"}}"#,
+                host.display(),
+                "x".repeat(70_000)
+            ),
+        )
+        .unwrap();
+        let bad = dir.join("bad.json");
+        fs::write(&bad, b"{ not json").unwrap();
+        let notstr = dir.join("num.json");
+        fs::write(&notstr, br#"{"path":5}"#).unwrap();
+        let got = all(&e, &a);
+        assert!(
+            got.iter()
+                .all(|p| p.path != big && p.path != bad && p.path != notstr)
+        );
+    }
+
+    #[test]
+    fn firefox_under_mozilla_and_library_both_read() {
+        let e = env();
+        let a = kratos(&e);
+        let host = a.path.join("Contents/MacOS/host");
+        touch(&host);
+        let m1 = manifest(
+            &e.home
+                .join("Library/Application Support/Mozilla/NativeMessagingHosts"),
+            "ff.json",
+            &host,
+        );
+        let m2 = manifest(
+            &e.lib
+                .join("Application Support/Mozilla/NativeMessagingHosts"),
+            "ff2.json",
+            &host,
+        );
+        let got = all(&e, &a);
+        assert!(got.iter().any(|p| p.path == m1) && got.iter().any(|p| p.path == m2));
     }
 
     #[test]
