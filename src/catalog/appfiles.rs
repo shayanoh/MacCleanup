@@ -143,6 +143,43 @@ pub fn temp_parts(id: &str, temp: &super::tempfiles::TempInput) -> Vec<AppPart> 
         .collect()
 }
 
+/// The id a sandbox container says it belongs to: `MCMMetadataIdentifier` in
+/// the plist macOS keeps inside it. A regular file only (never a link), at most
+/// 1 MiB; anything unreadable or without the key is `None`.
+pub fn container_identifier(dir: &Path) -> Option<String> {
+    const CAP: u64 = 1 << 20;
+    let file = dir.join(".com.apple.containermanagerd.metadata.plist");
+    let meta = fs::symlink_metadata(&file).ok()?;
+    if !meta.is_file() || meta.len() > CAP {
+        return None;
+    }
+    let v = plist::Value::from_file(&file).ok()?;
+    let id = v
+        .as_dictionary()?
+        .get("MCMMetadataIdentifier")?
+        .as_string()?;
+    super::apps::plain_component(id).then(|| id.to_string())
+}
+
+/// UUID-named folders of `~/Library/Containers` whose metadata names one of
+/// the app's ids (its own, or a helper nested in the bundle).
+fn uuid_container_parts(app: &AppBundle, hl: &Path, out: &mut Vec<AppPart>) {
+    let ids: Vec<String> = std::iter::once(app.id.clone())
+        .chain(
+            super::apps::nested_bundles(&app.path)
+                .into_iter()
+                .map(|(id, _)| id),
+        )
+        .collect();
+    for (name, path) in entries(&hl.join("Containers")) {
+        if is_uuid(&name)
+            && container_identifier(&path).is_some_and(|c| ids.iter().any(|i| *i == c))
+        {
+            push_if_exists(out, path, "Containers", false);
+        }
+    }
+}
+
 /// Shortest program name or id used to match by name (the `s-s-h` case).
 pub const MIN_NAME: usize = 5;
 
@@ -169,7 +206,8 @@ fn starts_with_date(s: &str) -> bool {
         })
 }
 
-fn is_uuid(s: &str) -> bool {
+/// `FA4B16EA-1111-2222-3333-444455556666`.
+pub fn is_uuid(s: &str) -> bool {
     s.len() == 36
         && s.bytes().enumerate().all(|(i, c)| match i {
             8 | 13 | 18 | 23 => c == b'-',
@@ -406,6 +444,7 @@ pub fn parts_of(app: &AppBundle, siblings: &[AppBundle], home: &Path, lib: &Path
     exes.dedup();
     exact_name_parts(id, &exes, home, lib, &mut out);
     plugin_parts(id, home, lib, &mut out);
+    uuid_container_parts(app, &hl, &mut out);
     // The vendor folder (`Application Support/Autodesk`).
     let vendor = vendor_of(id);
     if !BIG_VENDORS.contains(&vendor.as_str())
@@ -897,6 +936,87 @@ mod tests {
         // SAFETY: getuid has no preconditions.
         let t = crate::catalog::tempfiles::discover_temp(&[r], &runner, unsafe { libc::getuid() });
         assert!(temp_parts("com.foo.kratos", &t).is_empty());
+    }
+
+    fn container(base: &Path, uuid: &str, id: &str) -> PathBuf {
+        let d = base.join("Library/Containers").join(uuid);
+        fs::create_dir_all(&d).unwrap();
+        let text = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>MCMMetadataIdentifier</key><string>{id}</string></dict></plist>"#
+        );
+        fs::write(d.join(".com.apple.containermanagerd.metadata.plist"), text).unwrap();
+        d
+    }
+
+    #[test]
+    fn uuid_container_joins_app_by_identifier() {
+        let e = env();
+        let a = kratos(&e);
+        let c = container(
+            &e.home,
+            "FA4B16EA-1111-2222-3333-444455556666",
+            "com.foo.kratos",
+        );
+        container(
+            &e.home,
+            "AAAAAAAA-1111-2222-3333-444455556666",
+            "com.other.thing",
+        );
+        let parts = all(&e, &a);
+        let got: Vec<&AppPart> = parts.iter().filter(|p| p.label == "Containers").collect();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0].path, c);
+    }
+
+    #[test]
+    fn nested_helper_identifier_joins_too() {
+        let e = env();
+        let a = kratos(&e);
+        bundle(
+            &a.path.join("Contents/Library/LoginItems"),
+            "H.app",
+            "com.foo.kratos.helper",
+        );
+        let c = container(
+            &e.home,
+            "FA4B16EA-1111-2222-3333-444455556666",
+            "com.foo.kratos.helper",
+        );
+        assert!(all(&e, &a).iter().any(|p| p.path == c));
+    }
+
+    #[test]
+    fn unreadable_plist_and_missing_key_are_none() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        assert_eq!(container_identifier(dir), None, "no file");
+        let f = dir.join(".com.apple.containermanagerd.metadata.plist");
+        fs::write(&f, b"\x00 not a plist").unwrap();
+        assert_eq!(container_identifier(dir), None, "garbage");
+        fs::write(&f, r#"<?xml version="1.0"?><plist version="1.0"><dict><key>Other</key><string>x</string></dict></plist>"#).unwrap();
+        assert_eq!(container_identifier(dir), None, "no key");
+        fs::write(&f, vec![b' '; 2 << 20]).unwrap();
+        assert_eq!(container_identifier(dir), None, "over the size cap");
+    }
+
+    #[test]
+    fn symlinked_metadata_file_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let real = d.path().join("real.plist");
+        fs::write(&real, r#"<?xml version="1.0"?><plist version="1.0"><dict><key>MCMMetadataIdentifier</key><string>com.foo.kratos</string></dict></plist>"#).unwrap();
+        let c = d.path().join("c");
+        fs::create_dir(&c).unwrap();
+        std::os::unix::fs::symlink(&real, c.join(".com.apple.containermanagerd.metadata.plist"))
+            .unwrap();
+        assert_eq!(container_identifier(&c), None);
+    }
+
+    #[test]
+    fn a_container_not_named_by_a_uuid_is_not_read() {
+        let e = env();
+        let a = kratos(&e);
+        let c = container(&e.home, "not-a-uuid", "com.foo.kratos");
+        assert!(all(&e, &a).iter().all(|p| p.path != c));
     }
 
     #[test]

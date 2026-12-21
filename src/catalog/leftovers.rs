@@ -73,10 +73,22 @@ fn add_part(
     label: &str,
     outside: bool,
 ) {
+    let why = format!("no app with id {id} is installed");
+    add_part_why(groups, id, path, label, outside, why);
+}
+
+fn add_part_why(
+    groups: &mut BTreeMap<String, LeftoverGroup>,
+    id: String,
+    path: PathBuf,
+    label: &str,
+    outside: bool,
+    why: String,
+) {
     let g = groups
         .entry(id.to_ascii_lowercase())
         .or_insert_with(|| LeftoverGroup {
-            reason: format!("no app with id {id} is installed"),
+            reason: why,
             id,
             parts: Vec::new(),
         });
@@ -210,6 +222,25 @@ pub fn find_leftovers_with(
             } else {
                 name.clone()
             };
+            // A UUID-named container says whose it is inside.
+            if dir == "Containers" && super::appfiles::is_uuid(&name) {
+                if let Some(id) = super::appfiles::container_identifier(&e.path())
+                    .and_then(|c| id_of(&c))
+                    .filter(|id| allowed(id))
+                {
+                    add_part_why(
+                        &mut groups,
+                        id.clone(),
+                        e.path(),
+                        dir,
+                        false,
+                        format!(
+                            "its container metadata names {id}, and no app with that id is installed"
+                        ),
+                    );
+                }
+                continue;
+            }
             let Some(id) = id_of(&base) else { continue };
             if allowed(&id) {
                 add_part(&mut groups, id, e.path(), dir, false);
@@ -336,6 +367,64 @@ mod tests {
 
     fn run(e: &Env, idx: &InstalledIndex) -> Vec<LeftoverGroup> {
         ready(find_leftovers(idx, &e.home, &e.lib, &[], LATER))
+    }
+
+    fn uuid_container(e: &Env, uuid: &str, id: &str) -> PathBuf {
+        let d = e.home.join("Library/Containers").join(uuid);
+        fs::create_dir_all(&d).unwrap();
+        let text = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>MCMMetadataIdentifier</key><string>{id}</string></dict></plist>"#
+        );
+        fs::write(d.join(".com.apple.containermanagerd.metadata.plist"), text).unwrap();
+        d
+    }
+
+    #[test]
+    fn leftover_from_uuid_container_passes_same_checks_as_named() {
+        let e = env();
+        let u = "FA4B16EA-1111-2222-3333-444455556666";
+        let c = uuid_container(&e, u, "com.gone.thing");
+        // Not installed -> listed, with the reason that names the metadata.
+        let g = run(&e, &index(&[], &[], true));
+        let found = g.iter().find(|g| g.id == "com.gone.thing").expect("listed");
+        assert_eq!(found.parts[0].path, c);
+        assert!(
+            found.reason.contains("container") && found.reason.contains("com.gone.thing"),
+            "{}",
+            found.reason
+        );
+        // Installed -> not listed. Apple's -> not listed. Not id-shaped -> not listed.
+        assert!(
+            run(&e, &index(&["com.gone.thing"], &[], true))
+                .iter()
+                .all(|g| g.id != "com.gone.thing")
+        );
+        uuid_container(&e, "AAAAAAAA-1111-2222-3333-444455556666", "com.apple.foo");
+        uuid_container(&e, "BBBBBBBB-1111-2222-3333-444455556666", "nodots");
+        let ids: Vec<String> = run(&e, &index(&[], &[], true))
+            .into_iter()
+            .map(|g| g.id)
+            .collect();
+        assert_eq!(ids, ["com.gone.thing"]);
+    }
+
+    #[test]
+    fn a_running_program_or_a_recent_touch_keeps_a_uuid_container_out() {
+        let e = env();
+        let c = uuid_container(&e, "FA4B16EA-1111-2222-3333-444455556666", "com.gone.thing");
+        // Recent: "now" just after the files exist.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let recent = ready(find_leftovers(
+            &index(&[], &[], true),
+            &e.home,
+            &e.lib,
+            &[],
+            now,
+        ));
+        assert!(recent.iter().all(|g| g.id != "com.gone.thing"), "{c:?}");
     }
 
     #[test]
