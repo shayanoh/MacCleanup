@@ -104,6 +104,8 @@ fn add_part_why(
             outside_home: outside,
             temp: false,
             locked: None,
+            kept: false,
+            warn: None,
         });
     }
 }

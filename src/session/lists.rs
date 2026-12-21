@@ -683,6 +683,53 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_folder_is_skipped_by_bulk_marks_and_its_review_needs_y() {
+        use crate::session::types::Consent;
+        let (dir, home, mut s) =
+            session(&["Library/Application Support/Google/Chrome/Default/Login Data"]);
+        let base = dir.path().canonicalize().unwrap();
+        let apps = base.join("Applications");
+        write_app(&apps, "Google Chrome", "com.google.Chrome");
+        s.runner = Arc::new(FakeRunner::new(&[]));
+        s.set_app_roots(vec![apps], base.join("lib"));
+        s.show(Screen::Uninstall);
+        wait_apps(&mut s);
+        let g = s
+            .targets
+            .groups
+            .iter()
+            .find(|g| g.section == SectionKind::Apps)
+            .unwrap();
+        let profile = home.join("Library/Application Support/Google/Chrome");
+        let row = g
+            .rows
+            .iter()
+            .find(|r| r.row.path == profile)
+            .expect("profile row");
+        assert!(row.kept, "bulk marks skip it");
+        assert!(row.note.as_deref().unwrap().contains("logins"));
+        // Marked by hand it can be reviewed, but Enter never confirms.
+        let key = crate::targets::LineKey::Row {
+            group: g.key(),
+            path: profile.clone(),
+            command: None,
+        };
+        s.toggle_target(&key, Page::Uninstall);
+        assert!(s.marks.contains_key(&profile));
+        s.open_review();
+        let Some(Dialog::Review(r)) = &s.dialog else {
+            panic!("no review");
+        };
+        assert!(r.items.iter().any(|i| i.warn.is_some()));
+        assert!(r.needs_y());
+        assert!(
+            !s.confirm(s.dialog_id, Consent::DefaultKey),
+            "Enter never confirms"
+        );
+        assert!(s.dialog.is_some());
+    }
+
+    #[test]
     fn r_on_another_page_leaves_the_apps_unread_until_shown() {
         let (dir, _home, mut s) = session(&["a.txt"]);
         let base = dir.path().canonicalize().unwrap();

@@ -505,8 +505,8 @@ fn add_app_groups(
                 .map(|p| PartSpec {
                     path: p.path.clone(),
                     label: p.label.clone(),
-                    why: p.label.clone(),
-                    bulk_skip: (p.outside_home && p.label != "app") || p.shared_vendor,
+                    why: p.warn.clone().unwrap_or_else(|| p.label.clone()),
+                    bulk_skip: (p.outside_home && p.label != "app") || p.shared_vendor || p.kept,
                     lock: p.locked.clone(),
                     shared_with: if p.shared_vendor {
                         partners.clone()
@@ -2198,6 +2198,8 @@ mod tests {
             outside_home: false,
             temp: false,
             locked: None,
+            kept: false,
+            warn: None,
         }
     }
 

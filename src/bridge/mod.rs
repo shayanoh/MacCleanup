@@ -1838,6 +1838,7 @@ mod tests {
             usage: Usage::new(1, 1),
             safety: crate::safety::Safety::Caution,
             needs_admin: true,
+            warn: None,
         };
         command_review(&mut b, vec![item], Vec::new());
         let p = ask(&mut b);

@@ -60,6 +60,9 @@ pub struct ReviewItem {
     /// Outside home in a folder we cannot write to: moving it will ask for
     /// the password (through the system's own prompt).
     pub needs_admin: bool,
+    /// Said under it: the user's own data (a browser profile). A review with
+    /// one needs `y` to confirm.
+    pub warn: Option<String>,
 }
 
 /// A tool's own cleanup command in the review.
@@ -135,7 +138,7 @@ impl Review {
     /// commands cannot be undone, and a password prompt must not come as a
     /// surprise.
     pub fn needs_y(&self) -> bool {
-        !self.commands.is_empty() || self.items.iter().any(|i| i.needs_admin)
+        !self.commands.is_empty() || self.items.iter().any(|i| i.needs_admin || i.warn.is_some())
     }
 
     /// Lines of the review's scrolling list: one per folder, then the

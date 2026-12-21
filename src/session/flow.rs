@@ -114,6 +114,7 @@ impl Session {
                 safety: self.policy.classify_real(path),
                 needs_admin: !path.starts_with(self.policy.home())
                     && path.parent().is_none_or(|p| !crate::elevate::can_write(p)),
+                warn: self.part_warning(path),
             })
             .collect();
         items.sort_by(|a, b| {
@@ -139,6 +140,16 @@ impl Session {
             space,
             problems,
         }));
+    }
+
+    /// The warning an app's page puts on this folder (its profile data).
+    fn part_warning(&self, path: &Path) -> Option<String> {
+        self.apps_input
+            .iter()
+            .flat_map(|a| a.installed.iter())
+            .flat_map(|g| g.parts.iter())
+            .find(|p| p.path == path)
+            .and_then(|p| p.warn.clone())
     }
 
     /// `x`: the review becomes the "delete for good" question.

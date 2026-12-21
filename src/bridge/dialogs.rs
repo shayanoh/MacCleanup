@@ -164,6 +164,8 @@ pub struct ReviewItemView {
     pub disk: u64,
     pub safety: &'static str,
     pub needs_admin: bool,
+    /// Said under the path (profile data).
+    pub warn: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -210,6 +212,7 @@ fn review_view(r: &Review, session: &Session) -> ReviewView {
                 disk: i.usage.disk,
                 safety: safety_name(i.safety),
                 needs_admin: i.needs_admin,
+                warn: i.warn.as_deref().map(clean_text),
             })
             .collect(),
         more: r.items.len().saturating_sub(REVIEW_CAP),

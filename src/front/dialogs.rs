@@ -634,13 +634,18 @@ fn review(ctx: Ctx) -> impl IntoElement {
                                         item.with(|i| {
                                             i.as_ref().map_or_else(String::new, |i| {
                                                 format!(
-                                                    "{}{}",
+                                                    "{}{}{}",
                                                     i.path,
                                                     if i.needs_admin {
                                                         " (asks for your password)"
                                                     } else {
                                                         ""
-                                                    }
+                                                    },
+                                                    i.warn
+                                                        .as_ref()
+                                                        .map_or_else(String::new, |w| format!(
+                                                            "  ·  {w}"
+                                                        ))
                                                 )
                                             })
                                         })

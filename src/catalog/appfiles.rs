@@ -19,7 +19,15 @@ pub struct AppPart {
     pub temp: bool,
     /// Why it cannot be marked now (`in use by <program>`).
     pub locked: Option<String>,
+    /// Skipped by bulk marks (the user's own data).
+    pub kept: bool,
+    /// Said in the review, and the review then needs `y`: a folder of the
+    /// user's own data (a browser profile).
+    pub warn: Option<String>,
 }
+
+/// What the review says under a known app's profile folder.
+pub const PROFILE_WARN: &str = "Profile data: logins, history and settings of this app. Moved to ToBeDeleted, but you lose them if you empty it";
 
 /// Vendors whose ids span unrelated apps: their vendor-wide folders are never
 /// attached to one app (their per-app folders still match by full id).
@@ -101,6 +109,8 @@ fn push_if_exists(out: &mut Vec<AppPart>, path: PathBuf, label: &str, outside_ho
             outside_home,
             temp: false,
             locked: None,
+            kept: false,
+            warn: None,
         });
     }
 }
@@ -139,6 +149,8 @@ pub fn temp_parts(id: &str, temp: &super::tempfiles::TempInput) -> Vec<AppPart> 
             outside_home: true,
             temp: true,
             locked: e.locked.clone(),
+            kept: false,
+            warn: None,
         })
         .collect()
 }
@@ -174,6 +186,29 @@ fn uuid_container_parts(app: &AppBundle, hl: &Path, out: &mut Vec<AppPart>) {
     for (name, path) in entries(&hl.join("Containers")) {
         if is_uuid(&name) && container_identifier(&path).is_some_and(|c| ids.contains(&c)) {
             push_if_exists(out, path, "Containers", false);
+        }
+    }
+}
+
+/// The folders of a large app that are named after the product, from the
+/// table in `knownapps`. Only folders that exist; a profile folder is kept
+/// out of bulk marks and carries the review's warning.
+fn known_parts(id: &str, hl: &Path, out: &mut Vec<AppPart>) {
+    for f in super::knownapps::folders_for(id) {
+        let path = hl.join(f.rel);
+        if !f.profile {
+            push_if_exists(out, path, "Caches", false);
+        } else if fs::symlink_metadata(&path).is_ok() && !out.iter().any(|p| p.path == path) {
+            out.push(AppPart {
+                path,
+                label: "Profile data".to_string(),
+                shared_vendor: false,
+                outside_home: false,
+                temp: false,
+                locked: None,
+                kept: true,
+                warn: Some(PROFILE_WARN.to_string()),
+            });
         }
     }
 }
@@ -443,6 +478,7 @@ pub fn parts_of(app: &AppBundle, siblings: &[AppBundle], home: &Path, lib: &Path
     exact_name_parts(id, &exes, home, lib, &mut out);
     plugin_parts(id, home, lib, &mut out);
     uuid_container_parts(app, &hl, &mut out);
+    known_parts(id, &hl, &mut out);
     // The vendor folder (`Application Support/Autodesk`).
     let vendor = vendor_of(id);
     if !BIG_VENDORS.contains(&vendor.as_str())
@@ -465,6 +501,8 @@ pub fn parts_of(app: &AppBundle, siblings: &[AppBundle], home: &Path, lib: &Path
                         outside_home: false,
                         temp: false,
                         locked: None,
+                        kept: false,
+                        warn: None,
                     });
                 }
             }
@@ -1015,6 +1053,76 @@ mod tests {
         let a = kratos(&e);
         let c = container(&e.home, "not-a-uuid", "com.foo.kratos");
         assert!(all(&e, &a).iter().all(|p| p.path != c));
+    }
+
+    fn chrome(e: &Env) -> AppBundle {
+        let a = app(
+            &e.home.join("Applications/Google Chrome.app"),
+            "com.google.Chrome",
+            "Google Chrome",
+        );
+        mk(&a.path);
+        a
+    }
+
+    #[test]
+    fn a_known_apps_profile_folder_is_kept_and_warned_and_its_cache_is_plain() {
+        let e = env();
+        let a = chrome(&e);
+        let hl = e.home.join("Library");
+        mk(&hl.join("Application Support/Google/Chrome/Default"));
+        mk(&hl.join("Caches/Google/Chrome"));
+        let parts = all(&e, &a);
+        let profile = parts
+            .iter()
+            .find(|p| p.label == "Profile data")
+            .expect("profile row");
+        assert!(profile.kept);
+        assert!(
+            profile
+                .warn
+                .as_deref()
+                .is_some_and(|w| w.contains("logins")),
+            "{:?}",
+            profile.warn
+        );
+        assert!(profile.path.ends_with("Application Support/Google/Chrome"));
+        let cache = parts
+            .iter()
+            .find(|p| p.path.ends_with("Caches/Google/Chrome"))
+            .unwrap();
+        assert!(!cache.kept && cache.warn.is_none());
+    }
+
+    #[test]
+    fn missing_folder_not_added_and_the_vendor_folder_never_is() {
+        let e = env();
+        let a = chrome(&e);
+        mk(&e.home.join("Library/Application Support/Google/Other"));
+        let parts = all(&e, &a);
+        assert!(parts.iter().all(|p| p.label != "Profile data"));
+        assert!(
+            parts
+                .iter()
+                .all(|p| p.path != e.home.join("Library/Application Support/Google"))
+        );
+    }
+
+    #[test]
+    fn id_difference_in_case_gives_one_profile_row() {
+        let e = env();
+        let a = app(
+            &e.home.join("Applications/Google Chrome.app"),
+            "com.Google.CHROME",
+            "Google Chrome",
+        );
+        mk(&a.path);
+        mk(&e.home.join("Library/Application Support/Google/Chrome"));
+        let parts = all(&e, &a);
+        assert_eq!(
+            parts.iter().filter(|p| p.label == "Profile data").count(),
+            1
+        );
     }
 
     #[test]
