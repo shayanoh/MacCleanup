@@ -55,6 +55,21 @@ Rules the front end must keep:
   Dock Quit cannot be cancelled, so `RunEvent::Exit` blocks until no job runs
   (`quit::finish`); nothing there may use `println!`.
 
+## Manual test: the password step (milestone 8)
+
+The real `osascript` prompt, a cancelled prompt and a session with no GUI are tested only with fakes. Before a release that changes `elevate.rs`, run this list on a Mac with a **throwaway app and a throwaway launch daemon** you install for it (an empty `.app` in `/Applications` and a plist in `/Library/LaunchDaemons` that runs `/bin/sleep 3600`, owned by root). Write the result next to each line.
+
+1. **Accept.** Mark the throwaway app, review, confirm with `y`, type the password. The app is gone from `/Applications` and is in ToBeDeleted. Expected: one prompt for everything.
+2. **Cancel.** Same, close the prompt. Expected: nothing moved, the "run it yourself" dialog shows the exact `sudo mv` and `chown` lines, `Esc` gives the slots back (`ToBeDeleted/items` has no empty folders).
+3. **No GUI session.** Run from `ssh` into the Mac. Expected: the prompt fails, the manual dialog appears, nothing moved.
+4. **Identity guard.** Mark the app, open the review, then in another terminal replace `/Applications/<app>` by a symlink to another folder (`mv` the app away, `ln -s`). Confirm and type the password. Expected: the symlink is left where it is, the result says "changed since the review, look again", the real app was not touched.
+5. **Daemon bootout, then move.** Load the daemon (`sudo launchctl bootstrap system /Library/LaunchDaemons/<plist>`), mark it, confirm. Expected: `launchctl print system/<label>` says it is not loaded, the plist is in ToBeDeleted, `pgrep -f "sleep 3600"` finds nothing.
+6. **Daemon still running.** Make the daemon ignore a stop (a plist with `KeepAlive` and a program that traps `TERM` is enough), mark it, confirm. Expected: the file stays and the result says "still running after launchctl bootout".
+7. **Restore of a daemon.** Restore the item from ToBeDeleted (`r`). Expected: a question that says it asks for the password, `y`, the prompt, then `ls -l /Library/LaunchDaemons/<plist>` shows `root wheel` and `launchctl bootstrap` loads it again. Also check the same on an old build: the restore fails with a permission error (this confirms the gap the feature closes).
+8. **Cancelled restore.** Restore again and close the prompt. Expected: the manual dialog with `sudo mv` and `chown <uid>:<gid>`; run them by hand, press `r`, the entry leaves ToBeDeleted.
+9. **`port uninstall`.** With MacPorts installed, install a small port with an app bundle, mark its app in Uninstall, confirm. Expected: one prompt, the review row said "asks for your password; cannot be cancelled once started", the app folder is gone and `port installed` no longer lists it.
+10. **Receipt moved out and back** (added with the receipts, milestone 8 Task 19): install a throwaway `.pkg`, move its receipt out through the prompt, `pkgutil --pkgs` must not list it; restore it, `pkgutil --pkgs` must list it again.
+
 ## Design documents
 
 - Design: [`superpowers/specs/2026-11-06-maccleanup-design.md`](superpowers/specs/2026-11-06-maccleanup-design.md)
