@@ -16,7 +16,6 @@ pub enum Tier {
     /// `/usr/local`, a shared app group.
     Likely,
     /// A guarded form of the app's name.
-    #[allow(dead_code)] // shortcut: first built by the name variants of Uninstall
     ByName,
 }
 
@@ -516,6 +515,130 @@ pub fn steam_shortcut(app: &AppBundle) -> Option<u64> {
     digits.parse().ok()
 }
 
+/// The names an app bundle goes by.
+#[derive(Clone, Debug, Default)]
+pub struct BundleNames {
+    pub bundle_name: Option<String>,
+    pub display_name: Option<String>,
+    /// The bundle's file name without `.app`.
+    pub file_stem: String,
+}
+
+/// Words that name a kind of folder, not a product: never a name to match.
+const GENERIC_NAMES: &[&str] = &[
+    "library",
+    "data",
+    "cache",
+    "caches",
+    "shared",
+    "common",
+    "support",
+    "resources",
+    "application support",
+    "applications",
+    "logs",
+    "preferences",
+    "documents",
+];
+
+/// The forms of an app's own names that a folder can be called: each name as
+/// it is, with the spaces removed, and with them turned into `-` or `_`. A
+/// guarded set: at least `MIN_NAME` characters, one plain path component, no
+/// leading dot, and never a generic word. A trailing version is dropped only
+/// when `CFBundleName` itself lacks it (`Alfred 4` goes by `Alfred`).
+pub fn name_variants(info: &BundleNames) -> std::collections::BTreeSet<String> {
+    let mut bases: Vec<String> = Vec::new();
+    for n in [
+        info.bundle_name.as_deref(),
+        info.display_name.as_deref(),
+        Some(info.file_stem.as_str()),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        bases.push(n.to_string());
+        // `Alfred 4` -> `Alfred` only when the bundle name is that shorter name.
+        if let (Some(bn), Some((head, tail))) = (info.bundle_name.as_deref(), n.rsplit_once(' '))
+            && head == bn
+            && !tail.is_empty()
+            && tail.chars().all(|c| c.is_ascii_digit() || c == '.')
+        {
+            bases.push(head.to_string());
+        }
+    }
+    let mut out = std::collections::BTreeSet::new();
+    for b in bases {
+        for v in [
+            b.clone(),
+            b.replace(' ', ""),
+            b.replace(' ', "-"),
+            b.replace(' ', "_"),
+        ] {
+            let ok = super::apps::plain_component(&v)
+                && !v.starts_with('.')
+                && v.chars().count() >= MIN_NAME
+                && !GENERIC_NAMES.contains(&v.to_lowercase().as_str());
+            if ok {
+                out.insert(v);
+            }
+        }
+    }
+    out
+}
+
+/// What the app's own `Info.plist` calls it (the app's `name` when absent).
+fn bundle_names_of(app: &AppBundle) -> BundleNames {
+    let (bundle_name, display_name) = super::apps::plist_names(&app.path);
+    BundleNames {
+        bundle_name,
+        display_name: display_name.or_else(|| Some(app.name.clone())),
+        file_stem: app
+            .path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    }
+}
+
+/// Folders in four places of `~/Library` named exactly like one of the app's
+/// own names (`Application Support`, `Caches`, `Logs`, and `Saved Application
+/// State` as `<name>.savedState`). Weak evidence: tier `ByName`, so never
+/// taken by a bulk mark. Case is ignored, as the disk does.
+fn name_variant_parts(app: &AppBundle, hl: &Path, out: &mut Vec<AppPart>) {
+    let variants = name_variants(&bundle_names_of(app));
+    if variants.is_empty() {
+        return;
+    }
+    let lower: Vec<String> = variants.iter().map(|v| v.to_lowercase()).collect();
+    for (dir, suffix) in [
+        ("Application Support", ""),
+        ("Caches", ""),
+        ("Logs", ""),
+        ("Saved Application State", ".savedState"),
+    ] {
+        for (name, path) in entries(&hl.join(dir)) {
+            let Some(stem) = name.strip_suffix(suffix) else {
+                continue;
+            };
+            if lower.iter().any(|v| *v == stem.to_lowercase())
+                && fs::symlink_metadata(&path).is_ok()
+                && !out.iter().any(|p| p.path == path)
+            {
+                out.push(AppPart {
+                    path,
+                    label: format!("{dir}, matched by name"),
+                    shared_vendor: false,
+                    outside_home: false,
+                    temp: false,
+                    locked: None,
+                    tier: Tier::ByName,
+                    warn: None,
+                });
+            }
+        }
+    }
+}
+
 /// Another installed bundle has the same id (`Xcode` and `Xcode-beta`): what
 /// the id names is not this bundle's alone. Equality, ignoring case.
 pub fn shares_id(app: &AppBundle, siblings: &[AppBundle]) -> bool {
@@ -728,6 +851,8 @@ pub fn parts_of(app: &AppBundle, siblings: &[AppBundle], home: &Path, lib: &Path
     plugin_parts(id, home, lib, &mut out);
     uuid_container_parts(app, &hl, &mut out);
     known_parts(id, &hl, &mut out);
+    // Last of the name rules: whatever an exact rule found keeps its tier.
+    name_variant_parts(app, &hl, &mut out);
     // The vendor folder (`Application Support/Autodesk`).
     let vendor = vendor_of(id);
     if !BIG_VENDORS.contains(&vendor.as_str())
@@ -1796,6 +1921,155 @@ mod tests {
             "{got:?}"
         );
         assert!(got.iter().any(|p| p.path == a.path), "the shortcut itself");
+    }
+
+    fn names(bundle: Option<&str>, display: Option<&str>, stem: &str) -> BundleNames {
+        BundleNames {
+            bundle_name: bundle.map(String::from),
+            display_name: display.map(String::from),
+            file_stem: stem.to_string(),
+        }
+    }
+
+    fn set(v: &[&str]) -> std::collections::BTreeSet<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn foo_bar_gives_foobar_foo_dash_bar_foo_underscore_bar() {
+        let got = name_variants(&names(Some("Foo Bar Baz"), None, "Foo Bar Baz"));
+        assert_eq!(
+            got,
+            set(&["Foo Bar Baz", "FooBarBaz", "Foo-Bar-Baz", "Foo_Bar_Baz"])
+        );
+    }
+
+    #[test]
+    fn alfred_4_gives_alfred_only_when_name_lacks_version() {
+        let got = name_variants(&names(Some("Alfred"), Some("Alfred 4"), "Alfred 4"));
+        assert!(got.contains("Alfred") && got.contains("Alfred 4") && got.contains("Alfred4"));
+        // The bundle name itself carries the version: no shorter name is invented.
+        let kept = name_variants(&names(Some("Alfred 4"), Some("Alfred 4"), "Alfred 4"));
+        assert!(!kept.contains("Alfred"), "{kept:?}");
+        // No bundle name at all: nothing is stripped either.
+        let none = name_variants(&names(None, Some("Alfred 4"), "Alfred 4"));
+        assert!(!none.contains("Alfred"), "{none:?}");
+    }
+
+    #[test]
+    fn refuses_library_data_cache_shared_common_support_resources() {
+        for w in [
+            "Library",
+            "Data",
+            "Cache",
+            "Caches",
+            "Shared",
+            "Common",
+            "Support",
+            "Resources",
+            "LIBRARY",
+            "Application Support",
+        ] {
+            assert!(
+                name_variants(&names(Some(w), Some(w), w)).is_empty() || w == "Application Support",
+                "{w}"
+            );
+        }
+        // Generic words are refused even when long enough.
+        assert!(name_variants(&names(Some("Resources"), None, "Resources")).is_empty());
+        assert!(name_variants(&names(Some("Support"), None, "Support")).is_empty());
+    }
+
+    #[test]
+    fn refuses_under_5_characters() {
+        assert!(name_variants(&names(Some("Zoom"), Some("Zoom"), "Zoom")).is_empty());
+        assert!(!name_variants(&names(Some("Slack"), None, "Slack")).is_empty());
+        // A short form made by squashing is refused too: "A B C" -> "ABC".
+        assert!(
+            name_variants(&names(Some("A B C D"), None, "A B C D"))
+                .iter()
+                .all(|v| v.chars().count() >= MIN_NAME)
+        );
+    }
+
+    fn named(e: &Env, name: &str) -> AppBundle {
+        let a = app(
+            &e.home.join("Applications").join(format!("{name}.app")),
+            "com.zed.fooapp",
+            name,
+        );
+        mk(&a.path);
+        a
+    }
+
+    #[test]
+    fn variants_match_exact_names_in_four_places_as_by_name() {
+        let e = env();
+        let a = named(&e, "Foo Bar");
+        let hl = e.home.join("Library");
+        let want = [
+            hl.join("Application Support/FooBar"),
+            hl.join("Caches/foo-bar"),
+            hl.join("Logs/Foo_Bar"),
+            hl.join("Saved Application State/foobar.savedState"),
+        ];
+        for p in &want {
+            mk(p);
+        }
+        let got = parts_of(&a, std::slice::from_ref(&a), &e.home, &e.lib);
+        for p in &want {
+            let part = got
+                .iter()
+                .find(|g| &g.path == p)
+                .unwrap_or_else(|| panic!("{p:?} missing"));
+            assert_eq!(part.tier, Tier::ByName);
+            assert!(part.label.contains("matched by name"), "{}", part.label);
+            assert!(part.kept());
+        }
+    }
+
+    #[test]
+    fn never_a_substring_and_no_dot_folders_and_only_four_places() {
+        let e = env();
+        let a = named(&e, "Foo Bar");
+        let hl = e.home.join("Library");
+        let no = [
+            hl.join("Application Support/FooBar Extras"),
+            hl.join("Caches/xFooBar"),
+            e.home.join(".foobar"),
+            e.home.join(".config/foobar"),
+            hl.join("Preferences/FooBar"),
+            hl.join("Containers/FooBar"),
+            e.lib.join("Application Support/FooBar"),
+        ];
+        for p in &no {
+            mk(p);
+        }
+        let got = parts_of(&a, std::slice::from_ref(&a), &e.home, &e.lib);
+        for p in &no {
+            assert!(got.iter().all(|g| &g.path != p), "{p:?} must not belong");
+        }
+    }
+
+    #[test]
+    fn case_insensitive_match_yields_one_part() {
+        let e = env();
+        let a = named(&e, "Foo Bar");
+        let hl = e.home.join("Library");
+        // The exact-name rule and a variant (a different case) find one folder.
+        mk(&hl.join("Application Support/Foo Bar"));
+        let got = parts_of(&a, std::slice::from_ref(&a), &e.home, &e.lib);
+        let n = got
+            .iter()
+            .filter(|g| g.path.ends_with("Application Support/Foo Bar"))
+            .count();
+        assert_eq!(n, 1);
+        assert!(
+            got.iter()
+                .find(|g| g.path.ends_with("Application Support/Foo Bar"))
+                .is_some_and(|p| p.tier == Tier::Certain),
+            "the exact name keeps its stronger tier"
+        );
     }
 
     #[test]

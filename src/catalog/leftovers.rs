@@ -669,6 +669,17 @@ mod tests {
     }
 
     #[test]
+    fn leftovers_page_does_not_use_name_variants() {
+        let e = env();
+        let hl = e.home.join("Library");
+        // Named like an app's own name, but with no id to show it is a leftover.
+        touch(&hl.join("Application Support/FooBar/x"));
+        touch(&hl.join("Caches/foo-bar/x"));
+        let g = with_receipts(&e, vec![], true);
+        assert!(g.is_empty(), "{g:?}");
+    }
+
+    #[test]
     fn failed_pkgutil_lists_nothing() {
         let e = env();
         let root = e.lib.parent().unwrap().to_path_buf();

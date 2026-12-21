@@ -107,6 +107,17 @@ fn read_plist(bundle: &Path) -> Option<plist::Dictionary> {
         .and_then(|v| v.into_dictionary())
 }
 
+/// `CFBundleName` and `CFBundleDisplayName` of a bundle, as written.
+pub fn plist_names(bundle: &Path) -> (Option<String>, Option<String>) {
+    match read_plist(bundle) {
+        Some(info) => (
+            plist_string(&info, "CFBundleName"),
+            plist_string(&info, "CFBundleDisplayName"),
+        ),
+        None => (None, None),
+    }
+}
+
 /// The `CFBundleIdentifier` of a bundle folder; `None` for a plain file, a
 /// link, or an unreadable or missing plist.
 pub fn bundle_id(bundle: &Path) -> Option<String> {
