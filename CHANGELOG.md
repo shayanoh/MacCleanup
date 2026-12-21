@@ -8,6 +8,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 - Uninstall finds more of an app's files: crash and diagnostic reports (`~/Library/Logs/DiagnosticReports`, `/Library/Logs/DiagnosticReports`, `CrashReporter`), recent-documents lists, background-download and autosave folders, and the per-app folders of crash-reporting SDKs. Only exact ids and exact program names count.
 - Uninstall finds an app's plug-in bundles (preference panes, audio and Internet plug-ins, QuickLook, services, screen savers) by their own bundle id, never by file name.
+- Leftovers lists what the installer receipt of an app that is gone left behind (launch items, shared-folder entries), with the receipt in the reason.
 - Uninstall uses an app's installer receipt: launch items and helpers it installed, and the shared folders it wrote into (kept, with a warning).
 - Uninstall knows the data folders of Chrome, Edge, VS Code and Spotify: shown as profile data, never bulk-marked, and the review needs `y`.
 - Uninstall lists an app whose `Info.plist` cannot be read when Spotlight knows its bundle id.

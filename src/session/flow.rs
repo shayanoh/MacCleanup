@@ -144,10 +144,16 @@ impl Session {
 
     /// The warning an app's page puts on this folder (its profile data).
     fn part_warning(&self, path: &Path) -> Option<String> {
-        self.apps_input
+        let input = self.apps_input.as_ref()?;
+        let left = match &input.leftovers {
+            crate::catalog::leftovers::LeftoversState::Ready(g) => g.as_slice(),
+            _ => &[],
+        };
+        input
+            .installed
             .iter()
-            .flat_map(|a| a.installed.iter())
             .flat_map(|g| g.parts.iter())
+            .chain(left.iter().flat_map(|g| g.parts.iter()))
             .find(|p| p.path == path)
             .and_then(|p| p.warn.clone())
     }

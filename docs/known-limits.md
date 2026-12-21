@@ -11,7 +11,7 @@
 - A vendor folder shared by several apps counts in each of their totals.
 - Leftovers groups whose id is a known shared SDK (`com.crashlytics`, `com.install4j`, `io.sentry`, `com.segment`, `org.sparkle-project`, Google's updaters) are listed as "kept" with a note and are never bulk-marked; mark them one by one if you are sure. Other SDK or tool data that other software still uses is not recognised: check what a group is before you delete it; every group says why it is listed.
 - Sizes outside your home folder are plain allocated bytes (no clone accounting), and the real `osascript` prompt, a cancelled prompt and a session without a GUI have been tested only with fakes.
-- Other users' folders, other volumes, system and kernel extensions, and receipts in `/var/db/receipts` are not looked at.
+- Other users' folders, other volumes and system and kernel extensions are not looked at. Installer receipts are read with `pkgutil` (never changed): the receipt files themselves are not offered for removal, and a receipt that lists files outside the shared places is not used for them.
 - The second whole-branch code review was not repeated after the last round of changes (progress display, preferences files, tags, fold all).
 
 **Temporary files and logs, known gaps:**

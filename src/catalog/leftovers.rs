@@ -169,6 +169,83 @@ pub fn find_leftovers(
     find_leftovers_with(index, home, lib, running, now, &Work::new())
 }
 
+/// `YYYY-MM-DD` of a Unix time (civil-from-days).
+fn ymd(secs: i64) -> String {
+    let z = secs.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// Parts of installer receipts whose app is gone, added to `groups`: the
+/// launch items at an id boundary and the first-level entries of shared
+/// places, never what another receipt lists.
+fn add_receipt_groups(
+    groups: &mut BTreeMap<String, LeftoverGroup>,
+    index: &InstalledIndex,
+    home: &Path,
+    lib: &Path,
+    set: &super::receipts::ReceiptSet,
+) {
+    use super::receipts::{Places, collect_parts, orphaned};
+    let home_apps = [home.join("Applications")];
+    let places = Places {
+        lib,
+        applications: Path::new("/Applications"),
+        receipts_dir: Path::new("/private/var/db/receipts"),
+    };
+    for r in orphaned(set, index, &home_apps) {
+        let bundles = r.app_bundles();
+        let Some(bundle) = bundles.first() else {
+            continue;
+        };
+        let ids = std::collections::BTreeSet::from([r.id.clone()]);
+        let found = collect_parts(&[r], &ids, set, bundle, places);
+        let why = format!(
+            "receipt {} installed {} on {}; the app is gone",
+            r.id,
+            bundle
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+            ymd(r.installed)
+        );
+        for p in found.strict {
+            add_part_why(
+                groups,
+                r.id.clone(),
+                p,
+                "Installer items",
+                true,
+                why.clone(),
+            );
+        }
+        for p in found.other {
+            add_part_why(
+                groups,
+                r.id.clone(),
+                p,
+                "Other files this installer put down",
+                true,
+                why.clone(),
+            );
+            if let Some(part) = groups
+                .get_mut(&r.id.to_ascii_lowercase())
+                .and_then(|g| g.parts.last_mut())
+            {
+                part.kept = true;
+                part.warn =
+                    Some("Put down by this installer; other software may use it too".into());
+            }
+        }
+    }
+}
+
 /// [`find_leftovers`], saying which folder it is looking in.
 pub fn find_leftovers_with(
     index: &InstalledIndex,
@@ -177,6 +254,29 @@ pub fn find_leftovers_with(
     running: &[PathBuf],
     now: i64,
     work: &Work,
+) -> LeftoversState {
+    // Without receipts nothing is judged by them.
+    find_leftovers_with_receipts(
+        index,
+        home,
+        lib,
+        running,
+        now,
+        work,
+        &super::receipts::ReceiptSet::default(),
+    )
+}
+
+/// [`find_leftovers_with`] that also looks at installer receipts whose app is
+/// gone.
+pub fn find_leftovers_with_receipts(
+    index: &InstalledIndex,
+    home: &Path,
+    lib: &Path,
+    running: &[PathBuf],
+    now: i64,
+    work: &Work,
+    receipts: &super::receipts::ReceiptSet,
 ) -> LeftoversState {
     if !index.spotlight_ok {
         return LeftoversState::Unavailable(
@@ -295,6 +395,7 @@ pub fn find_leftovers_with(
             }
         }
     }
+    add_receipt_groups(&mut groups, index, home, lib, receipts);
     let idle_before = now - MIN_IDLE_DAYS * 86_400;
     groups.retain(|_, g| newest_mtime(&g.parts) < idle_before);
     // Nothing a running process executes from, and nothing that might belong
@@ -452,6 +553,159 @@ mod tests {
         );
         let other = g.iter().find(|g| g.id == "com.crashlytics2.data").unwrap();
         assert!(other.note.is_none());
+    }
+
+    fn receipt(id: &str, root: &Path, files: &[&str]) -> crate::catalog::receipts::Receipt {
+        crate::catalog::receipts::Receipt {
+            id: id.into(),
+            install_location: root.to_path_buf(),
+            installed: 1_700_000_000,
+            version: "1".into(),
+            volume: PathBuf::from("/"),
+            files: files.iter().map(PathBuf::from).collect(),
+            dropped: 0,
+        }
+    }
+
+    fn with_receipts(
+        e: &Env,
+        r: Vec<crate::catalog::receipts::Receipt>,
+        ok: bool,
+    ) -> Vec<LeftoverGroup> {
+        let set = crate::catalog::receipts::ReceiptSet { receipts: r, ok };
+        ready(find_leftovers_with_receipts(
+            &index(&[], &[], true),
+            &e.home,
+            &e.lib,
+            &[],
+            LATER,
+            &Work::new(),
+            &set,
+        ))
+    }
+
+    #[test]
+    fn receipt_only_group_is_listed_with_its_reason_and_surviving_paths() {
+        let e = env();
+        let root = e.lib.parent().unwrap().to_path_buf();
+        touch(&e.lib.join("Application Support/KratosCo/x"));
+        touch(&e.lib.join("LaunchDaemons/com.foo.kratos-helper.plist"));
+        let r = receipt(
+            "com.foo.kratos",
+            &root,
+            &[
+                "Applications/Kratos.app",
+                "lib/Application Support/KratosCo/x",
+                "lib/LaunchDaemons/com.foo.kratos-helper.plist",
+            ],
+        );
+        let g = with_receipts(&e, vec![r], true);
+        let found = g.iter().find(|g| g.id == "com.foo.kratos").expect("listed");
+        assert!(
+            found.reason.contains("receipt")
+                && found.reason.contains("Kratos.app")
+                && found.reason.contains("2023-11-14"),
+            "{}",
+            found.reason
+        );
+        assert!(found.parts.iter().all(|p| p.outside_home));
+        assert!(
+            found
+                .parts
+                .iter()
+                .any(|p| p.path.ends_with("KratosCo") && p.kept)
+        );
+        assert!(
+            found
+                .parts
+                .iter()
+                .any(|p| p.path.ends_with("com.foo.kratos-helper.plist") && !p.kept)
+        );
+    }
+
+    #[test]
+    fn failed_pkgutil_lists_nothing() {
+        let e = env();
+        let root = e.lib.parent().unwrap().to_path_buf();
+        touch(&e.lib.join("Application Support/KratosCo/x"));
+        let r = receipt(
+            "com.foo.kratos",
+            &root,
+            &[
+                "Applications/Kratos.app",
+                "lib/Application Support/KratosCo/x",
+            ],
+        );
+        assert!(with_receipts(&e, vec![r], false).is_empty());
+    }
+
+    #[test]
+    fn path_listed_by_a_live_receipt_never_a_leftover() {
+        let e = env();
+        let root = e.lib.parent().unwrap().to_path_buf();
+        touch(&e.lib.join("Application Support/Shared/x"));
+        let gone = receipt(
+            "com.foo.kratos",
+            &root,
+            &[
+                "Applications/Kratos.app",
+                "lib/Application Support/Shared/x",
+            ],
+        );
+        let live = receipt(
+            "com.vendor.live",
+            &root,
+            &["lib/Application Support/Shared/x"],
+        );
+        assert!(with_receipts(&e, vec![gone, live], true).is_empty());
+    }
+
+    #[test]
+    fn a_receipt_group_with_nothing_left_on_disk_is_not_listed() {
+        let e = env();
+        let root = e.lib.parent().unwrap().to_path_buf();
+        let r = receipt(
+            "com.foo.kratos",
+            &root,
+            &[
+                "Applications/Kratos.app",
+                "lib/Application Support/KratosCo/x",
+            ],
+        );
+        assert!(with_receipts(&e, vec![r], true).is_empty());
+    }
+
+    #[test]
+    fn surviving_receipt_paths_pass_the_idle_check() {
+        let e = env();
+        let root = e.lib.parent().unwrap().to_path_buf();
+        touch(&e.lib.join("Application Support/KratosCo/x"));
+        let r = receipt(
+            "com.foo.kratos",
+            &root,
+            &[
+                "Applications/Kratos.app",
+                "lib/Application Support/KratosCo/x",
+            ],
+        );
+        let set = crate::catalog::receipts::ReceiptSet {
+            receipts: vec![r],
+            ok: true,
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let g = ready(find_leftovers_with_receipts(
+            &index(&[], &[], true),
+            &e.home,
+            &e.lib,
+            &[],
+            now,
+            &Work::new(),
+            &set,
+        ));
+        assert!(g.is_empty(), "touched just now: still in use");
     }
 
     #[test]

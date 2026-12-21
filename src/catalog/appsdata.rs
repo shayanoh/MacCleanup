@@ -8,7 +8,7 @@ use super::appmgr::{ManagedApp, Managers, detect};
 use super::apppolicy::is_apple_id;
 use super::apps::{AppBundle, build_index_with, running_executables};
 use super::command::CommandRunner;
-use super::leftovers::{LeftoversState, find_leftovers_with};
+use super::leftovers::{LeftoversState, find_leftovers_with_receipts};
 use crate::bg::Work;
 
 /// One installed app and the places that belong to it.
@@ -152,7 +152,7 @@ pub fn discover_apps(
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
-    let leftovers = find_leftovers_with(&index, home, lib, &running, now, work);
+    let leftovers = find_leftovers_with_receipts(&index, home, lib, &running, now, work, &receipts);
     AppsInput {
         installed,
         leftovers,

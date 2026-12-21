@@ -256,6 +256,48 @@ impl Receipt {
     }
 }
 
+/// Receipts whose app is gone: every bundle they installed is missing (also
+/// from the user's own Applications folder), no installed app has the
+/// receipt's id or a bundle of that file name, and no unreadable bundle could
+/// be it. Only receipts for the startup volume that name at least one bundle
+/// and are not Apple's are ever judged, and only when the whole list was read.
+pub fn orphaned<'a>(
+    set: &'a ReceiptSet,
+    index: &super::apps::InstalledIndex,
+    home_apps: &[PathBuf],
+) -> Vec<&'a Receipt> {
+    if !set.ok {
+        return Vec::new();
+    }
+    set.receipts
+        .iter()
+        .filter(|r| !r.is_apple() && r.volume == Path::new("/"))
+        .filter(|r| {
+            let bundles = r.app_bundles();
+            !bundles.is_empty()
+                && !index.has_id(&r.id)
+                && bundles.iter().all(|b| {
+                    let Some(name) = b.file_name() else {
+                        return false;
+                    };
+                    let stem = b.file_stem().map(|s| s.to_string_lossy().into_owned());
+                    std::fs::symlink_metadata(b).is_err()
+                        && home_apps
+                            .iter()
+                            .all(|h| std::fs::symlink_metadata(h.join(name)).is_err())
+                        && !index.apps.iter().any(|a| {
+                            a.path
+                                .file_name()
+                                .is_some_and(|n| n.eq_ignore_ascii_case(name))
+                        })
+                        && !stem
+                            .map(|s| super::apps::squash(&s))
+                            .is_some_and(|s| !s.is_empty() && index.unreadable.contains(&s))
+                })
+        })
+        .collect()
+}
+
 /// What the receipts of `app` add: launch items and helper tools at an id
 /// boundary, the shared places the installer wrote into, and the receipt
 /// itself. A receipt belongs to the app when it lists the app's bundle at the
@@ -276,6 +318,18 @@ pub fn parts_for_app(
     if own.is_empty() {
         return None;
     }
+    Some(collect_parts(&own, ids, set, &app.path, places))
+}
+
+/// The rules of [`parts_for_app`] for receipts already chosen. `app_path` is
+/// the bundle (it may be gone): it is never offered as an "other" entry.
+pub fn collect_parts(
+    own: &[&Receipt],
+    ids: &std::collections::BTreeSet<String>,
+    set: &ReceiptSet,
+    app_path: &Path,
+    places: Places<'_>,
+) -> ReceiptParts {
     let others: Vec<&Receipt> = set
         .receipts
         .iter()
@@ -288,7 +342,7 @@ pub fn parts_for_app(
             v.push(p);
         }
     };
-    for r in &own {
+    for r in own {
         for file in r.absolute_files() {
             // Launch items and helpers directly inside their folders.
             for dir in ["LaunchAgents", "LaunchDaemons", "PrivilegedHelperTools"] {
@@ -316,7 +370,7 @@ pub fn parts_for_app(
                     continue;
                 };
                 let entry = root.join(first);
-                if app.path == entry || app.path.starts_with(&entry) || entry.starts_with(&app.path)
+                if app_path == entry || app_path.starts_with(&entry) || entry.starts_with(app_path)
                 {
                     continue; // the app itself is its own row
                 }
@@ -336,7 +390,7 @@ pub fn parts_for_app(
     }
     parts.strict.sort();
     parts.other.sort();
-    Some(parts)
+    parts
 }
 
 #[cfg(test)]
@@ -812,6 +866,96 @@ mod tests {
         )
         .unwrap();
         assert!(p.strict.is_empty() && p.other.is_empty(), "{p:?}");
+    }
+
+    fn index_of(apps: &[(&str, &str)]) -> crate::catalog::apps::InstalledIndex {
+        crate::catalog::apps::InstalledIndex {
+            apps: apps
+                .iter()
+                .map(|(p, id)| app_at(Path::new(p), id))
+                .collect(),
+            spotlight_ok: true,
+            ..Default::default()
+        }
+    }
+
+    /// A receipt that installed `<sandbox>/Applications/Kratos.app` (gone).
+    fn gone_app_receipt(b: &Box_, id: &str) -> Receipt {
+        b.receipt(
+            id,
+            &[
+                "Applications/Kratos.app",
+                "Applications/Kratos.app/Contents/Info.plist",
+            ],
+        )
+    }
+
+    #[test]
+    fn orphan_needs_every_bundle_missing() {
+        let b = sandbox();
+        let r = gone_app_receipt(&b, "com.foo.kratos.pkg");
+        let s = set(vec![r.clone()], true);
+        assert_eq!(orphaned(&s, &index_of(&[]), &[]).len(), 1);
+        b.touch(&b.apps.join("Kratos.app/Contents/Info.plist"));
+        assert!(
+            orphaned(&s, &index_of(&[]), &[]).is_empty(),
+            "the bundle is still there"
+        );
+    }
+
+    #[test]
+    fn app_moved_to_user_applications_is_not_orphan() {
+        let b = sandbox();
+        let s = set(vec![gone_app_receipt(&b, "com.foo.kratos.pkg")], true);
+        let home_apps = b.lib.parent().unwrap().join("home/Applications");
+        b.touch(&home_apps.join("Kratos.app/Contents/Info.plist"));
+        assert!(orphaned(&s, &index_of(&[]), &[home_apps]).is_empty());
+    }
+
+    #[test]
+    fn index_has_bundle_id_or_file_name_means_not_orphan() {
+        let b = sandbox();
+        let s = set(vec![gone_app_receipt(&b, "com.foo.kratos.pkg")], true);
+        // The same id installed somewhere else.
+        assert!(
+            orphaned(
+                &s,
+                &index_of(&[("/Volumes/X/K.app", "com.foo.kratos.pkg")]),
+                &[]
+            )
+            .is_empty()
+        );
+        // The same file name somewhere else.
+        assert!(
+            orphaned(
+                &s,
+                &index_of(&[("/Volumes/X/Kratos.app", "com.other.thing")]),
+                &[]
+            )
+            .is_empty()
+        );
+        // An unreadable bundle with that name might be it.
+        let mut idx = index_of(&[]);
+        idx.unreadable = vec!["kratos".into()];
+        assert!(orphaned(&s, &idx, &[]).is_empty());
+    }
+
+    #[test]
+    fn receipt_without_bundle_apple_and_other_volume_never_judged() {
+        let b = sandbox();
+        let none = b.receipt("com.foo.tool", &["usr/local/bin/tool"]);
+        let apple = gone_app_receipt(&b, "com.apple.pkg.Thing");
+        let mut other_vol = gone_app_receipt(&b, "com.foo.usb");
+        other_vol.volume = PathBuf::from("/Volumes/USB");
+        let s = set(vec![none, apple, other_vol], true);
+        assert!(orphaned(&s, &index_of(&[]), &[]).is_empty());
+    }
+
+    #[test]
+    fn a_failed_read_judges_nothing() {
+        let b = sandbox();
+        let s = set(vec![gone_app_receipt(&b, "com.foo.kratos.pkg")], false);
+        assert!(orphaned(&s, &index_of(&[]), &[]).is_empty());
     }
 
     #[test]
