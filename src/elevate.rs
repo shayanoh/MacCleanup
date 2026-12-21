@@ -17,6 +17,51 @@ pub struct ElevatedMove {
     pub from: PathBuf,
     /// The holding slot's payload path (see `Holding::reserve`).
     pub to: PathBuf,
+    /// `identity_key(from)` read when the item was booked; the script refuses
+    /// to move an object that is not the one the review listed.
+    pub key: String,
+}
+
+/// Which object a path is right now: device, inode, birth time and type, from
+/// `lstat` (never follows a symlink). Not size or mtime: a running helper
+/// writing into a folder must not make the item look swapped. The text is the
+/// same as `stat -f '%d:%i:%B:%HT'` prints inside the script.
+pub fn identity_key(path: &Path) -> Result<String, ElevateError> {
+    use std::os::unix::fs::MetadataExt;
+    let fail = |e: std::io::Error| ElevateError::Failed(format!("cannot identify {path:?}: {e}"));
+    let md = std::fs::symlink_metadata(path).map_err(fail)?;
+    let born = md
+        .created()
+        .map_err(fail)?
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let kind = if md.file_type().is_symlink() {
+        "Symbolic Link"
+    } else if md.is_dir() {
+        "Directory"
+    } else if md.is_file() {
+        "Regular File"
+    } else {
+        return Err(ElevateError::Failed(format!(
+            "refused {path:?}: not a file, folder or link"
+        )));
+    };
+    Ok(format!("{}:{}:{born}:{kind}", md.dev(), md.ino()))
+}
+
+/// The shapes `identity_key` makes; anything else never reaches the script.
+fn valid_key(key: &str) -> bool {
+    let mut parts = key.split(':');
+    let nums = (0..3).all(|_| {
+        parts
+            .next()
+            .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    });
+    nums && matches!(
+        (parts.next(), parts.next()),
+        (Some("Directory" | "Regular File" | "Symbolic Link"), None)
+    )
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -76,10 +121,11 @@ pub fn current_user() -> Option<String> {
 const SCRIPT: &str = r#"on run argv
 set owner to item 1 of argv
 set cmds to {}
-repeat with i from 2 to (count of argv) by 2
+repeat with i from 2 to (count of argv) by 3
 set f to item i of argv
 set t to item (i + 1) of argv
-set end of cmds to "/bin/mv -- " & quoted form of f & " " & quoted form of t & " && /usr/sbin/chown -R " & quoted form of owner & " " & quoted form of t
+set k to item (i + 2) of argv
+set end of cmds to "[ \"$(/usr/bin/stat -f '%d:%i:%B:%HT' " & quoted form of f & ")\" = " & quoted form of k & " ] && /bin/mv -- " & quoted form of f & " " & quoted form of t & " && /usr/sbin/chown -R " & quoted form of owner & " " & quoted form of t
 end repeat
 set AppleScript's text item delimiters to "; "
 do shell script (cmds as text) with administrator privileges
@@ -114,6 +160,9 @@ impl OsascriptElevator {
         if self.policy.classify_real(&m.from) == Safety::Protected {
             return Err(bad("protected"));
         }
+        if !valid_key(&m.key) {
+            return Err(bad("no identity key"));
+        }
         let ok_to = m.to.parent().and_then(Path::parent) == Some(self.items_dir.as_path())
             && m.to.file_name().is_some_and(|n| n == "payload");
         if !ok_to {
@@ -143,6 +192,7 @@ impl Elevator for OsascriptElevator {
             resolved.push(ElevatedMove {
                 from: parent.join(name),
                 to: m.to.clone(),
+                key: m.key.clone(),
             });
         }
         let moves = &resolved[..];
@@ -156,6 +206,7 @@ impl Elevator for OsascriptElevator {
         for m in moves {
             args.push(m.from.to_string_lossy().into_owned());
             args.push(m.to.to_string_lossy().into_owned());
+            args.push(m.key.clone());
         }
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
         // The user may take a while to type the password.
@@ -188,6 +239,9 @@ mod fake {
         pub batches: Mutex<Vec<Vec<ElevatedMove>>>,
         pub result: Mutex<Result<(), ElevateError>>,
         pub really_move: bool,
+        /// Runs once at the start of `move_all` (a test swaps an item here,
+        /// after it was booked and before "the password was typed").
+        pub before: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     }
 
     impl FakeElevator {
@@ -196,6 +250,7 @@ mod fake {
                 batches: Mutex::new(Vec::new()),
                 result: Mutex::new(Ok(())),
                 really_move: true,
+                before: Mutex::new(None),
             }
         }
 
@@ -204,16 +259,24 @@ mod fake {
                 batches: Mutex::new(Vec::new()),
                 result: Mutex::new(Err(e)),
                 really_move: false,
+                before: Mutex::new(None),
             }
         }
     }
 
     impl Elevator for FakeElevator {
         fn move_all(&self, moves: &[ElevatedMove]) -> Result<(), ElevateError> {
+            if let Some(f) = self.before.lock().unwrap().take() {
+                f();
+            }
             self.batches.lock().unwrap().push(moves.to_vec());
             let r = self.result.lock().unwrap().clone();
             if r.is_ok() && self.really_move {
                 for m in moves {
+                    // Like the script: an object that is not the booked one stays.
+                    if identity_key(&m.from).ok().as_deref() != Some(m.key.as_str()) {
+                        continue;
+                    }
                     // Act like root: the parent folder is not writable for us.
                     use std::os::unix::fs::PermissionsExt;
                     if let Some(parent) = m.from.parent() {
@@ -254,6 +317,91 @@ mod tests {
     }
 
     #[test]
+    fn identity_key_is_stable_for_same_object() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("a");
+        std::fs::write(&f, "x").unwrap();
+        let k = identity_key(&f).unwrap();
+        assert_eq!(k, identity_key(&f).unwrap());
+        assert!(k.ends_with(":Regular File"), "{k}");
+    }
+
+    #[test]
+    fn identity_key_differs_for_swapped_symlink() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("app");
+        std::fs::create_dir(&dir).unwrap();
+        let before = identity_key(&dir).unwrap();
+        let moved = d.path().join("app-real");
+        std::fs::rename(&dir, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &dir).unwrap();
+        let after = identity_key(&dir).unwrap();
+        assert_ne!(before, after);
+        assert!(after.ends_with(":Symbolic Link"), "{after}");
+    }
+
+    #[test]
+    fn identity_key_ignores_contents_changes() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("app");
+        std::fs::create_dir(&dir).unwrap();
+        let before = identity_key(&dir).unwrap();
+        std::fs::write(dir.join("log"), "a running helper wrote this").unwrap();
+        assert_eq!(before, identity_key(&dir).unwrap());
+    }
+
+    #[test]
+    fn identity_key_of_a_missing_path_is_an_error() {
+        assert!(identity_key(Path::new("/nonexistent/nowhere")).is_err());
+    }
+
+    #[test]
+    fn script_checks_key_before_mv() {
+        let guard = SCRIPT
+            .find("stat -f '%d:%i:%B:%HT'")
+            .expect("guard in script");
+        let mv = SCRIPT.find("/bin/mv").unwrap();
+        assert!(guard < mv, "the identity check must come before the move");
+    }
+
+    #[test]
+    fn argv_carries_the_key_after_each_pair() {
+        let runner = Arc::new(FakeRunner::new(&[]));
+        let (_d, e, base) = elevator(runner.clone());
+        let weird = PathBuf::from("/Applications/-n It's\nApp.app");
+        let m = ElevatedMove {
+            from: weird,
+            to: base.join("hold/items/1/payload"),
+            key: "16777223:42:1700000000:Directory".into(),
+        };
+        e.move_all(std::slice::from_ref(&m)).unwrap();
+        let args = &runner.calls()[0].args;
+        // -e SCRIPT user from to key
+        assert_eq!(args.len(), 6);
+        assert_eq!(args[5], m.key);
+    }
+
+    #[test]
+    fn a_malformed_key_is_refused_before_the_prompt() {
+        let runner = Arc::new(FakeRunner::new(&[]));
+        let (_d, e, base) = elevator(runner.clone());
+        for key in [
+            "",
+            "1:2:3",
+            "a:b:c:Directory",
+            "1:2:3:Directory\n; rm -rf /",
+        ] {
+            let m = ElevatedMove {
+                from: "/Applications/Foo.app".into(),
+                to: base.join("hold/items/1/payload"),
+                key: key.into(),
+            };
+            assert!(e.move_all(&[m]).is_err(), "{key:?}");
+        }
+        assert!(runner.calls().is_empty());
+    }
+
+    #[test]
     fn script_receives_paths_as_argv() {
         let runner = Arc::new(FakeRunner::new(&[]));
         let (_d, e, base) = elevator(runner.clone());
@@ -261,6 +409,7 @@ mod tests {
         let m = ElevatedMove {
             from: weird.clone(),
             to: base.join("hold/items/1/payload"),
+            key: "1:2:3:Directory".into(),
         };
         e.move_all(std::slice::from_ref(&m)).unwrap();
         let call = &runner.calls()[0];
@@ -288,12 +437,14 @@ mod tests {
             let m = ElevatedMove {
                 from: from.into(),
                 to: to.clone(),
+                key: "1:2:3:Directory".into(),
             };
             assert!(e.move_all(&[m]).is_err(), "{from}");
         }
         let bad_to = ElevatedMove {
             from: "/Applications/Foo.app".into(),
             to: "/tmp/elsewhere".into(),
+            key: "1:2:3:Directory".into(),
         };
         assert!(e.move_all(&[bad_to]).is_err());
         assert!(runner.calls().is_empty(), "nothing reached osascript");
@@ -335,6 +486,7 @@ mod tests {
             let m = ElevatedMove {
                 from: "/Applications/Foo.app".into(),
                 to: base.join("hold/items/1/payload"),
+                key: "1:2:3:Directory".into(),
             };
             assert_eq!(e.move_all(&[m]), Err(want));
         }

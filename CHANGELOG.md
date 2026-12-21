@@ -4,6 +4,10 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+### Changed
+
+- The password step now refuses an item that is not the one the review listed (replaced by another file or a link after the review): it stays where it is and the result says "changed since the review, look again". A batch that fails after some items moved no longer reports those items as failed.
+
 ## [0.13.1] - 2026-12-20
 
 ### Fixed

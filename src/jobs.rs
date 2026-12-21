@@ -16,7 +16,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::catalog::{CommandRunner, CommandSpec, RunControl};
-use crate::elevate::{ElevatedMove, Elevator, NoElevator};
+use crate::elevate::{ElevatedMove, Elevator, NoElevator, identity_key};
 use crate::safety::Policy;
 use crate::softdelete::{DeleteCounters, HeldItem, HoldError, Holding};
 use crate::usage::Usage;
@@ -251,8 +251,12 @@ fn run_move(
     if !denied.is_empty() {
         let mut slots = Vec::new();
         for (path, usage) in denied {
-            match holding.reserve(policy, &path, usage) {
-                Ok(r) => slots.push((path, usage, r)),
+            // Which object the review listed, read before anything else
+            // happens; the script refuses a different one.
+            let booked =
+                identity_key(&path).map_err(|e| HoldError::Io(io::Error::other(e.to_string())));
+            match booked.and_then(|key| holding.reserve(policy, &path, usage).map(|r| (key, r))) {
+                Ok((key, r)) => slots.push((path, usage, r, key)),
                 Err(e) => {
                     failures += 1;
                     done += 1;
@@ -266,17 +270,18 @@ fn run_move(
         }
         let moves: Vec<ElevatedMove> = slots
             .iter()
-            .map(|(p, _, r)| ElevatedMove {
+            .map(|(p, _, r, key)| ElevatedMove {
                 from: p.clone(),
                 to: r.payload.clone(),
+                key: key.clone(),
             })
             .collect();
         let result = elevator.move_all(&moves);
-        for (path, usage, r) in slots {
-            // Trust the filesystem, not the report: the item must be gone
-            // from where it was and present in its slot.
-            let landed = result.is_ok()
-                && std::fs::symlink_metadata(&path).is_err()
+        for (path, usage, r, key) in slots {
+            // Trust the filesystem, not the report (a batch can fail after
+            // some items moved): the item must be gone from where it was and
+            // present in its slot.
+            let landed = std::fs::symlink_metadata(&path).is_err()
                 && std::fs::symlink_metadata(&r.payload).is_ok();
             if landed {
                 moved += usage;
@@ -284,7 +289,9 @@ fn run_move(
             } else {
                 holding.unreserve(&r);
                 failures += 1;
+                let swapped = identity_key(&path).is_ok_and(|now| now != key);
                 let error = match &result {
+                    _ if swapped => "changed since the review, look again".to_string(),
                     Err(e) => e.to_string(),
                     Ok(()) => "the item is still where it was".to_string(),
                 };
@@ -502,6 +509,47 @@ mod tests {
         assert_eq!(batches[0].len(), 2);
         assert_eq!(s.holding.list().unwrap().len(), 2);
         assert!(!items[0].0.exists());
+    }
+
+    #[test]
+    fn an_item_swapped_after_booking_is_left_and_reported_changed() {
+        let s = sandbox();
+        let Some((policy, items)) = locked_pair(&s) else {
+            return;
+        };
+        let (a, b) = (items[0].0.clone(), items[1].0.clone());
+        let elevator = Arc::new(FakeElevator::moving());
+        {
+            // Between the booking and the password: `a` becomes another object.
+            let a = a.clone();
+            *elevator.before.lock().unwrap() = Some(Box::new(move || {
+                let dir = a.parent().unwrap();
+                fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
+                fs::remove_file(&a).unwrap();
+                fs::write(&a, "someone else's file").unwrap();
+            }));
+        }
+        let job = DeleteJob::start_with(
+            s.holding.clone(),
+            policy,
+            items,
+            DeleteMode::SoftOnly,
+            elevator,
+        );
+        let events = run_to_end(&job);
+        unlock(&s);
+        let (moved, _, failures) = finished(&events);
+        assert_eq!((moved.size, failures), (10, 1), "b moved, a stayed");
+        assert!(a.exists() && !b.exists());
+        let said = events.iter().find_map(|e| match e {
+            DeleteEvent::Failed { path, error } if *path == a => Some(error.clone()),
+            _ => None,
+        });
+        assert!(
+            said.is_some_and(|m| m.contains("changed since the review")),
+            "the result says why"
+        );
+        assert_eq!(s.holding.list().unwrap().len(), 1, "no stale entry for a");
     }
 
     #[test]
