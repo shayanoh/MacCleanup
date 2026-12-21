@@ -147,10 +147,11 @@ impl Session {
         let (tx, rx) = mpsc::channel();
         let runner = Arc::clone(&self.runner);
         let home = self.policy.home().to_path_buf();
-        let (roots, lib, managers) = (
+        let (roots, lib, managers, temp_roots) = (
             self.apps_roots.clone(),
             self.apps_lib.clone(),
             self.apps_managers.clone(),
+            self.temp_roots.clone(),
         );
         let work = Arc::clone(&self.apps_work);
         work.begin("starting", 0);
@@ -160,6 +161,7 @@ impl Session {
                 &lib,
                 &roots,
                 &managers,
+                &temp_roots,
                 runner.as_ref(),
                 &work,
             ));
@@ -197,9 +199,8 @@ impl Session {
         let Some(rx) = &self.temp_rx else { return };
         match rx.try_recv() {
             Ok(input) => {
-                self.policy
-                    .allow_temp(input.entries.iter().map(|e| e.path.clone()).collect());
                 self.temp_input = Some(Arc::new(input));
+                self.sync_temp_allowed();
                 self.temp_rx = None;
                 self.rebuild_targets();
             }
@@ -248,12 +249,27 @@ impl Session {
                 self.policy
                     .allow_outside(outside_parts(&input, self.policy.home()));
                 self.apps_input = Some(Arc::new(input));
+                self.sync_temp_allowed();
                 self.apps_rx = None;
                 self.rebuild_targets();
             }
             Err(mpsc::TryRecvError::Empty) => {}
             Err(mpsc::TryRecvError::Disconnected) => self.apps_rx = None,
         }
+    }
+
+    /// The temporary entries the policy offers: the Temporary files list's
+    /// and the ones an app's group lists. Never escalated either way.
+    fn sync_temp_allowed(&self) {
+        let mut v: Vec<PathBuf> = self
+            .temp_input
+            .iter()
+            .flat_map(|t| t.entries.iter().map(|e| e.path.clone()))
+            .collect();
+        for g in self.apps_input.iter().flat_map(|a| a.installed.iter()) {
+            v.extend(g.parts.iter().filter(|p| p.temp).map(|p| p.path.clone()));
+        }
+        self.policy.allow_temp(v);
     }
 
     /// Is the look for installed apps still running?
@@ -355,7 +371,7 @@ fn outside_parts(input: &AppsInput, _home: &Path) -> Vec<PathBuf> {
         .installed
         .iter()
         .filter(|g| !is_apple_id(&g.app.id))
-        .flat_map(|g| g.parts.iter().map(|p| p.path.clone()))
+        .flat_map(|g| g.parts.iter().filter(|p| !p.temp).map(|p| p.path.clone()))
         .collect();
     if let LeftoversState::Ready(found) = &input.leftovers {
         out.extend(
@@ -603,6 +619,90 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         panic!("the temporary folders never reached the list");
+    }
+
+    #[test]
+    fn an_apps_temp_entries_are_listed_locked_when_open_and_never_escalated() {
+        use crate::catalog::tempfiles::{TempKind, TempRoot};
+        let (dir, _home, mut s) = session(&["a.txt"]);
+        let base = dir.path().canonicalize().unwrap();
+        let apps = base.join("Applications");
+        let contents = apps.join("Toy.app/Contents");
+        std::fs::create_dir_all(contents.join("MacOS")).unwrap();
+        std::fs::write(
+            contents.join("Info.plist"),
+            concat!(
+                r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>"#,
+                "<key>CFBundleIdentifier</key><string>com.example.toy</string>",
+                "<key>CFBundleName</key><string>Toy</string>",
+                "<key>CFBundleExecutable</key><string>Toy</string></dict></plist>",
+            ),
+        )
+        .unwrap();
+        let root = base.join("outside");
+        crate::testutil::write(&root.join("com.example.toy/f"), 2_000_000);
+        crate::testutil::write(&root.join("com.example.toy.busy/f"), 2_000_000);
+        crate::testutil::write(&root.join("com.example.toyx/f"), 2_000_000);
+        let lsof = format!(
+            "p7\ncToy\nn{}\n",
+            root.join("com.example.toy.busy/f").display()
+        );
+        s.runner = Arc::new(FakeRunner::new(&[]).answering(&[("lsof", &lsof)]));
+        s.set_temp_roots(vec![TempRoot {
+            path: root.clone(),
+            kind: TempKind::Temp,
+            label: "outside".into(),
+        }]);
+        s.set_app_roots(vec![apps], base.join("lib"));
+        s.show(Screen::Uninstall);
+        for _ in 0..4000 {
+            s.poll();
+            if !s.apps_looking()
+                && !s.targets_building()
+                && s.targets
+                    .groups
+                    .iter()
+                    .any(|g| g.section == SectionKind::Apps)
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let g = s
+            .targets
+            .groups
+            .iter()
+            .find(|g| g.section == SectionKind::Apps)
+            .unwrap();
+        let row = |name: &str| g.rows.iter().find(|r| r.row.path == root.join(name));
+        let free = row("com.example.toy").expect("the entry named by the id");
+        let busy = row("com.example.toy.busy").expect("id.something");
+        assert!(row("com.example.toyx").is_none(), "no dot, no match");
+        assert!(free.locked.is_none() && free.kept, "never bulk-marked");
+        assert!(busy.locked.as_deref().is_some_and(|l| l.contains("Toy")));
+        for r in [free, busy] {
+            assert!(
+                s.policy.is_temp_entry(&r.row.path),
+                "never reaches the elevator"
+            );
+            assert_ne!(
+                s.policy.classify(&r.row.path),
+                crate::safety::Safety::Protected
+            );
+        }
+        let key = |p: PathBuf| crate::targets::LineKey::Row {
+            group: g.key(),
+            path: p,
+            command: None,
+        };
+        let (kf, kb) = (
+            key(root.join("com.example.toy")),
+            key(root.join("com.example.toy.busy")),
+        );
+        s.toggle_target(&kb, Page::Uninstall);
+        assert!(s.marks.is_empty(), "the busy entry refuses");
+        s.toggle_target(&kf, Page::Uninstall);
+        assert!(s.marks.contains_key(&root.join("com.example.toy")));
     }
 
     #[test]

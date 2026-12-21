@@ -14,6 +14,11 @@ pub struct AppPart {
     pub shared_vendor: bool,
     /// Lives outside the home folder (likely needs the password to move).
     pub outside_home: bool,
+    /// A per-user entry of a temporary folder: allowed through the temp
+    /// rules, never escalated.
+    pub temp: bool,
+    /// Why it cannot be marked now (`in use by <program>`).
+    pub locked: Option<String>,
 }
 
 /// Vendors whose ids span unrelated apps: their vendor-wide folders are never
@@ -94,6 +99,8 @@ fn push_if_exists(out: &mut Vec<AppPart>, path: PathBuf, label: &str, outside_ho
             label: label.to_string(),
             shared_vendor: false,
             outside_home,
+            temp: false,
+            locked: None,
         });
     }
 }
@@ -110,6 +117,30 @@ fn starting_with(dir: &Path, prefix: &str) -> Vec<PathBuf> {
         .collect();
     v.sort();
     v
+}
+
+/// Entries of the per-user temporary and cache folders named by the app's id
+/// (`<id>` or `<id>.<something>`), from the temp discovery: it already keeps
+/// out what is not yours, sockets, links, pid and lock files.
+pub fn temp_parts(id: &str, temp: &super::tempfiles::TempInput) -> Vec<AppPart> {
+    let child = format!("{id}.");
+    temp.entries
+        .iter()
+        .filter(|e| {
+            e.path
+                .file_name()
+                .map(|n| n.to_string_lossy())
+                .is_some_and(|n| n == id || n.starts_with(&child))
+        })
+        .map(|e| AppPart {
+            path: e.path.clone(),
+            label: "Temporary files".to_string(),
+            shared_vendor: false,
+            outside_home: true,
+            temp: true,
+            locked: e.locked.clone(),
+        })
+        .collect()
 }
 
 /// Shortest program name or id used to match by name (the `s-s-h` case).
@@ -395,6 +426,8 @@ pub fn parts_of(app: &AppBundle, siblings: &[AppBundle], home: &Path, lib: &Path
                         label: "Vendor folder".to_string(),
                         shared_vendor: shared,
                         outside_home: false,
+                        temp: false,
+                        locked: None,
                     });
                 }
             }
@@ -762,6 +795,108 @@ mod tests {
                 .iter()
                 .all(|p| !p.path.to_string_lossy().contains("Components"))
         );
+    }
+
+    fn temp_input(
+        e: &Env,
+        names: &[&str],
+        open: &str,
+    ) -> (PathBuf, crate::catalog::tempfiles::TempInput) {
+        use crate::catalog::command::FakeRunner;
+        use crate::catalog::tempfiles::{TempKind, TempRoot, discover_temp};
+        let root = e.home.parent().unwrap().join("T");
+        for n in names {
+            touch(&root.join(n).join("f"));
+        }
+        let runner = FakeRunner::new(&[]).answering(&[("lsof", open)]);
+        // SAFETY: getuid has no preconditions.
+        let uid = unsafe { libc::getuid() };
+        let r = TempRoot {
+            path: root.clone(),
+            kind: TempKind::Temp,
+            label: "t".into(),
+        };
+        (root, discover_temp(&[r], &runner, uid))
+    }
+
+    #[test]
+    fn entry_named_id_or_id_dot_something_found() {
+        let e = env();
+        let (root, t) = temp_input(
+            &e,
+            &[
+                "com.foo.kratos",
+                "com.foo.kratos.helper",
+                "com.foo.kratosx",
+                "other",
+            ],
+            "",
+        );
+        let got = temp_parts("com.foo.kratos", &t);
+        let names = files(&got);
+        assert_eq!(
+            names,
+            ["com.foo.kratos", "com.foo.kratos.helper"],
+            "{root:?}"
+        );
+        assert!(
+            got.iter()
+                .all(|p| p.temp && p.outside_home && p.locked.is_none())
+        );
+    }
+
+    #[test]
+    fn id_prefix_without_dot_not_found() {
+        let e = env();
+        let (_r, t) = temp_input(&e, &["com.foo.kratosx", "com.foo.krato"], "");
+        assert!(temp_parts("com.foo.kratos", &t).is_empty());
+    }
+
+    #[test]
+    fn locked_entry_is_shown_locked() {
+        let e = env();
+        let (root, t) = temp_input(&e, &["com.foo.kratos"], "");
+        // Same entry, but a program has it open.
+        let runner = crate::catalog::command::FakeRunner::new(&[]).answering(&[(
+            "lsof",
+            &format!("p42\ncKratosHelper\nn{}/com.foo.kratos/f\n", root.display()),
+        )]);
+        let r = crate::catalog::tempfiles::TempRoot {
+            path: root,
+            kind: crate::catalog::tempfiles::TempKind::Temp,
+            label: "t".into(),
+        };
+        // SAFETY: getuid has no preconditions.
+        let t2 = crate::catalog::tempfiles::discover_temp(&[r], &runner, unsafe { libc::getuid() });
+        let got = temp_parts("com.foo.kratos", &t2);
+        assert_eq!(got.len(), 1);
+        assert!(
+            got[0]
+                .locked
+                .as_deref()
+                .is_some_and(|l| l.contains("KratosHelper")),
+            "{:?}",
+            got[0].locked
+        );
+        drop(t);
+    }
+
+    #[test]
+    fn socket_entries_and_a_folder_holding_one_are_not_offered() {
+        let e = env();
+        let root = e.home.parent().unwrap().join("T");
+        mk(&root.join("com.foo.kratos.d"));
+        let _s = std::os::unix::net::UnixListener::bind(root.join("com.foo.kratos.d/s")).unwrap();
+        let _s2 = std::os::unix::net::UnixListener::bind(root.join("com.foo.kratos")).unwrap();
+        let runner = crate::catalog::command::FakeRunner::new(&[]).answering(&[("lsof", "")]);
+        let r = crate::catalog::tempfiles::TempRoot {
+            path: root,
+            kind: crate::catalog::tempfiles::TempKind::Temp,
+            label: "t".into(),
+        };
+        // SAFETY: getuid has no preconditions.
+        let t = crate::catalog::tempfiles::discover_temp(&[r], &runner, unsafe { libc::getuid() });
+        assert!(temp_parts("com.foo.kratos", &t).is_empty());
     }
 
     #[test]

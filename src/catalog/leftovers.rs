@@ -86,6 +86,8 @@ fn add_part(
             label: label.to_string(),
             shared_vendor: false,
             outside_home: outside,
+            temp: false,
+            locked: None,
         });
     }
 }

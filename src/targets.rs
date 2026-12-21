@@ -432,6 +432,8 @@ struct PartSpec {
     /// vendor folder other apps use.
     bulk_skip: bool,
     shared_with: Vec<PathBuf>,
+    /// This one place is in use (a temporary entry a program has open).
+    lock: Option<String>,
     /// Removed with a package manager's command instead of a move.
     command: Option<(String, crate::catalog::CommandSpec)>,
 }
@@ -505,6 +507,7 @@ fn add_app_groups(
                     label: p.label.clone(),
                     why: p.label.clone(),
                     bulk_skip: (p.outside_home && p.label != "app") || p.shared_vendor,
+                    lock: p.locked.clone(),
                     shared_with: if p.shared_vendor {
                         partners.clone()
                     } else {
@@ -540,6 +543,7 @@ fn add_app_groups(
                             label: p.label.clone(),
                             why: g.reason.clone(),
                             bulk_skip: p.outside_home,
+                            lock: None,
                             shared_with: Vec::new(),
                             command: None,
                         })
@@ -613,8 +617,8 @@ fn add_app_groups(
                 safety: src.policy.classify(&p.path),
                 regen: format!("{} of {}", p.label, spec.title),
                 note: Some(p.why),
-                kept: p.bulk_skip || spec.lock.is_some(),
-                locked: spec.lock.clone(),
+                kept: p.bulk_skip || spec.lock.is_some() || p.lock.is_some(),
+                locked: spec.lock.clone().or(p.lock),
                 shared_with: p.shared_with,
             });
         }
@@ -2189,6 +2193,8 @@ mod tests {
             label: label.to_string(),
             shared_vendor: false,
             outside_home: false,
+            temp: false,
+            locked: None,
         }
     }
 

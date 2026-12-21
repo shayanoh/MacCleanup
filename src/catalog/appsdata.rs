@@ -44,6 +44,7 @@ pub fn discover_apps(
     lib: &Path,
     roots: &[PathBuf],
     managers: &Managers,
+    temp_roots: &[super::tempfiles::TempRoot],
     runner: &dyn CommandRunner,
     work: &Work,
 ) -> AppsInput {
@@ -64,13 +65,24 @@ pub fn discover_apps(
         .filter(|a| !is_apple_id(&a.id) || a.path.starts_with("/Applications"))
         .collect();
     let total = listed.len();
+    // The per-user temporary folders, read once for every app (one `lsof`).
+    // SAFETY: getuid has no preconditions.
+    let temp = super::tempfiles::discover_temp(temp_roots, runner, unsafe { libc::getuid() });
     let installed: Vec<AppGroup> = listed
         .into_iter()
         .enumerate()
         .map(|(i, a)| {
             work.stage(i, total, &format!("finding the folders of {}", a.name));
+            let mut parts = parts_of(a, &index.apps, home, lib);
+            if !is_apple_id(&a.id) && super::apps::plain_component(&a.id) {
+                for p in super::appfiles::temp_parts(&a.id, &temp) {
+                    if !parts.iter().any(|x| x.path == p.path) {
+                        parts.push(p);
+                    }
+                }
+            }
             AppGroup {
-                parts: parts_of(a, &index.apps, home, lib),
+                parts,
                 managed: detect(a, home, managers, runner),
                 app: a.clone(),
             }
@@ -104,6 +116,7 @@ mod tests {
             Path::new("/Library"),
             &default_roots(&home),
             &Managers::system(),
+            &[],
             &SystemRunner,
             &Work::new(),
         );
