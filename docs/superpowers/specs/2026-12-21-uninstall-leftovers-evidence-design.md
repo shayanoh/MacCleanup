@@ -1,8 +1,11 @@
 # Uninstall and Leftovers: more evidence, a safer password step (milestone 8)
 
 Status: **draft 2026-12-21**, the five open questions were answered by the owner the same day
-(D9 to D13 below). Decisions already taken with the owner are in "Decisions"; everything else is
-open to change. This builds on
+(D9 to D13 below). A second round of research (six more tools, see "Why" 4) was accepted by the
+owner the same day and is work item G and D14 to D16; the cleanup targets, the rule catalog,
+the duplicate finder and the app updater that came from it are in their own design,
+`2026-12-21-cleanup-targets-catalog-design.md`. Decisions already taken with the owner are in
+"Decisions"; everything else is open to change. This builds on
 `2026-11-07-uninstaller-leftovers-design.md` (called "the milestone 6 design" below) and
 does not replace it. A plan in `docs/superpowers/plans/` comes after this draft is approved.
 
@@ -21,6 +24,11 @@ Three sources fed this draft:
 3. **`docs/known-limits.md`**, the "Uninstall and Leftovers, known gaps" list. Several of its
    items share a cause with the two fixes above (the elevated step does only `mv` and
    `chown`) or with the new evidence (receipts are "not looked at").
+
+4. **A read of six more tools** (CleanMyMac from its web pages only, AppCleaner from its page
+   only, Kudu, Mole, Pearcleaner and MacOSCleaner from their source; licences below). The
+   owner picked the uninstall and leftovers evidence from that list (work item G, and the
+   stricter receipt rule in E1).
 
 The milestone 6 design already says that `launchctl bootout` runs first for launch items.
 The code never did it. This draft closes that gap and the others that sit on the same
@@ -43,6 +51,9 @@ elevated step.
 | D11 (Q3) | Receipt paths under **`/usr/local` are offered**, but **listed separately, with a warning, and default "kept"** (never selected by a bulk mark, markable one by one). See E4. |
 | D12 (Q4) | The holding manifest **does not store owner and mode, so it must start to** (the owner suspected so; the code confirms it). See A4. |
 | D13 (Q5) | A review that holds a **Profile data** row is **confirmed only by `y`**, like commands and irreversible actions. |
+| D14 | **Receipts: the strict rule first.** What a receipt adds to an app is limited to paths named by the bundle id (E1); other top-level paths from the receipt are offered separately and kept by default (taken from Mole). |
+| D15 | Take the **uninstall and leftovers evidence** found in Kudu, Mole, Pearcleaner and MacOSCleaner, except the Intel/iOS/PlayCover badges and the auto-trigger watcher (work item G). |
+| D16 | The **rule catalog**, the other cleanup targets, duplicates and the app updater are designed apart (`2026-12-21-cleanup-targets-catalog-design.md`). |
 
 ## Goals
 
@@ -69,6 +80,14 @@ elevated step.
   `Sparkle`, `Segment`, `Sentry`, ...). Those are shared SDK data other software still
   uses; see F4, where we do the opposite.
 - **Kernel and system extensions, other users' folders, other volumes.** Still not looked at.
+- **From the second round (not taken):** Mole's CLI never deletes system-level remnants (it only
+  lists them), which is the opposite of our one-prompt design; Pearcleaner keeps the sudo
+  password in the Keychain (our "never read or store a password" rule stands);
+  MacOSCleaner's "soft quit the app first" (we refuse a running app and say so; an optional
+  "quit it for me" can come later); a background watcher that cleans when an app lands in the
+  Trash (a TUI is not always running; G13 rescans after a review instead); badges for
+  Intel-only, iOS and PlayCover apps; the startup-items page, maintenance tasks, malware,
+  privacy and TCC tools, a journal and JSON output (owner: none needed).
 - **Login and background items** (`sfltool dumpbtm`). Needs root and its format is not a
   stable interface. Stays an information line in the details pane when an app names one.
 
@@ -184,6 +203,10 @@ and a mark on one shows on the other.
 | `~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments` | `<id lowercased>.sfl2` or `.sfl3` | no | seen: `com.anthropic.claudefordesktop.sfl3` |
 | `PreferencePanes`, `Internet Plug-Ins`, `Services`, `Screen Savers`, `QuickLook`, `Spotlight`, `Components` (home and `/Library`) | a bundle whose own `CFBundleIdentifier` equals the app's id or starts with `<id>.` | the `/Library` ones | evidence is the plist inside, not the file name. A standalone plug-in with no app is **not** a leftover group in this milestone (it would also have to enter the installed index) |
 | `/private/var/db/receipts/<pkgid>.{plist,bom}` | work item E | yes | |
+| `~/Library/Caches/com.apple.nsurlsessiond/Downloads/<id>` | exact id | no | background-download leftovers of the app (Mole) |
+| `~/Library/Application Support/Autosave Information/<id>` and `~/Library/Autosave Information/<id>` | exact id | no | |
+| `~/Library/Input Methods/<x>.app`, `~/Library/Audio/Plug-Ins/{Components,VST,VST3}` and `/Library/Audio/Plug-Ins/..`, `Digidesign` | a bundle whose `CFBundleIdentifier` equals the app's id or starts with `<id>.` | the `/Library` ones | same evidence rule as the plug-in row above |
+| `~/Library/Caches/com.plausiblelabs.crashreporter.data/<id>`, `~/Library/Caches/com.crashlytics.data/<id>`, `~/Library/Caches/<id>.ShipIt`, `~/Library/SyncedPreferences/<id>.plist` | exact id (the per-id subfolder of a shared SDK folder, never the SDK folder itself, see F4) | no | Mole #1736. `com.plausiblelabs.crashreporter.data/unity.CampoSanto.Firewatch` exists on this Mac |
 
 Not added: `/Library/Extensions` (kernel extensions, see Not taken), `/Users/Shared` (the
 Spotlight list already finds launcher `.app` bundles there), `/usr/local/*` (Homebrew's, plus
@@ -273,12 +296,20 @@ installer put on disk, including files whose names carry no bundle id.
 `--files` list contains the app's bundle (`<install-location>/<name>.app`) at the path we found
 it, or it has the same id as the app. For such a receipt:
 
-- every **top-level installed path** that lies in an allowed root joins the app's group, each
-  with its label (Launch daemon, Helper tool, Preference pane, Support folder). Allowed roots:
-  `/Applications`, `/Library/{Application Support, LaunchDaemons, LaunchAgents,
-  PrivilegedHelperTools, Preferences, PreferencePanes, Internet Plug-Ins, Caches,
-  Frameworks}`, `/Library/Java/JavaVirtualMachines`. Everything else in the receipt (for
-  example `/usr/local/*`, fonts, shared frameworks) is **not** offered (Q3).
+- **Strict part (D14, from Mole's `receipt_payload_path_is_allowlisted`).** Only these paths from
+  the receipt join the app's group as ordinary parts: `/Library/LaunchAgents/<id>*.plist`,
+  `/Library/LaunchDaemons/<id>*.plist`, `/Library/PrivilegedHelperTools/<id>*` (name starts
+  with the app's id or one of its nested helper ids, at an id boundary: `<id>` followed by end
+  of name, `.` or `-`), and the bundle itself. A receipt whose own id does not start at an id
+  boundary of the app's id is not used for the strict part.
+- **Other paths** the receipt lists (`Support folder`, `Preference pane`, `Frameworks`, ...) that
+  lie in an allowed root (`/Applications`, `/Library/{Application Support, Preferences,
+  PreferencePanes, Internet Plug-Ins, Caches, Frameworks}`, `/Library/Java/JavaVirtualMachines`)
+  are offered as a **second part, "Other files this installer put down"**, `kept` by default
+  (skipped by every bulk mark, markable one by one, with the "may be shared" warning), the same
+  shape as E4. This is what keeps the finding of the MAMP and kvpnclient cases while the default
+  stays exactly as strict as Mole. Everything else in the receipt (fonts, shared frameworks)
+  is **not** offered.
 - a path that another receipt which is *not* part of the same app also lists (a shared
   vendor folder such as `/Library/Application Support/Microsoft`) is skipped and only
   counted as "shared" in the details pane, as for vendor folders today.
@@ -357,6 +388,37 @@ each of their totals; sizes outside home are plain allocated bytes; the second
 whole-branch code review is still owed (this milestone's work is the next natural point to
 do it).
 
+### G. Evidence taken from other tools (D15, second round, 2026-12-21)
+
+Sources: Mole `lib/core/app_protection.sh`, `lib/uninstall/*`, `lib/core/pkg_receipts.sh`
+(GPLv3: ideas only, no code), MacOSCleaner `Domains/Uninstaller` (GPLv3 + Commons Clause:
+ideas only), Pearcleaner (Apache-2.0 + Commons Clause: ideas only), Kudu (MIT, no macOS
+uninstaller). Every item keeps the rules in "Safety summary".
+
+| # | Item | Rule |
+|---|---|---|
+| G1 | **Receipts feed the installed index** (Mole, Pearcleaner's PKG manager) | the same reader as E: every non-Apple receipt whose `--files` names an `.app` that exists at `<install-location>/<name>.app` adds that bundle (its id from its own `Info.plist`) to `InstalledIndex`, even outside the three roots and when Spotlight misses it. Fewer false leftovers, and E2's "installed elsewhere" test uses the same data. Background job, read once per session (E's speed rule); no disk cache in the first version (`shortcut:` re-read each session) |
+| G2 | **Sibling guard** (Mole) | when two or more installed bundles share one bundle id (`Xcode` and `Xcode-beta`, `iTerm2` and a beta), the plan of each is the bundle plus its own `Contents` only: no id-named folders, no launcher payload, no crash reports, no receipt parts. The details pane says "another install shares this id". Check `appfiles::parts_of`'s `siblings` first: its `shared` test at the vendor-folder step is not the same as a same-id guard |
+| G3 | **Entitlement-attributed group containers** (MacOSCleaner) | Uninstall only in this milestone: read the app's `com.apple.security.application-groups` entitlement (through `codesign -d --entitlements :-` by `CommandRunner`, or the `security-framework` crate in process; pick after reading its current docs) and attach a `Group Containers/<name>` entry whose name is exactly in that list. Exact, and it replaces the "strip the team id and compare names" step where the entitlement is readable. Leftovers keeps the name rule (reading 142 apps' signatures costs seconds) |
+| G4 | **Native-messaging manifests** (Mole) | `NativeMessagingHosts/*.json` in the browsers' Application Support folders (Chrome, Chromium, Edge, Brave, Firefox under `Mozilla/`; home and `/Library`): a manifest belongs to the app when its JSON `path` resolves (`canonicalize`) inside the app bundle. Regular file, not a symlink, 64 KiB at most, parsed in Rust (`serde_json`), never shell-parsed |
+| G5 | **Launch items owned by program path** (Mole) | Uninstall: a plist in `~/Library/LaunchAgents`, `/Library/LaunchAgents` or `/Library/LaunchDaemons` whose `Program` or `ProgramArguments[0]` resolves inside the app bundle belongs to the app whatever its label. Reuses the plist reader the Leftovers "program gone" rule already has. A `/Library` one goes through A2's `bootout` first |
+| G6 | **Embedded ids** (Mole) | the ids of the XPC services, extensions and helper apps inside the bundle (our index already takes nested helper ids) are used for every exact-id location in B and for the container lookups. Check that `parts_of` uses them for `Containers`, `Group Containers`, `Application Scripts` and not only `Caches`/`Preferences` |
+| G7 | **Guarded name variants** (Mole, MacOSCleaner) | the exact name set is widened to the forms of the bundle's own names, never to a substring: `CFBundleName`, `CFBundleDisplayName`, the file name without `.app`, each also with spaces removed, spaces to `-` and spaces to `_`; and a trailing version number removed only when `CFBundleName` itself lacks it (`Alfred 4` -> `Alfred`). Places: `Application Support`, `Caches`, `Logs`, `Saved Application State` only; 5 characters at least; a short generic-word list (`Library`, `Data`, `Cache`, `Shared`, `Common`, `Support`, `Resources`) is refused. A variant match is **`kept` by default** and says "matched by name" in the details. No top-level dot-folders (`~/.foo`) except through D's table |
+| G8 | **Channel words** (Mole) | an `Application Support`/`Caches` folder named `<id>.<channel>` with `<channel>` from the closed list `stable`, `beta`, `nightly`, `preview`, `dev`, `canary` belongs to the app (Qoder: `com.qoder.app.stable`). The sibling-channel data of an app that is not installed is already found by Leftovers' exact-id rule |
+| G9 | **Steam shortcuts** (Mole) | an `.app` whose launcher script opens `steam://run/<n>` is labelled "Steam shortcut"; its size is the shortcut's, and the details say the game's files are Steam's. Never offers Steam's own folders. Same detection style as the Fusion launcher payload |
+| G10 | **Config-reference hint** (Mole) | after a removal the finish step reads (read-only) a short list of files in the home folder (`.zshrc`, `.zprofile`, `.bash_profile`, `.config/fish/config.fish`, `.gitconfig`, tool configs named in a constant list) for a line that mentions a removed path, and prints "`<file>` still mentions `<path>`". Never prints other contents, never edits, 1 MiB per file at most |
+| G11 | **Evidence tiers** (MacOSCleaner) | each part carries a tier: **Certain** (exact id, receipt, launch item owned by program path, entitlement), **Likely** (container metadata, known-apps table, the strict-less receipt part), **By name** (G7). Certain is shown as today. Likely and By name are `kept` by default and drawn with their tier word; a bulk mark takes Certain only. This is the shape that D11 and E1's second part already have, made one rule |
+| G12 | **Leftovers right after a removal** (MacOSCleaner, Pearcleaner's Sentinel without the daemon) | when a review that removed an app bundle finishes, the session starts one Leftovers lookup for that app's id (not a full rebuild) and the finish dialog says "N things of this app are still on disk, review them" with a key to open the page. The app's id has already left the index (F5) |
+| G13 | **After-removal polish** (Mole, MacOSCleaner) | after removing a bundle: `lsregister -u <path>` as the user (drops it from Launch Services without a rebuild of the database); remove its tile from `com.apple.dock` `persistent-apps` through `defaults` only when the tile's `file-data` points at the removed path (then `killall Dock` is **not** run, the dialog says "the Dock updates when it restarts"); a "restart needed" line when a daemon, kernel extension or system extension was part of it. Failures are one line each and never block |
+| G14 | **Brew casks without `--zap`** (Mole runs `--zap`; we do not) | the cask's `zap` paths are in Homebrew's published data (see the catalog design, "Rule catalog"): for a Homebrew-managed app those paths are offered as ordinary rows, each with the usual checks, instead of running `brew uninstall --zap`, which would bypass the review. A cask that shares the bundle id with another install is plain `brew uninstall` (G2). Depends on the catalog; until then nothing changes |
+| G15 | **Orphan-service protections** (Mole) | Leftovers' "program gone" rule for a launch item additionally never lists: items of MDM, endpoint-security, VPN or antivirus vendors (a constant list of id prefixes, shown dimmed with "remove with the vendor's own uninstaller"), `sh.brew.*` and `homebrew.mxcl.*` services, and an item whose program lies on a volume that is not mounted or inside an app bundle that Spotlight timed out on (when Spotlight does not answer, assume the app exists). A helper signed with a personal certificate and no parent app is never an orphan |
+| G16 | **Container stubs** (Mole) | an empty container whose only entry is its metadata plist (a leftover with nothing in it) is offered as one row of size 0 and removed by moving the folder; no special op |
+| G17 | **Helper collapsing and versions** (MacOSCleaner, Pearcleaner) | UI: helper `.app`s inside a bundle fold into their parent row; several installed copies of one app group under one header with each copy's version. Only a display change in `front/list.rs` and the bridge, no new evidence |
+
+Already covered and not repeated: identity-bound confirmation (A1), `bootout`, the receipt reader
+and the known-apps table. Not taken: G7's bundle-id-leaf guess ("the last label of the id may be a
+folder name"), because it is a substring in disguise.
+
 ## Safety summary (the review of any change must check these)
 
 1. A new path is offered only by an exact rule (id, exact name, receipt entry, known-app
@@ -378,6 +440,12 @@ do it).
 7. `launchctl bootout` of a system daemon moves nothing by itself; if the daemon's process
    is still running afterwards the file is left and the failure shown.
 8. The app still never asks for, reads or stores a password (`CLAUDE.md` rule unchanged).
+9. Only **Certain** parts are bulk-marked (G11). Name variants, the receipt's second part, the
+   `/usr/local` part and Profile data are `kept` by default.
+10. A same-id sibling install narrows the plan to the bundle (G2). Vendor-protected and
+    Homebrew services are never listed as orphans (G15).
+11. Read-only checks (G10) never print or change a file's contents; the Dock edit (G13) touches a
+    tile only when its path is the removed app's.
 
 ## Tests
 
@@ -398,6 +466,14 @@ do it).
   skipped by bulk marks, shown with the warning.
 - Review: a Profile data row makes `Consent::DefaultKey` refused (`Session::confirm` and
   `to_irreversible`), in a test beside the existing ones for commands.
+- G items: each has a sandbox test with a case that must be found and one that must not:
+  sibling guard (two bundles, one id), entitlement list (a name in and a name not in it),
+  native-messaging manifest (path inside, path outside, symlink, over 64 KiB), launch item by
+  program path (inside, outside), name variants (`Foo Bar` -> `FooBar`, `Foo-Bar`; refuses
+  `Library`, 4 characters, a substring), channel words (`<id>.stable` found, `<id>.stablex`
+  not), tiers (bulk mark takes Certain only), vendor-protected services (listed dimmed),
+  receipt strict part (a path that starts the id at a boundary found; `<id>x` not), config hint
+  (a mention found, contents never in the output).
 - Session: a receipt group in both pages, marked in one and shown marked in the other
   (the mark belongs to the path); `r` re-reads the app index (F5).
 - `session_is_ui_free` stays green; no front-end code decides what may be removed.
@@ -426,8 +502,11 @@ Small and independent first, the privileged change before the new evidence that 
 3. **B** locations, **C** UUID containers, **F4 to F6** (all exact-id lookups, no privileged
    code).
 4. **D** known-apps table.
-5. **E** receipts, last because it adds a reader, a new owner kind and the receipt-move
-   through the prompt.
+5. **E** receipts, last of the first group because it adds a reader, a new owner kind and the
+   receipt-move through the prompt. E1 is the strict rule of D14 from the start.
+6. **G** in this order, each small: G6, G5, G4, G8 (exact, no new reader), G2, G9 (guards and
+   labels), G1 (uses E's reader), G3, G11 (tiers, touches the list rows), G7, G15, G16, G10,
+   G12, G13, G17, G14 (needs the catalog design).
 
 Each step is its own commit with its tests, docs and changelog line.
 
@@ -440,6 +519,11 @@ Each step is its own commit with its tests, docs and changelog line.
 - **Q4** owner and mode in the manifest: **not stored; add them** (D12, A4). The restore of a
   root-owned item fails today, which the manual test list must confirm.
 - **Q5** Profile data needs `y`: **yes** (D13, D).
+- **Second round (owner, 2026-12-21):** take the uninstall and leftovers evidence list except
+  the badges and the Trash watcher; take the catalog, the other cleanup targets, duplicates and
+  the app updater (their own design). Not wanted: maintenance, startup items, privacy and
+  malware tools, large and old files, storage history, per-app space, slimming, package views,
+  the journal and JSON output.
 
 ## Still open
 
@@ -447,5 +531,10 @@ Each step is its own commit with its tests, docs and changelog line.
   approximation, A4) or record every entry (a bigger manifest, an `.app` has thousands of files).
 - Whether the elevated restore needs its own dialog text, or reuses the review's "asks for your
   password" wording.
+- G3: `codesign` through `CommandRunner` or the `security-framework` crate in process (read the
+  crate's current docs before choosing; the runner is simpler to test).
+- G7: whether a name-variant match should be listed at all in Leftovers (it is exact-after-
+  normalising, but it is the weakest evidence in this document), or only in Uninstall.
+- G13: whether to ever run `killall Dock` (the draft says no).
 - The exact allowed-root list in E1 (`Frameworks`, `Caches`) is a first guess from what
   installers do; widen only with a measured case.
