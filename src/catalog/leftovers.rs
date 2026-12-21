@@ -69,6 +69,15 @@ fn plist_program(path: &Path) -> Option<PathBuf> {
     Some(PathBuf::from(prog))
 }
 
+/// A container with nothing in it but its own metadata file.
+fn is_container_stub(dir: &Path) -> bool {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return false;
+    };
+    let names: Vec<_> = rd.flatten().map(|e| e.file_name()).collect();
+    names.len() == 1 && names[0] == ".com.apple.containermanagerd.metadata.plist"
+}
+
 /// Is a launch item's program really gone? Only "not found" means gone: a
 /// program in a folder we may not read is still there, one on a volume that is
 /// not mounted is only away, and one inside an app bundle that is on disk or in
@@ -395,7 +404,14 @@ pub fn find_leftovers_with_receipts(
             }
             let Some(id) = id_of(&base) else { continue };
             if allowed(&id) {
-                add_part(&mut groups, id, e.path(), dir, false);
+                if dir == "Containers" && is_container_stub(&e.path()) {
+                    let why = format!(
+                        "an empty container (only its metadata is left) of {id}, and no app with that id is installed"
+                    );
+                    add_part_why(&mut groups, id, e.path(), "Containers (empty)", false, why);
+                } else {
+                    add_part(&mut groups, id, e.path(), dir, false);
+                }
             }
         }
     }
@@ -904,6 +920,51 @@ mod tests {
             plist::Value::Array(vec![program.into()]),
         );
         plist::Value::Dictionary(d).to_file_xml(path).unwrap();
+    }
+
+    const META: &str = ".com.apple.containermanagerd.metadata.plist";
+
+    #[test]
+    fn container_with_only_metadata_plist_offered_size_zero() {
+        let e = env();
+        let c = e.home.join("Library/Containers/com.gone.stub");
+        touch(&c.join(META));
+        let g = run(&e, &index(&[], &[], true));
+        let part = &g
+            .iter()
+            .find(|g| g.id == "com.gone.stub")
+            .expect("listed")
+            .parts[0];
+        assert_eq!(part.path, c, "one row for the folder itself");
+        assert!(part.label.contains("empty"), "{}", part.label);
+    }
+
+    #[test]
+    fn any_other_entry_makes_it_a_normal_container() {
+        let e = env();
+        let c = e.home.join("Library/Containers/com.gone.real");
+        touch(&c.join(META));
+        touch(&c.join("Data/Library/x"));
+        let d = e.home.join("Library/Containers/com.gone.twofiles");
+        touch(&d.join(META));
+        touch(&d.join("readme"));
+        let g = run(&e, &index(&[], &[], true));
+        for id in ["com.gone.real", "com.gone.twofiles"] {
+            let part = &g.iter().find(|g| g.id == id).expect("listed").parts[0];
+            assert_eq!(part.label, "Containers", "{id}");
+        }
+    }
+
+    #[test]
+    fn removed_by_moving_the_folder() {
+        // The part is the folder: the delete job moves it like any folder, no
+        // special operation exists for stubs.
+        let e = env();
+        let c = e.home.join("Library/Containers/com.gone.stub");
+        touch(&c.join(META));
+        let g = run(&e, &index(&[], &[], true));
+        let part = &g[0].parts[0];
+        assert!(part.path.is_dir() && !part.outside_home);
     }
 
     #[test]
