@@ -127,3 +127,7 @@ git push <remote> vX.Y.Z
 - **After `publish`**: the version is used for good. For a bad release, bump to the next patch version and run the steps again; `cargo yank --version X.Y.Z` hides the bad one from new installs.
 - **`release` failed after `publish`**: re-run only that job from the Actions page.
 - A tag with a hyphen (`v0.11.0-rc.1`) is published as a pre-release; give it its own changelog section.
+
+## Installer receipts (`catalog/receipts.rs`)
+
+Receipts are read with `pkgutil --pkgs-plist`, `--pkg-info-plist <id>` and `--files <id>` through the `CommandRunner` (never `--file-info`, never `--forget`). `tests/fixtures/pkgutil/` holds small hand-made outputs in the real shapes: note that `install-location` is relative to the volume (`Applications`, or empty for `/`). To compare with this Mac: `pkgutil --pkg-info-plist <id>` and `pkgutil --files <id>` (read-only).

@@ -20,6 +20,7 @@ pub mod appsdata;
 pub mod knownapps;
 pub mod leftovers;
 pub mod openfiles;
+pub mod receipts;
 pub mod sdkids;
 pub mod split;
 pub mod tempfiles;
