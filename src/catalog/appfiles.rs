@@ -458,6 +458,32 @@ fn launch_item_parts(app: &AppBundle, hl: &Path, lib: &Path, out: &mut Vec<AppPa
     }
 }
 
+/// The Steam game number when the app is only a shortcut: its launcher is a
+/// script (`#!`, at most 1 MiB) that opens `steam://run/<n>`. Read as text,
+/// never run.
+pub fn steam_shortcut(app: &AppBundle) -> Option<u64> {
+    use std::io::Read;
+    const CAP: u64 = 1 << 20;
+    let mut f = fs::File::open(&app.executable).ok()?;
+    if !f.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut head = [0u8; 2];
+    f.read_exact(&mut head).ok()?;
+    if &head != b"#!" {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    f.take(CAP + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > CAP {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let rest = text.split_once("steam://run/")?.1;
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
 /// Another installed bundle has the same id (`Xcode` and `Xcode-beta`): what
 /// the id names is not this bundle's alone. Equality, ignoring case.
 pub fn shares_id(app: &AppBundle, siblings: &[AppBundle]) -> bool {
@@ -1632,6 +1658,75 @@ mod tests {
             got.iter()
                 .any(|p| p.path.ends_with("Caches/com.foo.kratos"))
         );
+    }
+
+    fn script_app(e: &Env, name: &str, text: &[u8]) -> AppBundle {
+        let a = app(
+            &e.home.join("Applications").join(format!("{name}.app")),
+            &format!("com.valvesoftware.{}", name.replace(' ', "")),
+            name,
+        );
+        mk(&a.path.join("Contents/MacOS"));
+        fs::write(&a.executable, text).unwrap();
+        a
+    }
+
+    #[test]
+    fn launcher_with_steam_run_url_labelled() {
+        let e = env();
+        let a = script_app(&e, "Portal 2", b"#!/bin/sh\nopen steam://run/620\n");
+        assert_eq!(steam_shortcut(&a), Some(620));
+    }
+
+    #[test]
+    fn other_script_unchanged() {
+        let e = env();
+        let a = script_app(
+            &e,
+            "Other",
+            b"#!/bin/sh\nopen https://example.com/steam://run/x\n",
+        );
+        assert_eq!(steam_shortcut(&a), None);
+        let b = script_app(&e, "NotScript", b"steam://run/620 but not a script");
+        assert_eq!(
+            steam_shortcut(&b),
+            None,
+            "a binary or text without #! is not read as a script"
+        );
+        let c = script_app(
+            &e,
+            "Big",
+            &[
+                b"#!/bin/sh\n".as_slice(),
+                &vec![b'#'; 2 << 20],
+                b"\nopen steam://run/1\n",
+            ]
+            .concat(),
+        );
+        assert_eq!(steam_shortcut(&c), None, "past the 1 MiB cap");
+        let d = script_app(&e, "NoDigits", b"#!/bin/sh\nopen steam://run/abc\n");
+        assert_eq!(steam_shortcut(&d), None);
+    }
+
+    #[test]
+    fn steam_folders_never_offered_and_size_is_the_shortcuts_own() {
+        let e = env();
+        let a = script_app(&e, "Portal 2", b"#!/bin/sh\nopen steam://run/620\n");
+        let hl = e.home.join("Library");
+        for d in [
+            "Application Support/Steam/steamapps/common/Portal 2",
+            "Application Support/Steam",
+            "Application Support/Portal 2",
+        ] {
+            touch(&hl.join(d).join("game.bin"));
+        }
+        let got = parts_of(&a, std::slice::from_ref(&a), &e.home, &e.lib);
+        assert!(
+            got.iter()
+                .all(|p| !p.path.components().any(|c| c.as_os_str() == "Steam")),
+            "{got:?}"
+        );
+        assert!(got.iter().any(|p| p.path == a.path), "the shortcut itself");
     }
 
     #[test]

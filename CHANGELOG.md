@@ -8,6 +8,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 - Uninstall finds more of an app's files: crash and diagnostic reports (`~/Library/Logs/DiagnosticReports`, `/Library/Logs/DiagnosticReports`, `CrashReporter`), recent-documents lists, background-download and autosave folders, and the per-app folders of crash-reporting SDKs. Only exact ids and exact program names count.
 - Uninstall finds an app's plug-in bundles (preference panes, audio and Internet plug-ins, QuickLook, services, screen savers) by their own bundle id, never by file name.
+- Uninstall labels a Steam shortcut (an `.app` whose launcher opens `steam://run/<n>`): the details say the game's files are Steam's and only the shortcut is removed.
 - Two installed apps with the same bundle id (`Xcode` and a beta) remove only their own bundle: no folder named by the id, no launcher payload, no installer-receipt or temp items; the details say another install shares the id.
 - Uninstall finds `<id>.stable`, `.beta`, `.nightly`, `.preview`, `.dev` and `.canary` folders in Application Support and Caches.
 - Uninstall finds the browser native-messaging manifests (Chrome, Chromium, Edge, Brave, Firefox) whose host program is inside the app.

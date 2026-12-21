@@ -488,6 +488,7 @@ fn add_app_groups(
                 && o.app.id.eq_ignore_ascii_case(&g.app.id)
                 && !g.app.id.is_empty()
         });
+        let steam = crate::catalog::appfiles::steam_shortcut(&g.app);
         let vendor = vendor_of(&g.app.id);
         let partners: Vec<PathBuf> = apps
             .installed
@@ -512,6 +513,9 @@ fn add_app_groups(
                     label: p.label.clone(),
                     why: match &p.warn {
                         Some(w) => w.clone(),
+                        None if steam.is_some() && p.label == "app" && p.path == g.app.path => {
+                            "Steam shortcut: the game's files are Steam's, only this shortcut is removed".to_string()
+                        }
                         None if shares_id && p.label == "app" => {
                             "another install shares this id: only this bundle is removed"
                                 .to_string()
@@ -2227,6 +2231,47 @@ mod tests {
             leftovers: LeftoversState::Ready(Vec::new()),
             running: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_steam_shortcut_says_the_games_files_are_steams() {
+        let s = sandbox(|h| {
+            write(&h.join("Applications/Portal.app/Contents/MacOS/Portal"), 10);
+        });
+        std::fs::write(
+            s.home.join("Applications/Portal.app/Contents/MacOS/Portal"),
+            b"#!/bin/sh\nopen steam://run/620\n",
+        )
+        .unwrap();
+        let a = bundle(
+            &s.home.join("Applications/Portal.app"),
+            "com.valve.portal",
+            "Portal",
+            5,
+        );
+        let t = with_apps(
+            &s,
+            AppsInput {
+                installed: vec![AppGroup {
+                    managed: None,
+                    parts: vec![part(a.path.clone(), "app")],
+                    app: a,
+                }],
+                ..no_apps()
+            },
+        );
+        let g = t
+            .groups
+            .iter()
+            .find(|g| g.section == SectionKind::Apps)
+            .unwrap();
+        assert!(
+            g.rows[0]
+                .note
+                .as_deref()
+                .unwrap_or("")
+                .contains("Steam shortcut")
+        );
     }
 
     #[test]
