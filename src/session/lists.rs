@@ -686,6 +686,71 @@ mod tests {
         assert_eq!(t, ["Other", "Toy"]);
     }
 
+    fn group_of(app: PathBuf, others: &[PathBuf]) -> crate::catalog::appsdata::AppGroup {
+        use crate::catalog::appfiles::{AppPart, Tier};
+        let part = |path: PathBuf| AppPart {
+            path,
+            label: "x".into(),
+            shared_vendor: false,
+            outside_home: false,
+            temp: false,
+            locked: None,
+            tier: Tier::Certain,
+            warn: None,
+        };
+        let mut parts = vec![part(app.clone())];
+        parts.extend(others.iter().cloned().map(part));
+        crate::catalog::appsdata::AppGroup {
+            app: crate::catalog::apps::AppBundle {
+                path: app,
+                id: "com.foo.bar".into(),
+                name: "Foo".into(),
+                version: String::new(),
+                executable: PathBuf::new(),
+                owner: "u".into(),
+                last_used: 0,
+            },
+            parts,
+            managed: None,
+        }
+    }
+
+    #[test]
+    fn finish_line_counts_things_still_on_disk() {
+        let (_dir, home, mut s) = session(&["a.txt"]);
+        let (cache, prefs) = (home.join("Library/Caches/com.foo.bar"), home.join("prefs"));
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::create_dir_all(&prefs).unwrap();
+        let app = home.join("Applications/Foo.app");
+        s.apps_input = Some(std::sync::Arc::new(crate::catalog::appsdata::AppsInput {
+            installed: vec![group_of(app.clone(), &[cache, prefs.clone()])],
+            leftovers: crate::catalog::leftovers::LeftoversState::Ready(Vec::new()),
+            running: Vec::new(),
+        }));
+        // The bundle is gone, the prefs folder moved too, the cache stays.
+        std::fs::remove_dir_all(&prefs).unwrap();
+        s.insert_mark(app, Usage::default());
+        s.moves_done(Usage::default(), Usage::default());
+        assert_eq!(
+            s.config_hints,
+            ["1 thing of Foo still on disk (see Leftovers after R)"]
+        );
+    }
+
+    #[test]
+    fn no_line_when_nothing_left() {
+        let (_dir, home, mut s) = session(&["a.txt"]);
+        let app = home.join("Applications/Foo.app");
+        s.apps_input = Some(std::sync::Arc::new(crate::catalog::appsdata::AppsInput {
+            installed: vec![group_of(app.clone(), &[])],
+            leftovers: crate::catalog::leftovers::LeftoversState::Ready(Vec::new()),
+            running: Vec::new(),
+        }));
+        s.insert_mark(app, Usage::default());
+        s.moves_done(Usage::default(), Usage::default());
+        assert!(s.config_hints.is_empty());
+    }
+
     #[test]
     fn a_config_file_that_mentions_a_moved_path_is_named_in_the_finish_step() {
         let (_dir, home, mut s) = session(&["a.txt"]);

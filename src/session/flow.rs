@@ -883,15 +883,40 @@ impl Session {
         use crate::catalog::confighint::{hint_line, mentions};
         let home = self.policy.home();
         let found = mentions(home, gone);
-        let mut lines: Vec<String> = found
-            .iter()
-            .take(5)
-            .map(|(f, r)| hint_line(home, f, r))
-            .collect();
+        let mut lines: Vec<String> = self.leftover_lines(gone);
+        lines.extend(found.iter().take(5).map(|(f, r)| hint_line(home, f, r)));
         if found.len() > 5 {
             lines.push(format!("and {} more", found.len() - 5));
         }
         lines
+    }
+
+    /// For each removed app bundle: how many other things of that app (known
+    /// from its Uninstall group) are still on disk. Reads only the group the
+    /// page already holds; the Leftovers page lists them after `R`.
+    fn leftover_lines(&self, gone: &[PathBuf]) -> Vec<String> {
+        let Some(input) = &self.apps_input else {
+            return Vec::new();
+        };
+        input
+            .installed
+            .iter()
+            .filter(|g| gone.contains(&g.app.path))
+            .filter_map(|g| {
+                let n = g
+                    .parts
+                    .iter()
+                    .filter(|p| p.path != g.app.path && std::fs::symlink_metadata(&p.path).is_ok())
+                    .count();
+                (n > 0).then(|| {
+                    format!(
+                        "{n} {} of {} still on disk (see Leftovers after R)",
+                        if n == 1 { "thing" } else { "things" },
+                        g.app.name
+                    )
+                })
+            })
+            .collect()
     }
 
     /// Book what a move job did and refresh everything that shows it.
