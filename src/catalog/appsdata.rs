@@ -158,10 +158,11 @@ pub fn discover_apps(
         .map(|(i, a)| {
             work.stage(i, total, &format!("finding the folders of {}", a.name));
             let mut parts = parts_of(a, &index.apps, home, lib);
-            if !is_apple_id(&a.id) {
+            let alone = !super::appfiles::shares_id(a, &index.apps);
+            if !is_apple_id(&a.id) && alone {
                 parts.extend(receipt_parts(a, &receipts, lib, &parts));
             }
-            if !is_apple_id(&a.id) && super::apps::plain_component(&a.id) {
+            if !is_apple_id(&a.id) && alone && super::apps::plain_component(&a.id) {
                 for p in super::appfiles::temp_parts(&a.id, &temp) {
                     if !parts.iter().any(|x| x.path == p.path) {
                         parts.push(p);

@@ -483,6 +483,11 @@ fn add_app_groups(
         } else {
             None
         };
+        let shares_id = apps.installed.iter().any(|o| {
+            o.app.path != g.app.path
+                && o.app.id.eq_ignore_ascii_case(&g.app.id)
+                && !g.app.id.is_empty()
+        });
         let vendor = vendor_of(&g.app.id);
         let partners: Vec<PathBuf> = apps
             .installed
@@ -505,7 +510,14 @@ fn add_app_groups(
                 .map(|p| PartSpec {
                     path: p.path.clone(),
                     label: p.label.clone(),
-                    why: p.warn.clone().unwrap_or_else(|| p.label.clone()),
+                    why: match &p.warn {
+                        Some(w) => w.clone(),
+                        None if shares_id && p.label == "app" => {
+                            "another install shares this id: only this bundle is removed"
+                                .to_string()
+                        }
+                        None => p.label.clone(),
+                    },
                     bulk_skip: (p.outside_home && p.label != "app") || p.shared_vendor || p.kept,
                     lock: p.locked.clone(),
                     shared_with: if p.shared_vendor {
@@ -2214,6 +2226,50 @@ mod tests {
             installed: Vec::new(),
             leftovers: LeftoversState::Ready(Vec::new()),
             running: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn details_say_another_install_shares_this_id() {
+        let s = sandbox(|h| {
+            write(&h.join("Applications/Foo.app/Contents/x"), 100);
+            write(&h.join("Other/Foo.app/Contents/x"), 100);
+        });
+        let a = bundle(
+            &s.home.join("Applications/Foo.app"),
+            "com.foo.app",
+            "Foo",
+            5,
+        );
+        let b = bundle(&s.home.join("Other/Foo.app"), "com.foo.app", "Foo", 5);
+        let t = with_apps(
+            &s,
+            AppsInput {
+                installed: vec![
+                    AppGroup {
+                        managed: None,
+                        parts: vec![part(a.path.clone(), "app")],
+                        app: a,
+                    },
+                    AppGroup {
+                        managed: None,
+                        parts: vec![part(b.path.clone(), "app")],
+                        app: b,
+                    },
+                ],
+                ..no_apps()
+            },
+        );
+        for g in t.groups.iter().filter(|g| g.section == SectionKind::Apps) {
+            assert!(
+                g.rows.iter().all(|r| r
+                    .note
+                    .as_deref()
+                    .unwrap_or("")
+                    .contains("another install shares this id")),
+                "{:?}",
+                g.rows.iter().map(|r| &r.note).collect::<Vec<_>>()
+            );
         }
     }
 

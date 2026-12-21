@@ -458,6 +458,15 @@ fn launch_item_parts(app: &AppBundle, hl: &Path, lib: &Path, out: &mut Vec<AppPa
     }
 }
 
+/// Another installed bundle has the same id (`Xcode` and `Xcode-beta`): what
+/// the id names is not this bundle's alone. Equality, ignoring case.
+pub fn shares_id(app: &AppBundle, siblings: &[AppBundle]) -> bool {
+    !app.id.is_empty()
+        && siblings
+            .iter()
+            .any(|s| s.path != app.path && s.id.eq_ignore_ascii_case(&app.id))
+}
+
 /// Every place named by one exact id (the app's, or a helper's of its own).
 fn id_parts(id: &str, hl: &Path, lib: &Path, out: &mut Vec<AppPart>) {
     for dir in [
@@ -562,6 +571,10 @@ pub fn parts_of(app: &AppBundle, siblings: &[AppBundle], home: &Path, lib: &Path
         "app",
         !app.path.starts_with(home),
     );
+    // The same id twice: nothing the id names is this bundle's alone.
+    if shares_id(app, siblings) {
+        return out;
+    }
     for w in wrappers(app, siblings) {
         push_if_exists(&mut out, w.path.clone(), "app", !w.path.starts_with(home));
     }
@@ -1561,6 +1574,64 @@ mod tests {
         // Containers/<id>.stable is the one a helper-id rule might find; it
         // must not come from the channel list.
         assert!(got.iter().all(|g| g.path != no[0] && g.path != no[2]));
+    }
+
+    fn second_install(e: &Env, dir: &str, id: &str) -> AppBundle {
+        let b = app(&e.home.join(dir).join("Kratos Beta.app"), id, "Kratos Beta");
+        mk(&b.path);
+        b
+    }
+
+    #[test]
+    fn two_bundles_one_id_each_plan_is_bundle_plus_own_contents() {
+        let e = env();
+        let a = kratos(&e);
+        let b = second_install(&e, "Other", "com.foo.kratos");
+        let hl = e.home.join("Library");
+        mk(&hl.join("Caches/com.foo.kratos"));
+        mk(&hl.join("Containers/com.foo.kratos"));
+        touch(&hl.join("Logs/DiagnosticReports/Kratos_2026-12-16-203839_Mac.diag"));
+        let sib = [a.clone(), b.clone()];
+        for me in [&a, &b] {
+            let got = parts_of(me, &sib, &e.home, &e.lib);
+            assert_eq!(got.len(), 1, "{got:?}");
+            assert_eq!(got[0].path, me.path);
+            assert_eq!(got[0].label, "app");
+        }
+    }
+
+    #[test]
+    fn same_id_in_other_case_still_shares() {
+        let e = env();
+        let a = kratos(&e);
+        let b = second_install(&e, "Other", "COM.FOO.KRATOS");
+        mk(&e.home.join("Library/Caches/com.foo.kratos"));
+        assert!(shares_id(&a, &[a.clone(), b]));
+        assert_eq!(
+            parts_of(
+                &a,
+                &[a.clone(), second_install(&e, "O2", "com.foo.Kratos")],
+                &e.home,
+                &e.lib
+            )
+            .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn vendor_shared_test_is_separate_from_same_id_guard() {
+        let e = env();
+        let a = kratos(&e);
+        // Same vendor, different id: id folders stay, the guard is not on.
+        let b = second_install(&e, "Other", "com.foo.kratos.beta");
+        mk(&e.home.join("Library/Caches/com.foo.kratos"));
+        assert!(!shares_id(&a, &[a.clone(), b.clone()]));
+        let got = parts_of(&a, &[a.clone(), b], &e.home, &e.lib);
+        assert!(
+            got.iter()
+                .any(|p| p.path.ends_with("Caches/com.foo.kratos"))
+        );
     }
 
     #[test]
