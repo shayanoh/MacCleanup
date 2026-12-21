@@ -504,7 +504,11 @@ fn add_app_groups(
         specs.push(GroupSpec {
             section: SectionKind::Apps,
             title: g.app.name.clone(),
-            subtitle: g.app.version.clone(),
+            // Several copies of one app: each says its version and its folder.
+            subtitle: match (shares_id, g.app.path.parent()) {
+                (true, Some(dir)) => format!("{} · {}", g.app.version, dir.display()),
+                _ => g.app.version.clone(),
+            },
             last_used: g.app.last_used,
             lock,
             running,
@@ -2326,6 +2330,47 @@ mod tests {
                 g.rows.iter().map(|r| &r.note).collect::<Vec<_>>()
             );
         }
+    }
+
+    #[test]
+    fn copies_of_one_app_are_told_apart_by_version_and_folder() {
+        let s = sandbox(|h| {
+            write(&h.join("Applications/Foo.app/Contents/x"), 100);
+            write(&h.join("Other/Foo.app/Contents/x"), 100);
+            write(&h.join("Applications/Solo.app/Contents/x"), 100);
+        });
+        let mk = |p: &str, id: &str, n: &str| {
+            let b = bundle(&s.home.join(p), id, n, 5);
+            AppGroup {
+                managed: None,
+                parts: vec![part(b.path.clone(), "app")],
+                app: b,
+            }
+        };
+        let t = with_apps(
+            &s,
+            AppsInput {
+                installed: vec![
+                    mk("Applications/Foo.app", "com.foo.app", "Foo"),
+                    mk("Other/Foo.app", "com.foo.app", "Foo"),
+                    mk("Applications/Solo.app", "com.solo.app", "Solo"),
+                ],
+                ..no_apps()
+            },
+        );
+        let subs: Vec<(String, String)> = t
+            .groups
+            .iter()
+            .filter(|g| g.section == SectionKind::Apps)
+            .map(|g| (g.title.clone(), g.subtitle.clone()))
+            .collect();
+        let dir = |p: &str| format!("1.0 · {}", s.home.join(p).display());
+        assert!(
+            subs.contains(&("Foo".into(), dir("Applications"))),
+            "{subs:?}"
+        );
+        assert!(subs.contains(&("Foo".into(), dir("Other"))), "{subs:?}");
+        assert!(subs.contains(&("Solo".into(), "1.0".into())), "{subs:?}");
     }
 
     #[test]
