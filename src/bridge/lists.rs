@@ -173,6 +173,9 @@ pub enum LineView {
         /// or who holds it (`in use by Safari`).
         locked: Option<String>,
         kept: bool,
+        /// How sure we are the row is the app's (`likely`, `by name`); none for
+        /// a certain one. Worded here, so both front ends say the same.
+        tier: Option<&'static str>,
         queued: bool,
         /// Files counted so far, while the folder is being scanned.
         scanning: Option<u64>,
@@ -580,6 +583,7 @@ impl Bridge {
             mark: (&self.session.row_mark(t)).into(),
             locked: g.lock_tag(t).map(|tag| clean_text(&tag)),
             kept: t.kept,
+            tier: t.tier.word(),
             queued,
             scanning: (!queued && r.scanning).then_some(r.files),
             size: r.size,
@@ -721,6 +725,7 @@ mod tests {
             regen: String::new(),
             note: None,
             kept: false,
+            tier: crate::catalog::appfiles::Tier::Certain,
             locked: None,
             shared_with: Vec::new(),
         }
@@ -1140,6 +1145,31 @@ mod tests {
                 ..
             } if l == "running"
         )));
+    }
+
+    #[test]
+    fn tier_word_is_in_the_snapshot_for_both_front_ends() {
+        use crate::catalog::appfiles::Tier;
+        let (_d, home, mut b) = caches();
+        let mut likely = folder_row(&home.join("a"));
+        likely.kept = true;
+        likely.tier = Tier::Likely;
+        let mut by_name = folder_row(&home.join("b"));
+        by_name.kept = true;
+        by_name.tier = Tier::ByName;
+        let certain = folder_row(&home.join("c"));
+        let mut g = group("App", None, vec![likely, by_name, certain]);
+        g.section = SectionKind::Projects;
+        let v = hand_made(&mut b, vec![g]);
+        let tiers: Vec<Option<&str>> = v
+            .lines
+            .iter()
+            .filter_map(|l| match l {
+                LineView::Row { tier, .. } => Some(*tier),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tiers, [Some("likely"), Some("by name"), None]);
     }
 
     #[test]

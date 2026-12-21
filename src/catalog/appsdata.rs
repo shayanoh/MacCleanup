@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use super::appfiles::{AppPart, parts_of, wrappers};
+use super::appfiles::{AppPart, Tier, parts_of, wrappers};
 use super::appmgr::{ManagedApp, Managers, detect};
 use super::apppolicy::is_apple_id;
 use super::apps::{AppBundle, build_index_with, running_executables};
@@ -74,7 +74,7 @@ fn receipt_parts(
         outside_home: true,
         temp: false,
         locked: None,
-        kept,
+        tier: if kept { Tier::Likely } else { Tier::Certain },
         warn: warn.map(str::to_string),
     };
     let mut out = Vec::new();
@@ -282,19 +282,22 @@ mod tests {
         let by = |l: &str| g.parts.iter().find(|p| p.label == l);
         let item = by("Installer items").expect("launch item");
         assert!(
-            item.path.ends_with("com.foo.kratos-helper.plist") && item.outside_home && !item.kept
+            item.path.ends_with("com.foo.kratos-helper.plist") && item.outside_home && !item.kept()
         );
+        // The earlier "kept" parts are Likely; a strict receipt item is Certain.
+        assert_eq!(item.tier, Tier::Certain);
         let usr = by(USR_LOCAL_LABEL).expect("/usr/local folder");
+        assert_eq!(usr.tier, Tier::Likely);
         assert!(
             usr.path.ends_with("usr/local/mysql-8.0")
-                && usr.kept
+                && usr.kept()
                 && usr.warn.is_some()
                 && usr.outside_home
         );
         let other = by("Other files this installer put down").expect("shared folder");
         assert!(
             other.path.ends_with("Application Support/KratosCo")
-                && other.kept
+                && other.kept()
                 && other.warn.is_some()
         );
     }

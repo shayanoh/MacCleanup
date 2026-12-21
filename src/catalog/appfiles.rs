@@ -5,6 +5,39 @@ use std::path::{Path, PathBuf};
 
 use super::apps::{AppBundle, vendor_of};
 
+/// How a part came to belong to an app. Only `Certain` is taken by a bulk
+/// mark; the others are marked one by one and say their tier in the list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tier {
+    /// An exact id, a receipt's launch item, a program path, an entitlement.
+    #[default]
+    Certain,
+    /// Container metadata, the known-apps table, a receipt's other files,
+    /// `/usr/local`, a shared app group.
+    Likely,
+    /// A guarded form of the app's name.
+    #[allow(dead_code)] // shortcut: first built by the name variants of Uninstall
+    ByName,
+}
+
+impl AppPart {
+    /// Not taken by a bulk mark: anything but a `Certain` part.
+    pub fn kept(&self) -> bool {
+        self.tier != Tier::Certain
+    }
+}
+
+impl Tier {
+    /// The word the list shows; `None` for `Certain`.
+    pub fn word(self) -> Option<&'static str> {
+        match self {
+            Tier::Certain => None,
+            Tier::Likely => Some("likely"),
+            Tier::ByName => Some("by name"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppPart {
     pub path: PathBuf,
@@ -19,8 +52,9 @@ pub struct AppPart {
     pub temp: bool,
     /// Why it cannot be marked now (`in use by <program>`).
     pub locked: Option<String>,
-    /// Skipped by bulk marks (the user's own data).
-    pub kept: bool,
+    /// How sure we are it is this app's; anything but `Certain` is skipped by
+    /// bulk marks and drawn with its tier word.
+    pub tier: Tier,
     /// Said in the review, and the review then needs `y`: a folder of the
     /// user's own data (a browser profile).
     pub warn: Option<String>,
@@ -109,7 +143,7 @@ fn push_if_exists(out: &mut Vec<AppPart>, path: PathBuf, label: &str, outside_ho
             outside_home,
             temp: false,
             locked: None,
-            kept: false,
+            tier: Tier::Certain,
             warn: None,
         });
     }
@@ -149,7 +183,7 @@ pub fn temp_parts(id: &str, temp: &super::tempfiles::TempInput) -> Vec<AppPart> 
             outside_home: true,
             temp: true,
             locked: e.locked.clone(),
-            kept: false,
+            tier: Tier::Certain,
             warn: None,
         })
         .collect()
@@ -212,7 +246,7 @@ fn known_parts(id: &str, hl: &Path, out: &mut Vec<AppPart>) {
                 outside_home: false,
                 temp: false,
                 locked: None,
-                kept: true,
+                tier: Tier::Likely,
                 warn: Some(PROFILE_WARN.to_string()),
             });
         }
@@ -518,7 +552,7 @@ fn group_container_parts(id: &str, hl: &Path, groups: Option<&[String]>, out: &m
                 outside_home: false,
                 temp: false,
                 locked: None,
-                kept: true,
+                tier: Tier::Likely,
                 warn: Some(SHARED_GROUP_WARN.to_string()),
             });
         }
@@ -716,7 +750,7 @@ pub fn parts_of(app: &AppBundle, siblings: &[AppBundle], home: &Path, lib: &Path
                         outside_home: false,
                         temp: false,
                         locked: None,
-                        kept: false,
+                        tier: Tier::Certain,
                         warn: None,
                     });
                 }
@@ -1820,7 +1854,8 @@ mod tests {
             .iter()
             .find(|p| p.label == "Profile data")
             .expect("profile row");
-        assert!(profile.kept);
+        assert!(profile.kept());
+        assert_eq!(profile.tier, Tier::Likely, "known-apps profile data");
         assert!(
             profile
                 .warn
@@ -1834,7 +1869,7 @@ mod tests {
             .iter()
             .find(|p| p.path.ends_with("Caches/Google/Chrome"))
             .unwrap();
-        assert!(!cache.kept && cache.warn.is_none());
+        assert!(!cache.kept() && cache.warn.is_none());
     }
 
     #[test]
@@ -1885,7 +1920,7 @@ mod tests {
             .find(|p| p.path.ends_with("Application Support/Spotify"))
             .unwrap();
         assert_eq!(p.label, "Profile data");
-        assert!(p.kept && p.warn.is_some());
+        assert!(p.kept() && p.warn.is_some());
         assert_eq!(
             parts
                 .iter()
@@ -2020,7 +2055,7 @@ mod tests {
             .find(|p| p.path.ends_with("group.org.vendor.shared"))
             .expect("listed group");
         assert!(
-            shared.kept && shared.warn.is_some(),
+            shared.kept() && shared.warn.is_some(),
             "another app may share a group that is not the app's own name"
         );
         let own = got
@@ -2028,7 +2063,7 @@ mod tests {
             .find(|p| p.path.ends_with("ABCDEFGHIJ.com.foo.kratos"))
             .expect("own");
         assert!(
-            !own.kept && own.warn.is_none(),
+            !own.kept() && own.warn.is_none(),
             "named after the app's own id: plain"
         );
     }

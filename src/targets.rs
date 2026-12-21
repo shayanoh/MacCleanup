@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::bg::Work;
+use crate::catalog::appfiles::Tier;
 use crate::catalog::appsdata::AppsInput;
 use crate::catalog::leftovers::LeftoversState;
 use crate::catalog::resolve::Places;
@@ -167,6 +168,9 @@ pub struct TRow {
     /// A final product (a built program) that bulk marks leave alone: it is
     /// deleted only when the user marks that row itself.
     pub kept: bool,
+    /// How sure we are the row belongs to its app (Uninstall); `Certain`
+    /// everywhere else. Anything else is also `kept` and shows its word.
+    pub tier: Tier,
     /// Why the row cannot be marked now (an Apple app, a running app).
     pub locked: Option<String>,
     /// Bundles of the other installed apps that use this folder too; it can
@@ -431,6 +435,7 @@ struct PartSpec {
     /// Skipped by bulk marks: outside home (but not the app itself), or a
     /// vendor folder other apps use.
     bulk_skip: bool,
+    tier: Tier,
     shared_with: Vec<PathBuf>,
     /// This one place is in use (a temporary entry a program has open).
     lock: Option<String>,
@@ -522,8 +527,9 @@ fn add_app_groups(
                         }
                         None => p.label.clone(),
                     },
-                    bulk_skip: (p.outside_home && p.label != "app") || p.shared_vendor || p.kept,
+                    bulk_skip: (p.outside_home && p.label != "app") || p.shared_vendor || p.kept(),
                     lock: p.locked.clone(),
+                    tier: p.tier,
                     shared_with: if p.shared_vendor {
                         partners.clone()
                     } else {
@@ -562,6 +568,7 @@ fn add_app_groups(
                                 None => g.reason.clone(),
                             },
                             bulk_skip: p.outside_home || g.note.is_some(),
+                            tier: p.tier,
                             lock: None,
                             shared_with: Vec::new(),
                             command: None,
@@ -637,6 +644,7 @@ fn add_app_groups(
                 regen: format!("{} of {}", p.label, spec.title),
                 note: Some(p.why),
                 kept: p.bulk_skip || spec.lock.is_some() || p.lock.is_some(),
+                tier: p.tier,
                 locked: spec.lock.clone().or(p.lock),
                 shared_with: p.shared_with,
             });
@@ -752,6 +760,7 @@ fn add_temp_groups(
             regen: format!("recreated by the program that needs it ({})", e.root_label),
             note: e.hand_only.map(str::to_string),
             kept: recent || e.hand_only.is_some() || e.locked.is_some(),
+            tier: Tier::Certain,
             locked: e.locked.clone(),
             shared_with: Vec::new(),
             kind: RowKind::Folder,
@@ -1121,6 +1130,7 @@ impl Targets {
                 regen: c.regen,
                 note: c.note,
                 kept: c.kept,
+                tier: Tier::Certain,
                 locked: None,
                 shared_with: Vec::new(),
             };
@@ -2214,7 +2224,7 @@ mod tests {
             outside_home: false,
             temp: false,
             locked: None,
-            kept: false,
+            tier: Tier::Certain,
             warn: None,
         }
     }

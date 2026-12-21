@@ -687,6 +687,53 @@ mod tests {
     }
 
     #[test]
+    fn bulk_mark_takes_certain_only_and_likely_marks_one_by_one() {
+        use crate::catalog::appfiles::Tier;
+        let (dir, home, mut s) = session(&[
+            "Library/Application Support/Google/Chrome/Default/Login Data",
+            "Library/Caches/com.google.Chrome/c.bin",
+        ]);
+        let base = dir.path().canonicalize().unwrap();
+        let apps = base.join("Applications");
+        write_app(&apps, "Google Chrome", "com.google.Chrome");
+        s.runner = Arc::new(FakeRunner::new(&[]));
+        s.set_app_roots(vec![apps], base.join("lib"));
+        s.show(Screen::Uninstall);
+        wait_apps(&mut s);
+        let g = s
+            .targets
+            .groups
+            .iter()
+            .find(|g| g.section == SectionKind::Apps)
+            .unwrap();
+        let tier_of = |p: &Path| g.rows.iter().find(|r| r.row.path == p).map(|r| r.tier);
+        let profile = home.join("Library/Application Support/Google/Chrome");
+        let cache = home.join("Library/Caches/com.google.Chrome");
+        assert_eq!(tier_of(&profile), Some(Tier::Likely));
+        assert_eq!(tier_of(&cache), Some(Tier::Certain));
+        // The group's own mark takes the Certain rows and leaves the Likely one.
+        let group = crate::targets::LineKey::Group(g.key());
+        let row = |p: &Path| crate::targets::LineKey::Row {
+            group: g.key(),
+            path: p.to_path_buf(),
+            command: None,
+        };
+        let (profile_key, cache_key) = (row(&profile), row(&cache));
+        s.toggle_target(&group, Page::Uninstall);
+        assert!(
+            s.marks.contains_key(&cache),
+            "a Certain row is marked in bulk"
+        );
+        assert!(!s.marks.contains_key(&profile), "a Likely row is not");
+        // One by one it can be marked and unmarked.
+        s.toggle_target(&profile_key, Page::Uninstall);
+        assert!(s.marks.contains_key(&profile));
+        s.toggle_target(&profile_key, Page::Uninstall);
+        assert!(!s.marks.contains_key(&profile));
+        let _ = cache_key;
+    }
+
+    #[test]
     fn a_profile_folder_is_skipped_by_bulk_marks_and_its_review_needs_y() {
         use crate::session::types::Consent;
         let (dir, home, mut s) =

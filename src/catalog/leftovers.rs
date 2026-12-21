@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::appfiles::{AppPart, BIG_VENDORS, strip_team_id};
+use super::appfiles::{AppPart, BIG_VENDORS, Tier, strip_team_id};
 use super::apppolicy::is_apple_id;
 use super::apps::{InstalledIndex, vendor_of};
 use crate::bg::Work;
@@ -104,7 +104,7 @@ fn add_part_why(
             outside_home: outside,
             temp: false,
             locked: None,
-            kept: false,
+            tier: Tier::Certain,
             warn: None,
         });
     }
@@ -243,7 +243,7 @@ fn add_receipt_groups(
                 .get_mut(&r.id.to_ascii_lowercase())
                 .and_then(|g| g.parts.last_mut())
             {
-                part.kept = true;
+                part.tier = Tier::Likely;
                 part.warn = Some(super::appsdata::USR_LOCAL_WARN.into());
             }
         }
@@ -260,7 +260,7 @@ fn add_receipt_groups(
                 .get_mut(&r.id.to_ascii_lowercase())
                 .and_then(|g| g.parts.last_mut())
             {
-                part.kept = true;
+                part.tier = Tier::Likely;
                 part.warn =
                     Some("Put down by this installer; other software may use it too".into());
             }
@@ -635,13 +635,13 @@ mod tests {
             found
                 .parts
                 .iter()
-                .any(|p| p.path.ends_with("KratosCo") && p.kept)
+                .any(|p| p.path.ends_with("KratosCo") && p.kept())
         );
         assert!(
             found
                 .parts
                 .iter()
-                .any(|p| p.path.ends_with("com.foo.kratos-helper.plist") && !p.kept)
+                .any(|p| p.path.ends_with("com.foo.kratos-helper.plist") && !p.kept())
         );
     }
 
@@ -664,7 +664,7 @@ mod tests {
             found
                 .parts
                 .iter()
-                .any(|p| p.path.ends_with("usr/local/mysql-8.0") && p.kept && p.warn.is_some())
+                .any(|p| p.path.ends_with("usr/local/mysql-8.0") && p.kept() && p.warn.is_some())
         );
     }
 

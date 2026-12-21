@@ -8,6 +8,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 - Uninstall finds more of an app's files: crash and diagnostic reports (`~/Library/Logs/DiagnosticReports`, `/Library/Logs/DiagnosticReports`, `CrashReporter`), recent-documents lists, background-download and autosave folders, and the per-app folders of crash-reporting SDKs. Only exact ids and exact program names count.
 - Uninstall finds an app's plug-in bundles (preference panes, audio and Internet plug-ins, QuickLook, services, screen savers) by their own bundle id, never by file name.
+- Uninstall and Leftovers rows say how sure we are: a row that is only "likely" (profile data, an installer's other files, `/usr/local`, a shared app group) shows that word and is never taken by a bulk mark; mark it one by one.
 - Uninstall reads the app groups an app's code signature declares (in process, no password) and offers exactly those folders in `Group Containers`; a group not named after the app is kept out of bulk marks and needs `y`. Apple's groups are never offered; an app whose signature cannot be read keeps the name rule.
 - Apps an installer receipt names (a real `.app` directly in an `Applications` folder) are listed on the Uninstall page and count as installed for Leftovers, even outside the scanned folders or when Spotlight misses them; the id comes from the app's own `Info.plist`.
 - Uninstall labels a Steam shortcut (an `.app` whose launcher opens `steam://run/<n>`): the details say the game's files are Steam's and only the shortcut is removed.
