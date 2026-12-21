@@ -136,6 +136,7 @@ pub fn read_receipts(runner: &dyn CommandRunner, only: Option<&[String]>) -> Rec
         .collect();
     const WORKERS: usize = 4;
     let next = std::sync::atomic::AtomicUsize::new(0);
+    let failed = std::sync::atomic::AtomicBool::new(false);
     let done: std::sync::Mutex<Vec<(usize, Option<Receipt>)>> = Default::default();
     std::thread::scope(|s| {
         for _ in 0..WORKERS.min(ids.len()) {
@@ -143,7 +144,14 @@ pub fn read_receipts(runner: &dyn CommandRunner, only: Option<&[String]>) -> Rec
                 loop {
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     let Some(id) = ids.get(i) else { break };
+                    // One failure already makes the answer "incomplete": stop asking.
+                    if failed.load(std::sync::atomic::Ordering::SeqCst) {
+                        break;
+                    }
                     let r = read_one(runner, id);
+                    if r.is_none() {
+                        failed.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
                     done.lock().unwrap_or_else(|e| e.into_inner()).push((i, r));
                 }
             });
@@ -151,7 +159,8 @@ pub fn read_receipts(runner: &dyn CommandRunner, only: Option<&[String]>) -> Rec
     });
     let mut done = done.into_inner().unwrap_or_else(|e| e.into_inner());
     done.sort_by_key(|(i, _)| *i);
-    let ok = done.iter().all(|(_, r)| r.is_some());
+    let ok =
+        !failed.load(std::sync::atomic::Ordering::SeqCst) && done.iter().all(|(_, r)| r.is_some());
     ReceiptSet {
         receipts: done.into_iter().filter_map(|(_, r)| r).collect(),
         ok,
@@ -256,6 +265,18 @@ impl Receipt {
     }
 }
 
+/// Is this bundle directly in an `Applications` folder, or one folder down?
+/// Only such a bundle is trusted to say the app is gone: a helper deep in
+/// someone's support folder says nothing about the app.
+fn in_applications(bundle: &Path) -> bool {
+    let name_is = |p: Option<&Path>| {
+        p.and_then(|p| p.file_name())
+            .is_some_and(|n| n == "Applications")
+    };
+    let parent = bundle.parent();
+    name_is(parent) || name_is(parent.and_then(|p| p.parent()))
+}
+
 /// Receipts whose app is gone: every bundle they installed is missing (also
 /// from the user's own Applications folder), no installed app has the
 /// receipt's id or a bundle of that file name, and no unreadable bundle could
@@ -275,6 +296,7 @@ pub fn orphaned<'a>(
         .filter(|r| {
             let bundles = r.app_bundles();
             !bundles.is_empty()
+                && bundles.iter().all(|b| in_applications(b))
                 && !index.has_id(&r.id)
                 && bundles.iter().all(|b| {
                     let Some(name) = b.file_name() else {
@@ -354,7 +376,11 @@ pub fn usr_local_parts(r: &Receipt, others: &[&Receipt], usr_local: &Path) -> Ve
         let Ok(meta) = std::fs::symlink_metadata(&entry) else {
             continue;
         };
-        let ok = if meta.file_type().is_symlink() {
+        let ok = if meta.is_dir() && std_dir {
+            // A folder inside a standard folder (`share/doc`, `lib/pkgconfig`)
+            // is shared with everything else that installs there.
+            false
+        } else if meta.file_type().is_symlink() {
             // Only directly inside a standard folder, and not into Homebrew's places.
             std_dir
                 && std::fs::read_link(&entry).is_ok_and(|t| {
@@ -398,6 +424,66 @@ pub fn parts_for_app(
     Some(collect_parts(&own, ids, set, &app.path, places))
 }
 
+/// Words that say which product this is: the app's own name and the id parts
+/// after the vendor (`com.microsoft.word.pkg` gives `word`, not `microsoft`).
+fn name_tokens(own: &[&Receipt], app_path: &Path) -> Vec<String> {
+    const GENERIC: &[&str] = &[
+        "pkg",
+        "app",
+        "installer",
+        "mac",
+        "macos",
+        "osx",
+        "setup",
+        "install",
+    ];
+    let mut t: Vec<String> = Vec::new();
+    if let Some(stem) = app_path.file_stem() {
+        t.push(super::apps::squash(&stem.to_string_lossy()));
+    }
+    for r in own {
+        for seg in r.id.split('.').skip(2) {
+            let s = super::apps::squash(seg);
+            if s.len() >= 4 && !GENERIC.contains(&s.as_str()) {
+                t.push(s);
+            }
+        }
+    }
+    t.retain(|s| s.len() >= 4);
+    t.sort();
+    t.dedup();
+    t
+}
+
+/// Does the entry's name carry one of the product words?
+fn related(entry: &Path, tokens: &[String]) -> bool {
+    let name = super::apps::squash(
+        &entry
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+    );
+    !name.is_empty() && tokens.iter().any(|t| name.contains(t.as_str()))
+}
+
+/// Is this entry an app bundle, or a folder with one just inside it (or one
+/// more folder down)?
+fn holds_app(entry: &Path) -> bool {
+    let is_app = |p: &Path| p.extension().is_some_and(|e| e == "app");
+    if is_app(entry) {
+        return true;
+    }
+    let Ok(rd) = std::fs::read_dir(entry) else {
+        return false;
+    };
+    rd.flatten().any(|e| {
+        let p = e.path();
+        is_app(&p)
+            || (p.is_dir()
+                && std::fs::read_dir(&p)
+                    .is_ok_and(|rd2| rd2.flatten().any(|e2| is_app(&e2.path()))))
+    })
+}
+
 /// The rules of [`parts_for_app`] for receipts already chosen. `app_path` is
 /// the bundle (it may be gone): it is never offered as an "other" entry.
 pub fn collect_parts(
@@ -413,6 +499,7 @@ pub fn collect_parts(
         .filter(|r| !own.iter().any(|o| o.id == r.id))
         .collect();
     let other_files: Vec<PathBuf> = others.iter().flat_map(|r| r.absolute_files()).collect();
+    let tokens = name_tokens(own, app_path);
     let mut parts = ReceiptParts::default();
     let push = |v: &mut Vec<PathBuf>, p: PathBuf| {
         if std::fs::symlink_metadata(&p).is_ok() && !v.contains(&p) {
@@ -450,6 +537,12 @@ pub fn collect_parts(
                 if app_path == entry || app_path.starts_with(&entry) || entry.starts_with(app_path)
                 {
                     continue; // the app itself is its own row
+                }
+                // Never an app (the suite's other apps), a folder that holds
+                // one, or something that does not carry this product's name
+                // (a vendor folder other products of the vendor use).
+                if holds_app(&entry) || !related(&entry, &tokens) {
+                    continue;
                 }
                 if !set.ok || other_files.iter().any(|f| f.starts_with(&entry)) {
                     parts.shared += 1;
@@ -848,23 +941,26 @@ mod tests {
         let app = app_at(&b.apps.join("Kratos.app"), "com.foo.kratos");
         let root = b.lib.parent().unwrap().to_path_buf();
         b.touch(&b.lib.join("Application Support/Kratos/data"));
-        b.touch(&b.lib.join("Application Support/Vendor/x"));
+        b.touch(&b.lib.join("Application Support/KratosVendor/x"));
         b.touch(&b.lib.join("Fonts/f.ttf"));
-        b.touch(&b.lib.join("Frameworks/Shared.framework/x"));
+        b.touch(&b.lib.join("Frameworks/KratosKit.framework/x"));
         let mine = b.receipt(
             "com.foo.kratos",
             &[
                 "Library/Application Support/Kratos/data",
-                "Library/Application Support/Vendor/x",
+                "Library/Application Support/KratosVendor/x",
                 "Library/Fonts/f.ttf",
-                "Library/Frameworks/Shared.framework/x",
+                "Library/Frameworks/KratosKit.framework/x",
             ],
         );
         let theirs = b.receipt(
             "com.vendor.other",
-            &["Library/Application Support/Vendor/x"],
+            &["Library/Application Support/KratosVendor/x"],
         );
-        let sh = b.receipt("com.vendor.fw", &["Library/Frameworks/Shared.framework/x"]);
+        let sh = b.receipt(
+            "com.vendor.fw",
+            &["Library/Frameworks/KratosKit.framework/x"],
+        );
         let p = parts_for_app(
             &app,
             &ids(&["com.foo.kratos"]),
@@ -1078,7 +1174,11 @@ mod tests {
             &["mysql-8.0/bin/mysqld", "share/doc/mysql/x"],
         );
         let got = usr(&b, &r, &[]);
-        assert_eq!(got, [ul(&b).join("mysql-8.0"), ul(&b).join("share/doc")]);
+        assert_eq!(
+            got,
+            [ul(&b).join("mysql-8.0")],
+            "a folder inside a standard folder (share/doc) is shared with everything else"
+        );
     }
 
     #[test]
@@ -1156,6 +1256,115 @@ mod tests {
         std::fs::create_dir_all(ul(&b)).unwrap();
         let r = ul_receipt(&b, "org.example.tool", &["", "bin/gone"]);
         assert!(usr(&b, &r, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_suite_receipt_does_not_offer_the_other_apps_of_the_suite() {
+        let b = sandbox();
+        let word = app_at(&b.apps.join("Word.app"), "com.vendor.word");
+        b.touch(&b.apps.join("Word.app/Contents/Info.plist"));
+        b.touch(&b.apps.join("Excel.app/Contents/Info.plist"));
+        b.touch(&b.apps.join("Utilities/Other.app/Contents/Info.plist"));
+        b.touch(&b.apps.join("WordTools/readme"));
+        let r = b.receipt(
+            "com.vendor.suite",
+            &[
+                "Applications/Word.app",
+                "Applications/Excel.app",
+                "Applications/Utilities/Other.app",
+                "Applications/WordTools/readme",
+            ],
+        );
+        let p = parts_for_app(
+            &word,
+            &ids(&["com.vendor.word", "com.vendor.suite"]),
+            &set(vec![r], true),
+            b.places(),
+        )
+        .unwrap();
+        assert_eq!(
+            p.other,
+            [b.apps.join("WordTools")],
+            "no other app, no folder that holds one"
+        );
+    }
+
+    #[test]
+    fn a_vendor_folder_is_not_the_apps_even_when_the_receipt_lists_it() {
+        let b = sandbox();
+        let word = app_at(&b.apps.join("Word.app"), "com.microsoft.word");
+        b.touch(&b.lib.join("Application Support/Microsoft/x"));
+        b.touch(&b.lib.join("Application Support/Word/x"));
+        let r = b.receipt(
+            "com.microsoft.word.pkg",
+            &[
+                "Applications/Word.app",
+                "Library/Application Support/Microsoft/x",
+                "Library/Application Support/Word/x",
+            ],
+        );
+        let p = parts_for_app(
+            &word,
+            &ids(&["com.microsoft.word", "com.microsoft.word.pkg"]),
+            &set(vec![r], true),
+            b.places(),
+        )
+        .unwrap();
+        assert_eq!(p.other, [b.lib.join("Application Support/Word")]);
+    }
+
+    #[test]
+    fn reading_stops_after_the_first_failed_call() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct Count(FakeRunner, AtomicUsize);
+        impl CommandRunner for Count {
+            fn run(
+                &self,
+                s: &CommandSpec,
+                c: &crate::catalog::RunControl,
+            ) -> crate::catalog::CommandResult {
+                self.0.run(s, c)
+            }
+            fn query(&self, s: &CommandSpec) -> Option<String> {
+                self.1.fetch_add(1, Ordering::SeqCst);
+                self.0.query(s)
+            }
+            fn available(&self, p: &str) -> bool {
+                self.0.available(p)
+            }
+        }
+        let ids: String = (0..200)
+            .map(|i| format!("<string>org.x.p{i}</string>"))
+            .collect();
+        let list =
+            format!(r#"<?xml version="1.0"?><plist version="1.0"><array>{ids}</array></plist>"#);
+        let c = Count(
+            FakeRunner::new(&[]).answering(&[("--pkgs-plist", &list)]),
+            AtomicUsize::new(0),
+        );
+        let s = read_receipts(&c, None);
+        assert!(!s.ok);
+        assert!(
+            c.1.load(Ordering::SeqCst) < 30,
+            "{}",
+            c.1.load(Ordering::SeqCst)
+        );
+    }
+
+    #[test]
+    fn a_receipt_judged_only_by_a_helper_bundle_is_not_orphaned() {
+        let b = sandbox();
+        let r = b.receipt(
+            "com.vendor.pkg",
+            &[
+                "Library/Application Support/Vendor/Helper.app",
+                "Library/Application Support/Vendor/Helper.app/Contents",
+            ],
+        );
+        assert!(orphaned(&set(vec![r], true), &index_of(&[]), &[]).is_empty());
+        // The same receipt for a bundle in Applications, or one folder down, is judged.
+        let r2 = b.receipt("com.vendor.pkg", &["Applications/Sub/Kratos.app"]);
+        assert_eq!(orphaned(&set(vec![r2], true), &index_of(&[]), &[]).len(), 1);
     }
 
     #[test]
