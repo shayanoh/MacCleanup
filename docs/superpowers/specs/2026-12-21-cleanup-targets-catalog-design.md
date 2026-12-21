@@ -14,6 +14,7 @@ item G). Nothing here is built. A plan comes after this draft is approved.
 | H2 | Add the **cleanup targets** of section 2 (all of Mole's and MacOSCleaner's list except Mail attachments). |
 | H3 | Add a **duplicate finder** (section 3). |
 | H4 | Add an **app updater** (section 4). |
+| H6 | **Answered 2026-12-21:** catalog rows are never bulk-marked (Q1); the updater is a **tab of the Uninstall page** (Q2); T11 is **dropped** (Q3). |
 | H5 | Not wanted: maintenance tasks, startup items, privacy and malware tools, large and old files, storage history, per-app space, slimming, package views, a journal, JSON output. |
 
 ## Licences (read first)
@@ -127,8 +128,8 @@ python3 -I scripts/sync-catalog.py --write    # fetches, projects, rewrites data
 
 ### 1.4 Open questions
 
-- Should catalog rows (Likely) ever be bulk-marked in Uninstall? The draft says no: they are
-  markable one by one, `kept` by default, and the review needs `y` when any is marked.
+- ~~Bulk-marking catalog rows~~: **no**, decided by the owner. They are markable one by one,
+  `kept` by default, and the review needs `y` when any is marked.
 - Kudu's rules: take them in the first version or later? They cover caches only. The draft
   says later.
 - How big a binary growth is acceptable? The projection is 1.8 MB raw; pruning to casks that have
@@ -155,7 +156,7 @@ and MacOSCleaner's sources; **"here" is what exists on this Mac today**. Every t
 | T8 | **Cached device firmware** | `*.ipsw` in `~/Library/iTunes/{iPhone,iPad,iPod} Software Updates`, `Apple TV Software Updates` and in `~/Library/Group Containers/*.group.com.apple.configurator` | absent | re-downloadable; a file held open is locked |
 | T9 | **UTM and Tart** | UTM: `~/Library/Caches/com.utmapp.UTM/*`, its container `Data/Library/Caches/*` and `Data/tmp/*`, not while UTM runs. Tart: `~/.tart/cache` only (OCI image cache), never `~/.tart/vms` (those are the user's machines), and only when `tart` is not running | absent | |
 | T10 | **Handoff clipboard cache** | contents of `~/Library/Group Containers/group.com.apple.coreservices.useractivityd/shared-pasteboard` | 308 KiB | Apple's folder, so `kept` like Apple-named temp entries (markable one by one). It can hold what was copied (a privacy gain) |
-| T11 | **Notification Center database** | `~/Library/Group Containers/group.com.apple.usernoted/db2` (a live SQLite database, 6.7 MB here) | 6.7 MB | **not offered as a file move**: the service holds it open and Mole prunes it with SQL, not by deleting. That is a maintenance task, which the owner does not want. The draft lists it only to say why it is not a row; recommended to drop |
+| T11 | ~~Notification Center database~~ | **dropped by the owner**: a live SQLite database that the service holds open; pruning it is maintenance, which is not wanted | 6.7 MB | not built |
 | T12 | **Failed Time Machine backups** | `*.inProgress` folders under `/Volumes/<destination>/Backups.backupdb/<machine>/` (older backup layout), destination from `tmutil destinationinfo`, only when mounted | destination "Lenovo PS8S Time Machine" is configured but **not mounted** | removing one needs root and `tmutil delete`, which is a new pinned program in the elevated step (evidence design A2's `run`). Not designed here: a section on the Time Machine page, after the batch of A2 to A4 is proven. Deferred |
 | T13 | **`.DS_Store` on external and network volumes** | exact name `.DS_Store`, regular file, on a volume the user opened as the scan root | none on mounted volumes | **cannot be soft-deleted**: the holding folder is on the home volume and a move across volumes is refused (`softdelete.rs` maps `EXDEV` to an error). Needs a decision: a permanent delete with its own review, or a copy-then-remove move (the files are tiny). Deferred; open question Q2 |
 | T14 | **Docker build cache** (Kudu) | | | already built (milestone 3) |
@@ -244,7 +245,7 @@ On this Mac: 142 apps, 18 with a Sparkle feed, 20 from the App Store, 4 Homebrew
   page off. `docs/safety.md` and `README.md` say all this.
 - **Where.** A page "Updates" in the sidebar (another menu-digit shift, see section 3), or a
   tab of the Uninstall page, which already has the installed index and each app's id, version
-  and owner (`macports`, `brew`, `pkg:<id>`). The draft prefers a **tab of the Uninstall page**
+  and owner (`macports`, `brew`, `pkg:<id>`). **Decided: a tab of the Uninstall page**
   (no new digit, the data is the same), titled "Updates".
 - **Crates.** An XML reader for appcasts and an HTTP client are new dependencies. Both are
   `cargo add`, with their current docs read through Context7 first (`quick-xml` and a small
@@ -306,17 +307,17 @@ whether "likely" rows without the download link are worth showing at all.
 2. **Targets** that need no new idea: T1, T6, T2, T4, T5 (Ollama command last), T8, T9, T10, T7.
 3. **Duplicates** (new page, the digit shift).
 4. **Updater** (the network paragraph and the first run text first).
-5. Deferred, decided later: T3, T11, T12, T13.
+5. Deferred, decided later: T3, T12, T13. (T11 is dropped.)
 
 Each step is its own commit with its tests, docs and changelog line.
 
 ## Open questions
 
-- **Q1.** Are catalog rows (Likely) ever bulk-marked? The draft says no. (1.4)
+- **Q1.** ~~Catalog rows bulk-marked?~~ **No** (owner). Markable one by one, `kept`, `y` to confirm.
 - **Q2.** T13 (`.DS_Store` on other volumes): a permanent delete with its own review, or a
   copy-then-remove move, or drop it.
-- **Q3.** T11 (Notification Center database): drop it, as recommended.
-- **Q4.** Updater: a tab of the Uninstall page (draft) or its own page.
+- **Q3.** ~~T11~~ **dropped** (owner).
+- **Q4.** ~~Updater placement~~ **a tab of the Uninstall page** (owner), no new menu digit.
 - **Q5.** Updater: `curl` through the runner (draft) or an HTTP crate.
 - **Q6.** Duplicates: the minimum size (draft: 1 MiB) and the default kept copy (draft: oldest).
 - **Q7.** Kudu's rules: in the first catalog version or later (draft: later).
