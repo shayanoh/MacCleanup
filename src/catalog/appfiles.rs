@@ -146,6 +146,39 @@ fn is_uuid(s: &str) -> bool {
         })
 }
 
+/// Folders whose bundles are matched by their own id, not by their name.
+const PLUGIN_DIRS: &[&str] = &[
+    "PreferencePanes",
+    "Internet Plug-Ins",
+    "QuickLook",
+    "Services",
+    "Screen Savers",
+    "Spotlight",
+    "Components",
+    "Audio/Plug-Ins/Components",
+    "Audio/Plug-Ins/VST",
+    "Audio/Plug-Ins/VST3",
+    "Audio/Plug-Ins/Digidesign",
+];
+
+/// Plug-in bundles whose own `CFBundleIdentifier` is the app's id or one of
+/// its children (`<id>.something`). The file name is never evidence.
+fn plugin_parts(id: &str, home: &Path, lib: &Path, out: &mut Vec<AppPart>) {
+    let child = format!("{id}.");
+    for (base, outside) in [(home.join("Library"), false), (lib.to_path_buf(), true)] {
+        for dir in PLUGIN_DIRS {
+            for (_, path) in entries(&base.join(dir)) {
+                let Some(found) = super::apps::bundle_id(&path) else {
+                    continue;
+                };
+                if found == id || found.starts_with(&child) {
+                    push_if_exists(out, path, "Plug-in", outside);
+                }
+            }
+        }
+    }
+}
+
 /// Locations named only by the exact id or by the exact name of the program
 /// (diagnostic and crash reports, recent documents, autosave, SDK folders).
 /// Each rule is an equality or a fixed shape; nothing is a substring match.
@@ -341,6 +374,7 @@ pub fn parts_of(app: &AppBundle, siblings: &[AppBundle], home: &Path, lib: &Path
     exes.sort();
     exes.dedup();
     exact_name_parts(id, &exes, home, lib, &mut out);
+    plugin_parts(id, home, lib, &mut out);
     // The vendor folder (`Application Support/Autodesk`).
     let vendor = vendor_of(id);
     if !BIG_VENDORS.contains(&vendor.as_str())
@@ -629,6 +663,105 @@ mod tests {
                 .join("Library/Logs/DiagnosticReports/Dash_2026-12-16-203839_Mac.diag"),
         );
         assert!(all(&e, &a).iter().all(|p| p.label != "Diagnostic reports"));
+    }
+
+    fn bundle(dir: &Path, name: &str, id: &str) {
+        let info = dir.join(name).join("Contents/Info.plist");
+        fs::create_dir_all(info.parent().unwrap()).unwrap();
+        let text = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>{id}</string></dict></plist>"#
+        );
+        fs::write(info, text).unwrap();
+    }
+
+    #[test]
+    fn plugin_bundle_with_matching_identifier_found() {
+        let e = env();
+        let a = kratos(&e);
+        let hl = e.home.join("Library");
+        bundle(
+            &hl.join("PreferencePanes"),
+            "Whatever.prefPane",
+            "com.foo.kratos",
+        );
+        bundle(
+            &hl.join("Audio/Plug-Ins/VST3"),
+            "K.vst3",
+            "com.foo.kratos.vst",
+        );
+        bundle(
+            &e.lib.join("Internet Plug-Ins"),
+            "K.plugin",
+            "com.foo.kratos",
+        );
+        bundle(&hl.join("QuickLook"), "K.qlgenerator", "com.foo.kratos.ql");
+        let parts = all(&e, &a);
+        let got: Vec<&AppPart> = parts
+            .iter()
+            .filter(|p| {
+                p.path.to_string_lossy().contains("Whatever")
+                    || p.path.ends_with("K.vst3")
+                    || p.path.ends_with("K.plugin")
+                    || p.path.ends_with("K.qlgenerator")
+            })
+            .collect();
+        assert_eq!(got.len(), 4, "{got:?}");
+        assert_eq!(
+            got.iter().filter(|p| p.outside_home).count(),
+            1,
+            "only /Library's"
+        );
+    }
+
+    #[test]
+    fn a_file_name_alone_is_not_evidence() {
+        let e = env();
+        let a = kratos(&e);
+        let hl = e.home.join("Library");
+        // Named like the app, but its own id says it is someone else's.
+        bundle(
+            &hl.join("PreferencePanes"),
+            "Kratos.prefPane",
+            "com.other.thing",
+        );
+        bundle(
+            &hl.join("PreferencePanes"),
+            "K2.prefPane",
+            "com.foo.kratosx",
+        );
+        bundle(&hl.join("PreferencePanes"), "K3.prefPane", "com.foo");
+        assert!(
+            all(&e, &a)
+                .iter()
+                .all(|p| !p.path.to_string_lossy().contains("prefPane"))
+        );
+    }
+
+    #[test]
+    fn an_unreadable_info_plist_is_skipped() {
+        let e = env();
+        let a = kratos(&e);
+        let dir = e.home.join("Library/Services/Broken.service/Contents");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("Info.plist"), b"\x00\x01 not a plist").unwrap();
+        fs::create_dir_all(e.home.join("Library/Services/NoPlist.service")).unwrap();
+        assert!(
+            all(&e, &a)
+                .iter()
+                .all(|p| !p.path.to_string_lossy().contains(".service"))
+        );
+    }
+
+    #[test]
+    fn a_plain_file_in_a_plugin_folder_is_skipped() {
+        let e = env();
+        let a = kratos(&e);
+        touch(&e.home.join("Library/Components/com.foo.kratos"));
+        assert!(
+            all(&e, &a)
+                .iter()
+                .all(|p| !p.path.to_string_lossy().contains("Components"))
+        );
     }
 
     #[test]

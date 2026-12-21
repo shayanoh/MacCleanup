@@ -107,6 +107,16 @@ fn read_plist(bundle: &Path) -> Option<plist::Dictionary> {
         .and_then(|v| v.into_dictionary())
 }
 
+/// The `CFBundleIdentifier` of a bundle folder; `None` for a plain file, a
+/// link, or an unreadable or missing plist.
+pub fn bundle_id(bundle: &Path) -> Option<String> {
+    let meta = fs::symlink_metadata(bundle).ok()?;
+    if !meta.is_dir() {
+        return None;
+    }
+    plist_string(&read_plist(bundle)?, "CFBundleIdentifier")
+}
+
 fn owner_name(uid: u32) -> String {
     // SAFETY: getpwuid returns a pointer to static storage or null; the name
     // is copied out immediately and the pointer is not kept.
