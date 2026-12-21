@@ -474,10 +474,8 @@ pub fn steam_shortcut(app: &AppBundle) -> Option<u64> {
         return None;
     }
     let mut bytes = Vec::new();
-    f.take(CAP + 1).read_to_end(&mut bytes).ok()?;
-    if bytes.len() as u64 > CAP {
-        return None;
-    }
+    // Only the first MiB is read: a longer script is judged by that part.
+    f.take(CAP).read_to_end(&mut bytes).ok()?;
     let text = String::from_utf8_lossy(&bytes);
     let rest = text.split_once("steam://run/")?.1;
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
