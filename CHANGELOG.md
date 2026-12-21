@@ -8,6 +8,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 - Uninstall finds more of an app's files: crash and diagnostic reports (`~/Library/Logs/DiagnosticReports`, `/Library/Logs/DiagnosticReports`, `CrashReporter`), recent-documents lists, background-download and autosave folders, and the per-app folders of crash-reporting SDKs. Only exact ids and exact program names count.
 - Uninstall finds an app's plug-in bundles (preference panes, audio and Internet plug-ins, QuickLook, services, screen savers) by their own bundle id, never by file name.
+- Leftovers: data of known shared SDKs (Crashlytics, install4j, Sentry, Segment, Sparkle, Google updaters) is listed with a note and skipped by bulk marks.
 - Uninstall and Leftovers find UUID-named containers through the id in their metadata plist.
 - Uninstall lists an app's per-user temporary and cache entries (named by its id), locked while a program has them open.
 

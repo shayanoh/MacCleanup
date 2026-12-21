@@ -8,7 +8,7 @@
 - The apps and leftovers are read once per session. An app installed or removed while the app runs is noticed on the next start (`r` rescans folders but does not re-read the app list), so a just-removed app can briefly look like a leftover.
 - An app whose `Info.plist` cannot be read is not listed, and data that might be its is hidden from Leftovers by name. Reading its id with Spotlight (`kMDItemCFBundleIdentifier`) instead would list it.
 - A vendor folder shared by several apps counts in each of their totals.
-- Some Leftovers groups are SDK or tool data that other software still uses (`com.install4j.installations`, `com.crashlytics.data`). They pass every check (no installed id, idle for 30 days), so check what a group is before you delete it; every group says why it is listed.
+- Leftovers groups whose id is a known shared SDK (`com.crashlytics`, `com.install4j`, `io.sentry`, `com.segment`, `org.sparkle-project`, Google's updaters) are listed as "kept" with a note and are never bulk-marked; mark them one by one if you are sure. Other SDK or tool data that other software still uses is not recognised: check what a group is before you delete it; every group says why it is listed.
 - Sizes outside your home folder are plain allocated bytes (no clone accounting), and the real `osascript` prompt, a cancelled prompt and a session without a GUI have been tested only with fakes.
 - Other users' folders, other volumes, system and kernel extensions, and receipts in `/var/db/receipts` are not looked at.
 - The second whole-branch code review was not repeated after the last round of changes (progress display, preferences files, tags, fold all).

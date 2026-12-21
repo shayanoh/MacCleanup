@@ -17,6 +17,9 @@ pub struct LeftoverGroup {
     pub parts: Vec<AppPart>,
     /// Why it is listed (shown in the details pane).
     pub reason: String,
+    /// Said under the reason when something else may use the data: shared
+    /// SDK ids. Such a group is listed but never bulk-marked.
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -88,6 +91,7 @@ fn add_part_why(
     let g = groups
         .entry(id.to_ascii_lowercase())
         .or_insert_with(|| LeftoverGroup {
+            note: None,
             reason: why,
             id,
             parts: Vec::new(),
@@ -303,7 +307,13 @@ pub fn find_leftovers_with(
                 .iter()
                 .any(|u| squashed.contains(u.as_str()))
     });
-    LeftoversState::Ready(merge_children(groups))
+    let mut found = merge_children(groups);
+    for g in &mut found {
+        if super::sdkids::shared_sdk(&g.id) {
+            g.note = Some(super::sdkids::SHARED_SDK_NOTE.to_string());
+        }
+    }
+    LeftoversState::Ready(found)
 }
 
 #[cfg(test)]
@@ -425,6 +435,21 @@ mod tests {
             now,
         ));
         assert!(recent.iter().all(|g| g.id != "com.gone.thing"), "{c:?}");
+    }
+
+    #[test]
+    fn crashlytics_data_group_is_noted_and_a_lookalike_is_not() {
+        let e = env();
+        mk(&e.home.join("Library/Caches/com.crashlytics.data"));
+        mk(&e.home.join("Library/Caches/com.crashlytics2.data"));
+        let g = run(&e, &index(&[], &[], true));
+        let sdk = g.iter().find(|g| g.id == "com.crashlytics.data").unwrap();
+        assert_eq!(
+            sdk.note.as_deref(),
+            Some(crate::catalog::sdkids::SHARED_SDK_NOTE)
+        );
+        let other = g.iter().find(|g| g.id == "com.crashlytics2.data").unwrap();
+        assert!(other.note.is_none());
     }
 
     #[test]

@@ -541,8 +541,11 @@ fn add_app_groups(
                         .map(|p| PartSpec {
                             path: p.path.clone(),
                             label: p.label.clone(),
-                            why: g.reason.clone(),
-                            bulk_skip: p.outside_home,
+                            why: match &g.note {
+                                Some(n) => format!("{}; {n}", g.reason),
+                                None => g.reason.clone(),
+                            },
+                            bulk_skip: p.outside_home || g.note.is_some(),
                             lock: None,
                             shared_with: Vec::new(),
                             command: None,
@@ -2270,6 +2273,7 @@ mod tests {
                     id: "com.gone.app".into(),
                     parts: vec![part(s.home.join("Library/Caches/com.gone.app"), "Caches")],
                     reason: "no app with id com.gone.app is installed".into(),
+                    note: None,
                 }]),
                 ..no_apps()
             },
@@ -2285,6 +2289,35 @@ mod tests {
             t.lines(&crate::filter::parse(""), Page::Leftovers)
                 .contains(&Line::Section(SectionKind::Leftovers))
         );
+    }
+
+    #[test]
+    fn a_shared_sdk_leftover_is_kept_with_its_reason_and_still_markable_by_hand() {
+        let s = sandbox(|h| write(&h.join("Library/Caches/com.crashlytics.data/c"), 10));
+        let t = with_apps(
+            &s,
+            AppsInput {
+                leftovers: LeftoversState::Ready(vec![LeftoverGroup {
+                    id: "com.crashlytics.data".into(),
+                    parts: vec![part(
+                        s.home.join("Library/Caches/com.crashlytics.data"),
+                        "Caches",
+                    )],
+                    reason: "no app with id com.crashlytics.data is installed".into(),
+                    note: Some(crate::catalog::sdkids::SHARED_SDK_NOTE.into()),
+                }]),
+                ..no_apps()
+            },
+        );
+        let g = t
+            .groups
+            .iter()
+            .find(|g| g.section == SectionKind::Leftovers)
+            .unwrap();
+        let r = &g.rows[0];
+        assert!(r.kept, "bulk marks skip it");
+        assert!(r.locked.is_none(), "one by one still works");
+        assert!(r.note.as_deref().unwrap().contains("shared SDK data"));
     }
 
     #[test]
