@@ -491,6 +491,44 @@ pub fn shares_id(app: &AppBundle, siblings: &[AppBundle]) -> bool {
             .any(|s| s.path != app.path && s.id.eq_ignore_ascii_case(&app.id))
 }
 
+/// The app's folders in `Group Containers`. With the groups its signature
+/// declares (`Some`), exactly the folders with those names; a folder not named
+/// after the app's own id may be shared with another app, so it is kept out of
+/// bulk marks and carries a warning. Without them (`None`: unsigned, damaged,
+/// no groups declared) the old rule: the name minus its team id is the id or
+/// `group.<id>`. Apple's own groups are never attached.
+fn group_container_parts(id: &str, hl: &Path, groups: Option<&[String]>, out: &mut Vec<AppPart>) {
+    for (name, path) in entries(&hl.join("Group Containers")) {
+        let bare = strip_team_id(&name);
+        let own = bare == id || bare == format!("group.{id}");
+        let listed = match groups {
+            Some(list) => list.contains(&name),
+            None => own,
+        };
+        if !listed || bare.starts_with("group.com.apple.") || bare.starts_with("com.apple.") {
+            continue;
+        }
+        if own || groups.is_none() {
+            push_if_exists(out, path, "Group Containers", false);
+        } else if fs::symlink_metadata(&path).is_ok() && !out.iter().any(|p| p.path == path) {
+            out.push(AppPart {
+                path,
+                label: "Group Containers".to_string(),
+                shared_vendor: false,
+                outside_home: false,
+                temp: false,
+                locked: None,
+                kept: true,
+                warn: Some(SHARED_GROUP_WARN.to_string()),
+            });
+        }
+    }
+}
+
+/// The review's warning for an app group that is not named after the app.
+const SHARED_GROUP_WARN: &str =
+    "App group declared by this app's signature; other apps of the same developer may use it too";
+
 /// Every place named by one exact id (the app's, or a helper's of its own).
 fn id_parts(id: &str, hl: &Path, lib: &Path, out: &mut Vec<AppPart>) {
     for dir in [
@@ -532,15 +570,6 @@ fn id_parts(id: &str, hl: &Path, lib: &Path, out: &mut Vec<AppPart>) {
     );
     for p in starting_with(&hl.join("LaunchAgents"), &format!("{id}.")) {
         push_if_exists(out, p, "LaunchAgents", false);
-    }
-    if let Ok(rd) = fs::read_dir(hl.join("Group Containers")) {
-        for e in rd.flatten() {
-            let n = e.file_name().to_string_lossy().into_owned();
-            let bare = strip_team_id(&n);
-            if bare == id || bare == format!("group.{id}") {
-                push_if_exists(out, e.path(), "Group Containers", false);
-            }
-        }
     }
     // /Library: needs the password to change.
     push_if_exists(
@@ -614,8 +643,16 @@ pub fn parts_of(app: &AppBundle, siblings: &[AppBundle], home: &Path, lib: &Path
             ids.push(nid);
         }
     }
-    for i in &ids {
+    // The main app reads its signature's groups; helpers keep the name rule.
+    let groups = super::entitlements::app_groups(&app.path);
+    for (n, i) in ids.iter().enumerate() {
         id_parts(i, &hl, lib, &mut out);
+        group_container_parts(
+            i,
+            &hl,
+            if n == 0 { groups.as_deref() } else { None },
+            &mut out,
+        );
     }
     for dir in ["Application Support", "Caches"] {
         for ch in CHANNELS {
@@ -1958,6 +1995,84 @@ mod tests {
         );
         assert_eq!(strip_team_id("com.foo.app"), "com.foo.app");
         assert_eq!(strip_team_id("group.com.foo"), "group.com.foo");
+    }
+
+    fn gparts(e: &Env, id: &str, groups: Option<&[&str]>) -> Vec<AppPart> {
+        let list: Option<Vec<String>> = groups.map(|g| g.iter().map(|s| s.to_string()).collect());
+        let mut out = Vec::new();
+        group_container_parts(id, &e.home.join("Library"), list.as_deref(), &mut out);
+        out
+    }
+
+    #[test]
+    fn name_in_entitlement_list_attached() {
+        let e = env();
+        let gc = e.home.join("Library/Group Containers");
+        mk(&gc.join("group.org.vendor.shared"));
+        mk(&gc.join("ABCDEFGHIJ.com.foo.kratos"));
+        let got = gparts(
+            &e,
+            "com.foo.kratos",
+            Some(&["group.org.vendor.shared", "ABCDEFGHIJ.com.foo.kratos"]),
+        );
+        let shared = got
+            .iter()
+            .find(|p| p.path.ends_with("group.org.vendor.shared"))
+            .expect("listed group");
+        assert!(
+            shared.kept && shared.warn.is_some(),
+            "another app may share a group that is not the app's own name"
+        );
+        let own = got
+            .iter()
+            .find(|p| p.path.ends_with("ABCDEFGHIJ.com.foo.kratos"))
+            .expect("own");
+        assert!(
+            !own.kept && own.warn.is_none(),
+            "named after the app's own id: plain"
+        );
+    }
+
+    #[test]
+    fn name_not_in_list_not_attached() {
+        let e = env();
+        let gc = e.home.join("Library/Group Containers");
+        mk(&gc.join("group.org.vendor.other"));
+        mk(&gc.join("group.org.vendor.shared"));
+        let got = gparts(&e, "com.foo.kratos", Some(&["group.org.vendor.shared"]));
+        assert_eq!(got.len(), 1);
+        assert!(got[0].path.ends_with("group.org.vendor.shared"));
+    }
+
+    #[test]
+    fn entitlement_replaces_strip_team_id_when_readable() {
+        let e = env();
+        let gc = e.home.join("Library/Group Containers");
+        mk(&gc.join("ABCDEFGHIJ.com.foo.kratos"));
+        mk(&gc.join("ZZZZZZZZZZ.com.foo.kratos"));
+        let got = gparts(&e, "com.foo.kratos", Some(&["ABCDEFGHIJ.com.foo.kratos"]));
+        assert_eq!(
+            got.len(),
+            1,
+            "the other team's folder is not in the list: {got:?}"
+        );
+        // The name rule still runs where the signature could not be read.
+        let old = gparts(&e, "com.foo.kratos", None);
+        assert_eq!(old.len(), 2);
+    }
+
+    #[test]
+    fn a_group_of_apple_is_never_attached() {
+        let e = env();
+        let gc = e.home.join("Library/Group Containers");
+        mk(&gc.join("group.com.apple.notes"));
+        mk(&gc.join("group.com.apple.notes.import"));
+        let got = gparts(
+            &e,
+            "com.foo.kratos",
+            Some(&["group.com.apple.notes", "group.com.apple.notes.import"]),
+        );
+        assert!(got.is_empty(), "{got:?}");
     }
 
     #[test]

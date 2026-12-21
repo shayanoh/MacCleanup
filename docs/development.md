@@ -131,3 +131,11 @@ git push <remote> vX.Y.Z
 ## Installer receipts (`catalog/receipts.rs`)
 
 Receipts are read with `pkgutil --pkgs-plist`, `--pkg-info-plist <id>` and `--files <id>` through the `CommandRunner` (never `--file-info`, never `--forget`). `tests/fixtures/pkgutil/` holds small hand-made outputs in the real shapes: note that `install-location` is relative to the volume (`Applications`, or empty for `/`). To compare with this Mac: `pkgutil --pkg-info-plist <id>` and `pkgutil --files <id>` (read-only).
+
+## App groups from the signature (`catalog/entitlements.rs`)
+
+The Uninstall page reads `com.apple.security.application-groups` from each app's code signature **in process** with the `security-framework` crate (`SecStaticCode::from_path`) and one hand-written declaration of `SecCodeCopySigningInformation` (the crate has no call for signing information) with the `kSecCSSigningInformation` flag. No subprocess, no password; `codesign` was the fallback and is not needed.
+
+Spike, 2026-12-21, on this Mac: a sandboxed Mac App Store app, a hardened one, an ad-hoc signed one, an unsigned bundle, a damaged one (empty `Info.plist`) and a missing path. Each gave a list, no entitlements, or an error code: no crash, no hang. The first read of a large app (Android Studio, Bing Wallpaper) took about 0.8 to 1.1 s while the system warmed its cache; later reads took 10 to 20 ms. The call cannot be interrupted, so it runs on the discovery thread only.
+
+Manual check on a real Mac: `cargo test --lib entitlements -- --ignored` reads Apple's Notes and expects `group.com.apple.notes`.
