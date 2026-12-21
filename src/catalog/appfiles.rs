@@ -176,11 +176,15 @@ pub fn container_identifier(dir: &Path) -> Option<String> {
 /// UUID-named folders of `~/Library/Containers` whose metadata names one of
 /// the app's ids (its own, or a helper nested in the bundle).
 fn uuid_container_parts(app: &AppBundle, hl: &Path, out: &mut Vec<AppPart>) {
+    // The app's id and its own helpers (`<id>.something`); a framework's
+    // helper (`org.sparkle-project.*`) belongs to every app that embeds it.
+    let child = format!("{}.", app.id);
     let ids: Vec<String> = std::iter::once(app.id.clone())
         .chain(
             super::apps::nested_bundles(&app.path)
                 .into_iter()
-                .map(|(id, _)| id),
+                .map(|(id, _)| id)
+                .filter(|id| id.starts_with(&child)),
         )
         .collect();
     for (name, path) in entries(&hl.join("Containers")) {
@@ -198,7 +202,9 @@ fn known_parts(id: &str, hl: &Path, out: &mut Vec<AppPart>) {
         let path = hl.join(f.rel);
         if !f.profile {
             push_if_exists(out, path, "Caches", false);
-        } else if fs::symlink_metadata(&path).is_ok() && !out.iter().any(|p| p.path == path) {
+        } else if fs::symlink_metadata(&path).is_ok() {
+            // The name rule may have found it first: it becomes profile data.
+            out.retain(|p| p.path != path);
             out.push(AppPart {
                 path,
                 label: "Profile data".to_string(),
@@ -461,20 +467,15 @@ pub fn parts_of(app: &AppBundle, siblings: &[AppBundle], home: &Path, lib: &Path
     }
     // Program names: the app's own and its helpers' (shortcut: one more walk
     // of the bundle per app; reuse the index's walk if discovery gets slow).
-    let mut exes: Vec<String> = app
+    // Only the app's own program: a helper's name (`Installer`, `Updater`,
+    // `Python`) is shared by many apps and by Apple's own programs.
+    let exes: Vec<String> = app
         .executable
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .into_iter()
-        .chain(
-            super::apps::nested_bundles(&app.path)
-                .into_iter()
-                .map(|(_, exe)| exe),
-        )
         .filter(|x| x.chars().count() >= MIN_NAME && super::apps::plain_component(x))
         .collect();
-    exes.sort();
-    exes.dedup();
     exact_name_parts(id, &exes, home, lib, &mut out);
     plugin_parts(id, home, lib, &mut out);
     uuid_container_parts(app, &hl, &mut out);
@@ -1123,6 +1124,77 @@ mod tests {
             parts.iter().filter(|p| p.label == "Profile data").count(),
             1
         );
+    }
+
+    #[test]
+    fn profile_folder_is_kept_even_when_the_name_rule_found_it_first() {
+        let e = env();
+        // Name = the folder's name, so `Application Support/<name>` finds it first.
+        let a = app(
+            &e.home.join("Applications/Spotify.app"),
+            "com.spotify.client",
+            "Spotify",
+        );
+        mk(&a.path);
+        mk(&e.home.join("Library/Application Support/Spotify"));
+        let parts = all(&e, &a);
+        let p = parts
+            .iter()
+            .find(|p| p.path.ends_with("Application Support/Spotify"))
+            .unwrap();
+        assert_eq!(p.label, "Profile data");
+        assert!(p.kept && p.warn.is_some());
+        assert_eq!(
+            parts
+                .iter()
+                .filter(|p| p.path.ends_with("Application Support/Spotify"))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_helper_named_installer_does_not_claim_other_programs_reports() {
+        let e = env();
+        let a = kratos(&e);
+        // A Sparkle-style helper inside the app.
+        let h = a
+            .path
+            .join("Contents/Frameworks/Sparkle.framework/Installer.app/Contents");
+        fs::create_dir_all(&h).unwrap();
+        fs::write(h.join("Info.plist"), r#"<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>org.sparkle-project.Sparkle.Installer</string><key>CFBundleExecutable</key><string>Installer</string></dict></plist>"#).unwrap();
+        touch(
+            &e.home
+                .join("Library/Logs/DiagnosticReports/Installer_2026-12-16-203839_Mac.diag"),
+        );
+        touch(
+            &e.home
+                .join("Library/Logs/DiagnosticReports/Kratos_2026-12-16-203839_Mac.diag"),
+        );
+        let parts = all(&e, &a);
+        let got: Vec<&AppPart> = parts
+            .iter()
+            .filter(|p| p.label == "Diagnostic reports")
+            .collect();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].path.to_string_lossy().contains("Kratos_"));
+    }
+
+    #[test]
+    fn a_shared_framework_helper_id_does_not_claim_a_uuid_container() {
+        let e = env();
+        let a = kratos(&e);
+        bundle(
+            &a.path.join("Contents/Frameworks"),
+            "Sparkle.app",
+            "org.sparkle-project.Sparkle",
+        );
+        let c = container(
+            &e.home,
+            "FA4B16EA-1111-2222-3333-444455556666",
+            "org.sparkle-project.Sparkle",
+        );
+        assert!(all(&e, &a).iter().all(|p| p.path != c));
     }
 
     #[test]

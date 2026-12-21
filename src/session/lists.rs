@@ -214,11 +214,15 @@ impl Session {
     pub(crate) fn temp_guard(&self) -> crate::jobs::InUse {
         use crate::catalog::openfiles::read_open_files;
         use crate::catalog::tempfiles::{CHECK_FAILED, in_use_text};
-        let listed: std::collections::HashSet<PathBuf> = self
+        let mut listed: std::collections::HashSet<PathBuf> = self
             .temp_input
             .iter()
             .flat_map(|t| t.entries.iter().map(|e| e.path.clone()))
             .collect();
+        // An app's own temp entries are asked again before moving too.
+        for g in self.apps_input.iter().flat_map(|a| a.installed.iter()) {
+            listed.extend(g.parts.iter().filter(|p| p.temp).map(|p| p.path.clone()));
+        }
         let runner = Arc::clone(&self.runner);
         Arc::new(move |paths| {
             let mine: Vec<PathBuf> = paths
@@ -816,6 +820,11 @@ mod tests {
             path: p,
             command: None,
         };
+        // The delete job asks again, though the Caches page was never shown.
+        assert!(s.temp_input.is_none());
+        let guard = s.temp_guard();
+        let busy_now = guard(&[root.join("com.example.toy.busy")]);
+        assert_eq!(busy_now.len(), 1, "an app's temp entry is guarded too");
         let (kf, kb) = (
             key(root.join("com.example.toy")),
             key(root.join("com.example.toy.busy")),
