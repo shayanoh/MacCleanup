@@ -117,11 +117,11 @@ pub fn restart_reason(path: &Path) -> Option<&'static str> {
     if ext == Some("systemextension") {
         return Some("a system extension");
     }
+    // A launch daemon's plist is not named: it was stopped with `launchctl
+    // bootout` before it moved (the move is refused while it is still
+    // loaded), so a restart would only worry. A helper tool may still run.
     let parent = path.parent()?.file_name()?.to_str()?;
-    if parent == "LaunchDaemons" || parent == "PrivilegedHelperTools" {
-        return Some("a launch daemon or helper tool");
-    }
-    None
+    (parent == "PrivilegedHelperTools").then_some("a helper tool")
 }
 
 #[cfg(test)]
@@ -190,7 +190,8 @@ mod tests {
 
     #[test]
     fn restart_needed_line_for_daemon_kext_system_extension() {
-        assert!(restart_reason(Path::new("/Library/LaunchDaemons/x.plist")).is_some());
+        // The daemon was stopped by bootout before its plist moved.
+        assert!(restart_reason(Path::new("/Library/LaunchDaemons/x.plist")).is_none());
         assert!(restart_reason(Path::new("/Library/PrivilegedHelperTools/x")).is_some());
         assert!(restart_reason(Path::new("/Library/Extensions/X.kext")).is_some());
         assert!(
