@@ -88,6 +88,18 @@ Each job needs the one before it, so a failure stops everything after it.
 
 CI and the release jobs run on `macos-15-intel` for now: Apple Silicon runners were often too crowded to start a job. GitHub ends Intel macOS runners in late 2027, so this has to move back before then.
 
+### The rule catalog
+
+`data/catalog/` is a committed snapshot of Homebrew's cask data and Kudu's darwin rules; the app never fetches it. Before every release:
+
+```bash
+python3 -I scripts/sync-catalog.py --check   # exit 0 up to date, 1 upstream changed
+python3 -I scripts/sync-catalog.py --write   # refetch; read the summary, then commit data/catalog/
+python3 -I scripts/test_sync_catalog.py      # the script's own tests
+```
+
+The summary is the review: look at new home dot-folder paths and at the count of refused paths. `cargo test catalog::rules` checks the written file against the app's own path rules.
+
 ### The changelog
 
 `CHANGELOG.md` follows Keep a Changelog. Add a line under **Unreleased** with every user-visible change (Added, Changed, Fixed, Removed). `cargo release` moves it under the new version heading with today's date. `scripts/release-notes.sh X.Y.Z` prints one version's section; the tag message and the GitHub release both come from it, so it must not be empty.

@@ -36,7 +36,7 @@ stage() {
   dir=$1
   shift
   for bin in "$@"; do cp "$built/$bin" "$out/$dir/"; done
-  cp LICENSE README.md "$out/$dir/"
+  cp LICENSE README.md THIRD_PARTY_NOTICES.md "$out/$dir/"
 }
 
 sum() {

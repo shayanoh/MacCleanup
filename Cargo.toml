@@ -12,7 +12,7 @@ categories = ["command-line-utilities", "filesystem"]
 default-run = "maccleanup"
 # `include` rather than `exclude`: nothing outside this list (reference code,
 # the old web page) may end up in the crate.
-include = ["/src", "/tests", "/icons", "/assets", "/README.md", "/CHANGELOG.md", "/LICENSE", "!.DS_Store"]
+include = ["/src", "/tests", "/icons", "/assets", "/data/catalog", "/THIRD_PARTY_NOTICES.md", "/README.md", "/CHANGELOG.md", "/LICENSE", "!.DS_Store"]
 
 [package.metadata.docs.rs]
 # the code uses macOS system calls, so docs.rs must build for a Mac

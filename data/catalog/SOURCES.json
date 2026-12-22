@@ -1,0 +1,18 @@
+{
+  "casks": {
+    "url": "https://formulae.brew.sh/api/cask.json",
+    "fetched_at": "2026-12-22T01:30:29+00:00",
+    "etag": "\"6b29d0d6-1314a50\"",
+    "last_modified": "Tue, 22 Dec 2026 01:22:30 GMT",
+    "sha256": "b991045727343337754261b73891b9b18c27af29e64d4702ae6986adaab6dec0",
+    "count": 4949,
+    "revision": "4e847e3e117236826a2335ce659b8df3445da9fb"
+  },
+  "kudu": {
+    "url": "https://github.com/AdventDevInc/kudu",
+    "fetched_at": "2026-12-22T01:30:29+00:00",
+    "sha256": "594b9eb418125f0fcd15d201f34d64eefa082d70261bee7d960699919e134e74",
+    "count": 106,
+    "revision": "29f2d674d887d058457def55bf7a6d7d8245ab28"
+  }
+}
