@@ -4,6 +4,8 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-22
+
 ### Added
 
 - A **Find duplicates** button in the Explorer; **Search everything** (or `u`) on the Duplicates page searches the whole scan, and the page says which folder its results cover.
