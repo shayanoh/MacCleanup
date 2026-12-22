@@ -8,6 +8,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 - Uninstall finds more of an app's files: crash and diagnostic reports (`~/Library/Logs/DiagnosticReports`, `/Library/Logs/DiagnosticReports`, `CrashReporter`), recent-documents lists, background-download and autosave folders, and the per-app folders of crash-reporting SDKs. Only exact ids and exact program names count.
 - Uninstall finds an app's plug-in bundles (preference panes, audio and Internet plug-ins, QuickLook, services, screen savers) by their own bundle id, never by file name.
+- Fixed: an app that MacPorts installed (in `/Applications/MacPorts`, owned by root) was not recognised, so Uninstall offered a plain folder move instead of `port uninstall`. The bundle's own `Info.plist` is now asked about, and only an answer naming that file counts.
 - Fixed: `/` and `Cmd-F` focus the filter box on every page that has one (Caches & Projects, Runtimes, Uninstall, Leftovers, Docker, the file browser), not only on the Explorer.
 - Fixed: a folder that was swapped for a link between the review and `y` is now refused ("changed since the review, look again"): its identity is read when the review opens, not when the move starts.
 - Uninstall tells copies of one app apart: each shows its version and the folder it is in.

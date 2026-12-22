@@ -95,6 +95,9 @@ pub fn review_warn(id: &str, own: Option<String>) -> Option<String> {
     })
 }
 
+/// Where MacPorts installs the apps of its ports.
+const MACPORTS_APPLICATIONS: &str = "/Applications/MacPorts";
+
 /// The uninstall command for an app that a manager installed, if any. A
 /// missing manager program means "not a manager app".
 pub fn detect(
@@ -103,14 +106,22 @@ pub fn detect(
     managers: &Managers,
     runner: &dyn CommandRunner,
 ) -> Option<ManagedApp> {
-    if app.owner == "macports"
-        && let Some(port) = first_available(&managers.port, runner)
-    {
+    // MacPorts puts its apps in `/Applications/MacPorts` (owned by root); an
+    // older setup may own them by the `macports` user.
+    let ports_app = app.owner == "macports" || app.path.starts_with(MACPORTS_APPLICATIONS);
+    if ports_app && let Some(port) = first_available(&managers.port, runner) {
+        // `port provides` names files, not folders: ask about the bundle's
+        // own Info.plist, and only believe an answer about that very file.
+        let file = app.path.join("Contents/Info.plist");
         let out = runner.query(&CommandSpec::new(
             &port.to_string_lossy(),
-            &["provides", &app.path.to_string_lossy()],
+            &["provides", &file.to_string_lossy()],
         ))?;
-        let name = out.rsplit_once("is provided by:")?.1.trim().to_string();
+        let (said, name) = out.rsplit_once(" is provided by:")?;
+        if said.trim() != file.to_string_lossy() {
+            return None;
+        }
+        let name = name.trim().to_string();
         if safe_name(&name) && !name.contains('/') {
             return Some(ManagedApp {
                 id: format!("app:port:{name}"),
@@ -160,8 +171,10 @@ mod tests {
     #[test]
     fn a_port_command_becomes_a_run_op_for_the_password_step() {
         let m = Managers::system();
-        let r = FakeRunner::new(&["port"])
-            .answering(&[("provides", "/Applications/Foo.app is provided by: foo-app")]);
+        let r = FakeRunner::new(&["port"]).answering(&[(
+            "provides",
+            "/Applications/Foo.app/Contents/Info.plist is provided by: foo-app",
+        )]);
         let got = detect(
             &app("/Applications/Foo.app", "macports"),
             Path::new("/h"),
@@ -229,8 +242,10 @@ mod tests {
     #[test]
     fn port_owned_app_becomes_command_row() {
         let m = Managers::system();
-        let r = FakeRunner::new(&["port"])
-            .answering(&[("provides", "/Applications/Foo.app is provided by: foo-app")]);
+        let r = FakeRunner::new(&["port"]).answering(&[(
+            "provides",
+            "/Applications/Foo.app/Contents/Info.plist is provided by: foo-app",
+        )]);
         let got = detect(
             &app("/Applications/Foo.app", "macports"),
             Path::new("/h"),
@@ -240,6 +255,27 @@ mod tests {
         .unwrap();
         assert_eq!(got.id, "app:port:foo-app");
         assert_eq!(got.spec.full(), "/opt/local/bin/port uninstall foo-app");
+    }
+
+    #[test]
+    fn an_app_in_the_macports_folder_is_found_though_root_owns_it() {
+        let m = Managers::system();
+        let ok = "/Applications/MacPorts/Foo.app/Contents/Info.plist is provided by: foo-app";
+        let r = FakeRunner::new(&["port"]).answering(&[("provides", ok)]);
+        let a = app("/Applications/MacPorts/Foo.app", "root");
+        assert_eq!(
+            detect(&a, Path::new("/h"), &m, &r).unwrap().id,
+            "app:port:foo-app"
+        );
+        // An answer about another file is not believed.
+        let other = FakeRunner::new(&["port"]).answering(&[(
+            "provides",
+            "/Applications/Other.app/Contents/Info.plist is provided by: foo-app",
+        )]);
+        assert!(detect(&a, Path::new("/h"), &m, &other).is_none());
+        // An app elsewhere owned by root is not asked about at all.
+        let plain = app("/Applications/Foo.app", "root");
+        assert!(detect(&plain, Path::new("/h"), &m, &r).is_none());
     }
 
     #[test]
