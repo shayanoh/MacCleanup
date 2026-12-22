@@ -71,7 +71,10 @@ pub struct ExtraCtx<'a> {
 
 /// Every extra row there is on this Mac.
 pub fn discover_extras(ctx: &ExtraCtx) -> Vec<Extra> {
-    old_browser_versions(ctx)
+    let mut out = old_browser_versions(ctx);
+    out.extend(device_support(ctx));
+    out.extend(agent_versions(ctx));
+    out
 }
 
 /// The names and paths of the real sub-folders of `dir`, sorted by name.
@@ -179,6 +182,112 @@ pub fn old_browser_versions(ctx: &ExtraCtx) -> Vec<Extra> {
     out
 }
 
+/// The newest symbols of each platform that stay.
+const DEVICE_KEPT: usize = 2;
+/// Agent versions kept besides the one in use.
+const AGENT_KEPT: usize = 1;
+
+/// Every number in a name, so `2.1.9` sorts before `2.1.10`.
+fn numbers(text: &str) -> Vec<u64> {
+    text.split(|c: char| !c.is_ascii_digit())
+        .filter_map(|n| n.parse().ok())
+        .collect()
+}
+
+fn process_is(ctx: &ExtraCtx, names: &[&str]) -> bool {
+    ctx.running.iter().any(|p| {
+        p.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| names.contains(&n))
+    })
+}
+
+/// `17.2 (21C62)` or `iPhone15,2 17.0 (21A329)`: the OS version, then the build.
+fn os_version(name: &str) -> Option<(Vec<u64>, String)> {
+    let mut words = name.split_whitespace();
+    let version = words.find(|w| w.contains('.') && w.starts_with(|c: char| c.is_ascii_digit()))?;
+    Some((numbers(version), words.next().unwrap_or("").to_string()))
+}
+
+/// The debug symbols Xcode copies from each device and OS version it has seen.
+pub fn device_support(ctx: &ExtraCtx) -> Vec<Extra> {
+    if process_is(ctx, &["Xcode", "xcodebuild"]) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for platform in ["iOS", "macOS", "watchOS", "tvOS", "visionOS", "xrOS"] {
+        let dir = ctx
+            .home
+            .join("Library/Developer/Xcode")
+            .join(format!("{platform} DeviceSupport"));
+        let mut found: Vec<_> = folders(&dir)
+            .into_iter()
+            .filter_map(|(name, path)| Some((os_version(&name)?, name, path)))
+            .collect();
+        found.sort_by(|a, b| b.0.cmp(&a.0));
+        for (_, name, path) in found.into_iter().skip(DEVICE_KEPT) {
+            let mut e = Extra::new(
+                SectionKind::DeviceSupport,
+                &format!("{platform} device support"),
+                name,
+                path,
+                "rebuilt when a device with that version connects",
+            );
+            e.note = Some(format!("the newest {DEVICE_KEPT} are not listed"));
+            e.measured = Some(measure(&e.path));
+            out.push(e);
+        }
+    }
+    out
+}
+
+/// Versions of command-line agents that update themselves and keep the old
+/// ones: the one the command points at stays, and the newest other.
+pub fn agent_versions(ctx: &ExtraCtx) -> Vec<Extra> {
+    let mut out = Vec::new();
+    for (agent, store) in [
+        ("claude", ".local/share/claude/versions"),
+        ("cursor-agent", ".local/share/cursor-agent/versions"),
+        ("copilot", ".copilot/pkg/universal"),
+    ] {
+        let Ok(dir) = fs::canonicalize(ctx.home.join(store)) else {
+            continue;
+        };
+        // Without a link into the store, nothing says which version is used.
+        let Ok(used) = fs::canonicalize(ctx.home.join(".local/bin").join(agent)) else {
+            continue;
+        };
+        if !used.starts_with(&dir)
+            || process_is(ctx, &[agent])
+            || ctx.running.iter().any(|p| p.starts_with(&dir))
+        {
+            continue;
+        }
+        let mut found: Vec<_> = fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| !t.is_symlink()))
+            .filter_map(|e| Some((e.file_name().into_string().ok()?, e.path())))
+            .filter(|(name, path)| !numbers(name).is_empty() && !used.starts_with(path))
+            .collect();
+        found.sort_by_key(|(name, _)| std::cmp::Reverse(numbers(name)));
+        for (version, path) in found.into_iter().skip(AGENT_KEPT) {
+            let mut e = Extra::new(
+                SectionKind::AgentVersions,
+                agent,
+                version,
+                path,
+                "downloaded again only if you go back to it",
+            );
+            e.note = Some("the version in use and one before it are not listed".into());
+            e.measured = Some(measure(&e.path));
+            out.push(e);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,5 +367,71 @@ mod tests {
         let rows = run(&b, &[], old_browser_versions);
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(rows.is_empty());
+    }
+
+    #[test]
+    fn version_order_is_numeric() {
+        assert!(numbers("2.1.9") < numbers("2.1.10"));
+    }
+
+    fn symbols(b: &Box_) {
+        for (platform, name) in [
+            ("iOS", "16.4 (20E247)"),
+            ("iOS", "iPhone15,2 17.10 (21H1)"),
+            ("iOS", "17.2 (21C62)"),
+            ("iOS", "not a version"),
+            ("watchOS", "9.0 (20R1)"),
+        ] {
+            let dir = b.home.join("Library/Developer/Xcode");
+            write(
+                &dir.join(format!("{platform} DeviceSupport/{name}/Symbols/a")),
+                b"x",
+            );
+        }
+    }
+
+    #[test]
+    fn keeps_newest_two_per_platform() {
+        let b = sandbox();
+        symbols(&b);
+        assert_eq!(names(&run(&b, &[], device_support)), ["16.4 (20E247)"]);
+    }
+
+    #[test]
+    fn nothing_while_xcode_runs() {
+        let b = sandbox();
+        symbols(&b);
+        for exe in ["/A/Xcode.app/Contents/MacOS/Xcode", "/usr/bin/xcodebuild"] {
+            assert!(run(&b, &[exe.into()], device_support).is_empty(), "{exe}");
+        }
+    }
+
+    fn agent(b: &Box_, link: Option<&str>) -> PathBuf {
+        let store = b.home.join(".local/share/claude/versions");
+        for v in ["2.1.8", "2.1.9", "2.1.10", "2.1.11"] {
+            write(&store.join(v), b"binary");
+        }
+        if let Some(v) = link {
+            let bin = b.home.join(".local/bin");
+            fs::create_dir_all(&bin).unwrap();
+            std::os::unix::fs::symlink(store.join(v), bin.join("claude")).unwrap();
+        }
+        store
+    }
+
+    #[test]
+    fn keeps_link_target_and_one_more() {
+        let b = sandbox();
+        let store = agent(&b, Some("2.1.10"));
+        assert_eq!(names(&run(&b, &[], agent_versions)), ["2.1.9", "2.1.8"]);
+        assert!(run(&b, &[store.join("2.1.8")], agent_versions).is_empty());
+        assert!(run(&b, &["/usr/local/bin/claude".into()], agent_versions).is_empty());
+    }
+
+    #[test]
+    fn no_link_offers_nothing() {
+        let b = sandbox();
+        agent(&b, None);
+        assert!(run(&b, &[], agent_versions).is_empty());
     }
 }

@@ -25,6 +25,8 @@ use crate::session::{SortBy, cmp_rows};
 pub enum SectionKind {
     Projects,
     Tools,
+    DeviceSupport,
+    AgentVersions,
     NodeVersions,
     NodeGlobals,
     PackageManagers,
@@ -73,6 +75,8 @@ impl SectionKind {
         match self {
             SectionKind::Projects => "PROJECTS",
             SectionKind::Tools => "TOOLS & CACHES",
+            SectionKind::DeviceSupport => "XCODE DEVICE SUPPORT",
+            SectionKind::AgentVersions => "OLD AGENT VERSIONS",
             SectionKind::NodeVersions => "NODE VERSIONS",
             SectionKind::NodeGlobals => "NODE GLOBAL PACKAGES",
             SectionKind::PnpmGlobals => "PNPM GLOBAL PACKAGES",
@@ -96,6 +100,8 @@ impl SectionKind {
         match self {
             SectionKind::Projects => "projects",
             SectionKind::Tools => "tools",
+            SectionKind::DeviceSupport => "device_support",
+            SectionKind::AgentVersions => "agent_versions",
             SectionKind::NodeVersions => "node_versions",
             SectionKind::NodeGlobals => "node_globals",
             SectionKind::PnpmGlobals => "pnpm_globals",
@@ -115,9 +121,11 @@ impl SectionKind {
     }
 
     /// Sections in the order they are listed.
-    pub const ALL: [SectionKind; 17] = [
+    pub const ALL: [SectionKind; 19] = [
         SectionKind::Projects,
         SectionKind::Tools,
+        SectionKind::DeviceSupport,
+        SectionKind::AgentVersions,
         SectionKind::NodeVersions,
         SectionKind::NodeGlobals,
         SectionKind::PnpmGlobals,
@@ -883,7 +891,7 @@ fn add_extra_groups(groups: &mut Vec<Group>, extras: &[Extra], src: &BuildSource
             Some(m) if e.command.is_some() || e.path.symlink_metadata().is_ok() => Some(Row {
                 name: e.name.clone().into(),
                 path: e.path.clone(),
-                is_dir: true,
+                is_dir: !e.path.is_file(),
                 size: m.size,
                 disk: m.disk,
                 files: 0,
