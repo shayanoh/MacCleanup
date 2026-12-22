@@ -9,6 +9,7 @@ use std::sync::Arc;
 use crate::bg::Work;
 use crate::catalog::appfiles::Tier;
 use crate::catalog::appsdata::AppsInput;
+use crate::catalog::extras::Extra;
 use crate::catalog::leftovers::LeftoversState;
 use crate::catalog::resolve::Places;
 use crate::catalog::runtimes::{RuntimeEntry, discover_runtimes};
@@ -867,6 +868,80 @@ fn expand_split(c: Cand) -> Vec<Cand> {
 }
 
 /// The Explorer-style row for a candidate: a scanned folder, or a single file.
+/// Add the extra targets' groups, in the order they were found.
+fn add_extra_groups(groups: &mut Vec<Group>, extras: &[Extra], src: &BuildSource) {
+    let mut order: Vec<(SectionKind, &str)> = Vec::new();
+    let mut body: std::collections::HashMap<(SectionKind, &str), Vec<TRow>> = Default::default();
+    for e in extras {
+        if e.command
+            .as_ref()
+            .is_some_and(|(id, _)| src.ran.contains(id))
+        {
+            continue;
+        }
+        let row = match e.measured {
+            Some(m) if e.command.is_some() || e.path.symlink_metadata().is_ok() => Some(Row {
+                name: e.name.clone().into(),
+                path: e.path.clone(),
+                is_dir: true,
+                size: m.size,
+                disk: m.disk,
+                files: 0,
+                scanning: false,
+                node: None,
+                space: None,
+                frees: Some(m.frees),
+                mtime: m.mtime,
+            }),
+            Some(_) => None,
+            None => place_row(&src.root, &e.path, e.name.clone()),
+        };
+        let Some(row) = row else { continue };
+        let key = (e.section, e.group.as_str());
+        if !body.contains_key(&key) {
+            order.push(key);
+        }
+        body.entry(key).or_default().push(TRow {
+            safety: src.policy.classify(&e.path),
+            regen: e.regen.clone(),
+            note: match (&e.note, &e.warn) {
+                (Some(n), Some(w)) => Some(format!("{n}; {w}")),
+                (n, w) => n.clone().or_else(|| w.clone()),
+            },
+            kept: e.kept || e.lock.is_some(),
+            tier: Tier::Certain,
+            locked: e.lock.clone(),
+            shared_with: Vec::new(),
+            kind: match &e.command {
+                Some((id, spec)) => RowKind::Command {
+                    id: id.clone(),
+                    spec: spec.clone(),
+                    notes: Box::new(CommandNotes {
+                        warn: e.warn.clone(),
+                        refuse: e.lock.clone(),
+                    }),
+                },
+                None => RowKind::Folder,
+            },
+            row,
+        });
+    }
+    for key in order {
+        let (section, title) = key;
+        groups.push(Group {
+            open: !src.closed.contains(&group_key(section, title, &[])),
+            label: title.to_string(),
+            title: title.to_string(),
+            subtitle: String::new(),
+            section,
+            rows: body.remove(&key).unwrap_or_default(),
+            bundles: Vec::new(),
+            running: false,
+            apple: false,
+        });
+    }
+}
+
 fn row_for(c: &Cand, space: Option<crate::scan::Space>) -> Option<Row> {
     match &c.node {
         Some(node) => Some(Row {
@@ -922,6 +997,8 @@ pub struct BuildSource {
     pub apps: Option<Arc<AppsInput>>,
     /// The temporary, cache and log folders' entries, once discovered.
     pub temp: Option<Arc<TempInput>>,
+    /// Old browser versions and the other extra targets, once discovered.
+    pub extras: Arc<Vec<Extra>>,
 }
 
 impl Targets {
@@ -938,6 +1015,7 @@ impl Targets {
             closed,
             apps,
             temp,
+            extras,
         } = src;
         let (home, scan_idle) = (home.as_path(), *scan_idle);
         work.stage(0, 3, "listing tool caches");
@@ -1177,6 +1255,7 @@ impl Targets {
         if let Some(temp) = temp {
             add_temp_groups(&mut groups, temp, src, closed, work);
         }
+        add_extra_groups(&mut groups, extras, src);
         let mut t = Targets {
             groups,
             leftovers_note,
@@ -1390,6 +1469,7 @@ mod tests {
             closed,
             apps: None,
             temp: None,
+            extras: Default::default(),
         }
     }
 
@@ -2281,6 +2361,41 @@ mod tests {
     }
 
     #[test]
+    fn extra_rows_keep_their_warning_lock_and_kept_flag() {
+        let s = sandbox(|h| {
+            write(&h.join("Library/X/plain/a"), 100);
+            write(&h.join("Library/X/held/a"), 100);
+        });
+        let extra = |name: &str| Extra {
+            section: SectionKind::Tools,
+            group: "Things".into(),
+            name: name.into(),
+            path: s.home.join("Library/X").join(name),
+            regen: "again".into(),
+            note: None,
+            kept: false,
+            warn: None,
+            lock: None,
+            command: None,
+            measured: None,
+        };
+        let mut held = extra("held");
+        held.kept = true;
+        held.lock = Some("in use by x".into());
+        held.warn = Some("careful".into());
+        let mut src = source(&s, &[], HashSet::new());
+        src.extras = Arc::new(vec![extra("plain"), held, extra("gone")]);
+        let t = Targets::build(&src, &Work::new());
+        let g = t.groups.iter().find(|g| g.title == "Things").unwrap();
+        assert_eq!(g.rows.len(), 2, "a row whose folder is gone is not listed");
+        let by = |n: &str| g.rows.iter().find(|r| &*r.row.name == n).unwrap();
+        assert!(!by("plain").kept && by("plain").locked.is_none());
+        let held = by("held");
+        assert!(held.kept && held.locked.is_some());
+        assert!(held.note.as_deref().unwrap().contains("careful"));
+    }
+
+    #[test]
     fn a_steam_shortcut_says_the_games_files_are_steams() {
         let s = sandbox(|h| {
             write(&h.join("Applications/Portal.app/Contents/MacOS/Portal"), 10);
@@ -2728,6 +2843,7 @@ mod stress {
             closed: HashSet::new(),
             apps: None,
             temp: None,
+            extras: Default::default(),
         };
         let work = Work::new();
         let t = Instant::now();
@@ -2774,6 +2890,7 @@ mod stress {
                 closed: HashSet::new(),
                 apps: None,
                 temp: None,
+                extras: Default::default(),
             };
             let t = Instant::now();
             let built = Targets::build(&src, &Work::new());

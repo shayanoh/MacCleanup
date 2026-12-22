@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
 use super::*;
+use crate::catalog::apps::running_executables;
 use crate::catalog::appsdata::{AppsInput, discover_apps};
 use crate::catalog::discover_tools;
+use crate::catalog::extras::{ExtraCtx, discover_extras};
 use crate::catalog::resolve::Places;
 use crate::catalog::runtimes::discover_slow;
 use crate::targets::{BuildSource, Page, Targets};
@@ -129,13 +131,23 @@ impl Session {
         let runner = Arc::clone(&self.runner);
         let home = self.policy.home().to_path_buf();
         let work = Arc::clone(&self.tools_work);
+        let apps_dirs = self.browser_dirs.clone();
         work.begin("looking for installed tools", 0);
         std::thread::spawn(move || {
             let mut tools = discover_tools(&home, runner.as_ref(), &work);
             let extra_caches = crate::catalog::rules::kudu_entries(&home, &tools);
             tools.extend(extra_caches);
             let extra = discover_slow(&home, runner.as_ref(), &Places::from_env());
-            let _ = tx.send((tools, extra));
+            let extras = discover_extras(&ExtraCtx {
+                home: &home,
+                apps_dirs: &apps_dirs,
+                running: &running_executables(runner.as_ref()),
+                runner: runner.as_ref(),
+                now: std::time::UNIX_EPOCH
+                    .elapsed()
+                    .map_or(0, |d| d.as_secs() as i64),
+            });
+            let _ = tx.send((tools, extra, extras));
         });
         self.tools_rx = Some(rx);
     }
@@ -169,6 +181,11 @@ impl Session {
             ));
         });
         self.apps_rx = Some(rx);
+    }
+
+    /// The app folders searched for old browser versions.
+    pub fn set_browser_dirs(&mut self, dirs: Vec<PathBuf>) {
+        self.browser_dirs = dirs;
     }
 
     /// The folders the Temporary files and Logs sections look in.
@@ -225,6 +242,7 @@ impl Session {
         for g in self.apps_input.iter().flat_map(|a| a.installed.iter()) {
             listed.extend(g.parts.iter().filter(|p| p.temp).map(|p| p.path.clone()));
         }
+        listed.extend(self.extra_folders());
         let runner = Arc::clone(&self.runner);
         Arc::new(move |paths| {
             let mine: Vec<PathBuf> = paths
@@ -264,8 +282,16 @@ impl Session {
         }
     }
 
-    /// The temporary entries the policy offers: the Temporary files list's
-    /// and the ones an app's group lists. Never escalated either way.
+    /// The folders and files the extra targets move (command rows move nothing).
+    fn extra_folders(&self) -> impl Iterator<Item = PathBuf> {
+        self.extras
+            .iter()
+            .filter(|e| e.command.is_none())
+            .map(|e| e.path.clone())
+    }
+
+    /// The temporary entries the policy offers: the Temporary files list's,
+    /// the ones an app's group lists and the extra targets. Never escalated.
     fn sync_temp_allowed(&self) {
         let mut v: Vec<PathBuf> = self
             .temp_input
@@ -275,6 +301,7 @@ impl Session {
         for g in self.apps_input.iter().flat_map(|a| a.installed.iter()) {
             v.extend(g.parts.iter().filter(|p| p.temp).map(|p| p.path.clone()));
         }
+        v.extend(self.extra_folders());
         self.policy.allow_temp(v);
     }
 
@@ -286,9 +313,11 @@ impl Session {
     pub(crate) fn poll_discovery(&mut self) {
         let Some(rx) = &self.tools_rx else { return };
         match rx.try_recv() {
-            Ok((entries, extra)) => {
+            Ok((entries, extra, extras)) => {
                 self.tool_entries = entries;
                 self.runtime_extra = extra;
+                self.extras = Arc::new(extras);
+                self.sync_temp_allowed();
                 self.tools_rx = None;
                 self.rebuild_targets();
             }
@@ -321,6 +350,7 @@ impl Session {
             closed: self.closed_groups.clone(),
             apps: self.apps_input.clone(),
             temp: self.temp_input.clone(),
+            extras: Arc::clone(&self.extras),
         };
         let work = Arc::clone(&self.build_work);
         work.begin("starting", 3);

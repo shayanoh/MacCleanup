@@ -146,6 +146,9 @@ impl Session {
 
     /// The warning an app's page puts on this folder (its profile data).
     fn part_warning(&self, path: &Path) -> Option<String> {
+        if let Some(e) = self.extras.iter().find(|e| e.path == path) {
+            return e.warn.clone();
+        }
         let input = self.apps_input.as_ref()?;
         let left = match &input.leftovers {
             crate::catalog::leftovers::LeftoversState::Ready(g) => g.as_slice(),

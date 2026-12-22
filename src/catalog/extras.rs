@@ -1,0 +1,262 @@
+//! Cleanup targets that are neither project output nor a tool's cache: old
+//! browser versions and the other rows of milestone 9. Read once per session
+//! on the discovery thread; `add_extra_groups` (in `targets`) draws them.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use super::command::{CommandRunner, CommandSpec};
+use crate::scan::file_space;
+use crate::targets::SectionKind;
+
+/// One row, before it becomes a list row.
+#[derive(Clone, Debug)]
+pub struct Extra {
+    pub section: SectionKind,
+    pub group: String,
+    pub name: String,
+    pub path: PathBuf,
+    pub regen: String,
+    pub note: Option<String>,
+    /// Not taken by a bulk mark.
+    pub kept: bool,
+    /// Said in the review, which then needs `y`.
+    pub warn: Option<String>,
+    /// Why it cannot be marked now.
+    pub lock: Option<String>,
+    /// Removed by this command (id, command) instead of a move.
+    pub command: Option<(String, CommandSpec)>,
+    /// Size, on disk and frees, when the list build should not measure it:
+    /// outside the home folder, or a command with no folder of its own.
+    pub measured: Option<Measured>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Measured {
+    pub size: u64,
+    pub disk: u64,
+    pub frees: u64,
+    pub mtime: i64,
+}
+
+impl Extra {
+    /// A plain folder or file row; the targets set what else they know.
+    fn new(section: SectionKind, group: &str, name: String, path: PathBuf, regen: &str) -> Extra {
+        Extra {
+            section,
+            group: group.to_string(),
+            name,
+            path,
+            regen: regen.to_string(),
+            note: None,
+            kept: false,
+            warn: None,
+            lock: None,
+            command: None,
+            measured: None,
+        }
+    }
+}
+
+pub struct ExtraCtx<'a> {
+    pub home: &'a Path,
+    /// Where app bundles are looked for.
+    pub apps_dirs: &'a [PathBuf],
+    /// Executables of running processes.
+    pub running: &'a [PathBuf],
+    pub runner: &'a dyn CommandRunner,
+    /// Unix seconds.
+    pub now: i64,
+}
+
+/// Every extra row there is on this Mac.
+pub fn discover_extras(ctx: &ExtraCtx) -> Vec<Extra> {
+    old_browser_versions(ctx)
+}
+
+/// The names and paths of the real sub-folders of `dir`, sorted by name.
+fn folders(dir: &Path) -> Vec<(String, PathBuf)> {
+    let mut out: Vec<(String, PathBuf)> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| Some((e.file_name().into_string().ok()?, e.path())))
+        .collect();
+    out.sort();
+    out
+}
+
+/// What a folder outside the scan holds. `frees` counts only blocks no clone
+/// or hard link shares, so it is never more than a delete gives back.
+fn measure(dir: &Path) -> Measured {
+    use std::os::unix::fs::MetadataExt;
+    let mut m = Measured::default();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(path) = stack.pop() {
+        let Ok(md) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        m.mtime = m.mtime.max(md.mtime());
+        m.size += md.len();
+        m.disk += md.blocks() * 512;
+        m.frees += file_space(&path).map_or(0, |s| s.frees_now);
+        if md.is_dir() {
+            stack.extend(
+                fs::read_dir(&path)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .map(|e| e.path()),
+            );
+        }
+    }
+    m
+}
+
+fn writable(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    std::ffi::CString::new(path.as_os_str().as_bytes()).is_ok_and(|c| {
+        // SAFETY: a valid NUL-terminated path.
+        unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 }
+    })
+}
+
+/// `159.0.8154.113`: three or more dot-separated numbers.
+fn browser_version(name: &str) -> bool {
+    let parts: Vec<&str> = name.split('.').collect();
+    parts.len() >= 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Chromium-style browsers keep the previous version inside the app so that a
+/// window already open survives an update.
+pub fn old_browser_versions(ctx: &ExtraCtx) -> Vec<Extra> {
+    let mut out = Vec::new();
+    for dir in ctx.apps_dirs.iter().filter(|d| !d.starts_with("/System")) {
+        for (app_file, app) in folders(dir) {
+            let Some(app_name) = app_file.strip_suffix(".app") else {
+                continue;
+            };
+            let real = fs::canonicalize(&app).unwrap_or_else(|_| app.clone());
+            if ctx
+                .running
+                .iter()
+                .any(|r| r.starts_with(&real) || r.starts_with(&app))
+            {
+                continue;
+            }
+            for (framework, path) in folders(&app.join("Contents/Frameworks")) {
+                if !framework.ends_with(" Framework.framework") {
+                    continue;
+                }
+                let versions = path.join("Versions");
+                // Without a `Current` we can read, nothing says which is used.
+                let Ok(current) = fs::canonicalize(versions.join("Current")) else {
+                    continue;
+                };
+                for (version, old) in folders(&versions) {
+                    let used = fs::canonicalize(&old).map_or(true, |o| o == current);
+                    if used || !browser_version(&version) || !writable(&versions) || !writable(&old)
+                    {
+                        continue;
+                    }
+                    let mut e = Extra::new(
+                        SectionKind::Tools,
+                        "Old browser versions",
+                        format!("{app_name} {version}"),
+                        old.clone(),
+                        "not needed: the app runs its current version",
+                    );
+                    e.measured = Some(measure(&old));
+                    out.push(e);
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::command::FakeRunner;
+
+    struct Box_ {
+        _d: tempfile::TempDir,
+        home: PathBuf,
+        apps: PathBuf,
+    }
+
+    fn sandbox() -> Box_ {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        let (home, apps) = (root.join("home"), root.join("Applications"));
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&apps).unwrap();
+        Box_ { _d: d, home, apps }
+    }
+
+    fn write(path: &Path, text: &[u8]) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn browser(b: &Box_, versions: &[&str], current: &str) -> PathBuf {
+        let dir = b
+            .apps
+            .join("Chrome.app/Contents/Frameworks/Chrome Framework.framework/Versions");
+        for v in versions {
+            write(&dir.join(v).join("lib"), &[7u8; 5000]);
+        }
+        std::os::unix::fs::symlink(current, dir.join("Current")).unwrap();
+        dir
+    }
+
+    fn run<T>(b: &Box_, running: &[PathBuf], f: impl Fn(&ExtraCtx) -> T) -> T {
+        let runner = FakeRunner::new(&[]);
+        f(&ExtraCtx {
+            home: &b.home,
+            apps_dirs: std::slice::from_ref(&b.apps),
+            running,
+            runner: &runner,
+            now: 4_000_000_000,
+        })
+    }
+
+    fn names(rows: &[Extra]) -> Vec<&str> {
+        rows.iter().map(|e| e.name.as_str()).collect()
+    }
+
+    #[test]
+    fn one_row_per_old_version_and_never_the_current_one() {
+        let b = sandbox();
+        browser(&b, &["1.0.1", "1.0.2", "1.0.3", "A"], "1.0.3");
+        let rows = run(&b, &[], old_browser_versions);
+        assert_eq!(names(&rows), ["Chrome 1.0.1", "Chrome 1.0.2"]);
+        assert!(rows.iter().all(|e| e.measured.unwrap().disk >= 4096));
+    }
+
+    #[test]
+    fn nothing_while_the_app_runs_or_without_current() {
+        let b = sandbox();
+        let dir = browser(&b, &["1.0.1", "1.0.2"], "1.0.2");
+        let exe = b.apps.join("Chrome.app/Contents/MacOS/Chrome");
+        assert!(run(&b, &[exe], old_browser_versions).is_empty());
+        fs::remove_file(dir.join("Current")).unwrap();
+        assert!(run(&b, &[], old_browser_versions).is_empty());
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_written_is_not_offered() {
+        use std::os::unix::fs::PermissionsExt;
+        let b = sandbox();
+        let dir = browser(&b, &["1.0.1", "1.0.2"], "1.0.2");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+        let rows = run(&b, &[], old_browser_versions);
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(rows.is_empty());
+    }
+}

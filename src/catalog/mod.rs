@@ -20,6 +20,7 @@ pub mod apps;
 pub mod appsdata;
 pub mod confighint;
 pub mod entitlements;
+pub mod extras;
 pub mod knownapps;
 pub mod leftovers;
 pub mod openfiles;
