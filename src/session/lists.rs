@@ -38,6 +38,7 @@ impl Session {
         if page == Page::Duplicates && !self.targets_building() {
             return ListEmpty::Nothing(
                 match (self.dups.searching(), &self.dups.root) {
+                    _ if self.dups.refused.is_some() => self.dups.refused.unwrap_or_default(),
                     (true, _) => "still comparing files",
                     (false, None) => "press u in the Explorer to search the folder shown",
                     (false, Some(_)) => "no file of 5 MiB or more has a copy here",
@@ -289,14 +290,16 @@ impl Session {
         }
         listed.extend(self.extra_folders());
         let runner = Arc::clone(&self.runner);
+        let duplicates = self.duplicate_guard();
         Arc::new(move |paths| {
+            let changed = duplicates(paths);
             let mine: Vec<PathBuf> = paths
                 .iter()
                 .filter(|p| listed.contains(*p))
                 .cloned()
                 .collect();
             if mine.is_empty() {
-                return Vec::new();
+                return changed;
             }
             use crate::catalog::openfiles::{is_disk_image, mounted_images};
             let images = mine
@@ -324,6 +327,7 @@ impl Session {
                     .collect(),
             };
             busy.extend(mounted);
+            busy.extend(changed);
             busy
         })
     }

@@ -27,7 +27,7 @@ impl Session {
             self.notice = Some(format!("{name} is protected and cannot be deleted"));
             return false;
         }
-        if self.marks.keys().any(|m| path.starts_with(m)) {
+        if path.ancestors().any(|a| self.marks.contains_key(a)) {
             self.notice = Some(format!("{name} is already covered by a marked folder"));
             return false;
         }
@@ -44,7 +44,16 @@ impl Session {
 
     /// Put a path in the selection (a marked folder swallows marks inside it).
     pub(crate) fn insert_mark(&mut self, path: PathBuf, usage: Usage) {
-        self.marks.retain(|m, _| !m.starts_with(&path));
+        // What is inside `path` sorts right after it.
+        let inside: Vec<PathBuf> = self
+            .marks
+            .range(path.clone()..)
+            .take_while(|(m, _)| m.starts_with(&path))
+            .map(|(m, _)| m.clone())
+            .collect();
+        for m in inside {
+            self.marks.remove(&m);
+        }
         self.marks.insert(path, usage);
     }
 
@@ -62,8 +71,9 @@ impl Session {
         if self.marks.contains_key(path) {
             return MarkState::Marked;
         }
-        match self.marks.keys().find(|m| path.starts_with(m)) {
-            Some(parent) => MarkState::Covered(parent.clone()),
+        // By the path's own ancestors: lists can hold thousands of marks.
+        match path.ancestors().find(|a| self.marks.contains_key(*a)) {
+            Some(parent) => MarkState::Covered(parent.to_path_buf()),
             None => MarkState::Unmarked,
         }
     }
@@ -433,7 +443,7 @@ impl Session {
             .filter(|r| match &r.kind {
                 crate::targets::RowKind::Command { id, .. } => {
                     self.tool_marks.contains(id)
-                        && !self.marks.keys().any(|m| r.row.path.starts_with(m))
+                        && !r.row.path.ancestors().any(|a| self.marks.contains_key(a))
                 }
                 _ => false,
             })
@@ -461,14 +471,18 @@ impl Session {
                 .flat_map(|g| g.rows.iter());
             for r in rows {
                 let row = Usage::new(r.row.size, r.row.disk);
-                for (p, u) in &self.marks {
-                    if *p == r.row.path {
-                        found.insert(p.clone(), row);
-                    } else if p.starts_with(&r.row.path) {
-                        found.insert(p.clone(), *u);
-                    } else if r.row.path.starts_with(p) {
-                        found.insert(r.row.path.clone(), row);
-                    }
+                // The row and what is marked inside it sort together.
+                for (p, u) in self
+                    .marks
+                    .range(r.row.path.clone()..)
+                    .take_while(|(p, _)| p.starts_with(&r.row.path))
+                {
+                    let usage = if *p == r.row.path { row } else { *u };
+                    found.insert(p.clone(), usage);
+                }
+                let mut above = r.row.path.ancestors().skip(1);
+                if above.any(|a| self.marks.contains_key(a)) {
+                    found.insert(r.row.path.clone(), row);
                 }
             }
         }
@@ -476,7 +490,7 @@ impl Session {
         let mut outer: Vec<PathBuf> = Vec::new();
         let mut picked = Picked::default();
         for (p, u) in found {
-            if outer.iter().any(|o| p.starts_with(o)) {
+            if outer.last().is_some_and(|o| p.starts_with(o)) {
                 continue;
             }
             outer.push(p.clone());

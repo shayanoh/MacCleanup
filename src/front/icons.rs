@@ -34,6 +34,7 @@ pub enum Icon {
     Docker,
     Time,
     Held,
+    Duplicates,
     Up,
     Open,
     Folder,
@@ -60,6 +61,7 @@ impl Icon {
             Icon::Docker,
             Icon::Time,
             Icon::Runtimes,
+            Icon::Duplicates,
             Icon::Held,
         ]
         .get(i)
@@ -85,6 +87,7 @@ impl Icon {
                 "M8 3.5a4.5 4.5 0 1 1-4.2 3M3 3.5v3h3M8 6v2.5l1.5 1"
             }
             Icon::Held => "M2.5 4h11v2.5h-11zM3.5 6.5V12h9V6.5M6.5 9h3",
+            Icon::Duplicates => "M5.5 5.5h7v7h-7zM3.5 10.5v-7h7",
             Icon::Up => "M8 13V3.5M3.5 8 8 3.5 12.5 8",
             Icon::Open => "M6 3.5 10.5 8 6 12.5",
             Icon::File => "M4 2.5h5l3 3v8H4zM9 2.5v3h3",
@@ -108,6 +111,7 @@ impl Icon {
             Icon::Time => ("\u{f1da}", "*"),
             Icon::Runtimes => ("\u{f1b2}", "*"),
             Icon::Held => ("\u{f1f8}", "#"),
+            Icon::Duplicates => ("\u{f0c5}", "="),
             Icon::Up => ("↑", "^"),
             Icon::Open => ("›", ">"),
             Icon::Folder => ("\u{f07b}", "[D]"),

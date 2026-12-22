@@ -536,6 +536,15 @@ impl Session {
                 return false;
             }
         }
+        // Copies may have changed while the review was open.
+        if matches!(
+            self.dialog,
+            Some(Dialog::Review(_) | Dialog::Irreversible(_))
+        ) && let Some(why) = self.duplicate_problems().into_iter().next()
+        {
+            self.notice = Some(why);
+            return false;
+        }
         match self.dialog.take() {
             Some(Dialog::QuitWarning(_)) => self.should_quit = true,
             Some(Dialog::Review(r)) if !r.problems.is_empty() => {

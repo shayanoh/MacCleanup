@@ -923,9 +923,10 @@ fn add_duplicate_groups(
                 let name = root
                     .and_then(|r| f.path.strip_prefix(r).ok())
                     .unwrap_or(&f.path);
-                let shares = f.shares_with.map(|_| SHARES.to_string());
+                let shares = d.shares(i).then(|| SHARES.to_string());
                 let note = match (i == d.keep, &shares) {
-                    (true, _) => Some("this copy is kept (o on another to change)".to_string()),
+                    (true, None) => Some("this copy is kept (o on another to change)".to_string()),
+                    (true, Some(why)) => Some(format!("this copy is kept; it {why}")),
                     (_, why) => why.clone(),
                 };
                 TRow {
@@ -947,7 +948,12 @@ fn add_duplicate_groups(
                         scanning: false,
                         node: None,
                         space: None,
-                        frees: Some(if f.shares_with.is_some() { 0 } else { f.disk }),
+                        // The kept copy stays, a shared one gives nothing back.
+                        frees: Some(if i == d.keep || d.shares(i) {
+                            0
+                        } else {
+                            f.disk
+                        }),
                         mtime: f.mtime,
                     },
                 }

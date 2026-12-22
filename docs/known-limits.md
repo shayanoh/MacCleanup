@@ -1,6 +1,8 @@
 # Known limits and roadmap
 
-**Planned pages:** a Homebrew page, simulator runtimes, Go, Deno and JDKs, and large and duplicate files.
+**Planned pages:** a Homebrew page, simulator runtimes, Go, Deno and JDKs, and large files.
+
+**Duplicates:** hidden folders, `target`, `build`, `dist`, `vendor`, `venv`, `Pods` and `node_modules` are not searched even when they hold your own files. A folder that holds every copy of a file cannot be marked until you search somewhere else or unmark its copies. A restored copy does not return to its group until the next search, and `r` rescans everything before it searches again.
 
 **Uninstall and Leftovers, known gaps** (none of them can delete something it should not; they leave something undone or imprecise):
 

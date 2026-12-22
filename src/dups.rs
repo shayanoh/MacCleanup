@@ -25,6 +25,18 @@ pub const HEADER_HASH_BYTES: usize = 64 * 1024;
 /// `SF_DATALESS`: the bytes are in the cloud; reading would download them.
 const DATALESS: u32 = 0x4000_0000;
 
+/// Build output and installed dependencies: each project needs its own copy.
+const PROGRAM_FOLDERS: &[&str] = &[
+    "node_modules",
+    "target",
+    "build",
+    "dist",
+    "venv",
+    "vendor",
+    "Pods",
+    "DerivedData",
+];
+
 /// Folders macOS shows as one file: their insides are never looked at.
 const PACKAGES: &[&str] = &[
     "app",
@@ -53,6 +65,14 @@ const PACKAGES: &[&str] = &[
     "vmwarevm",
     "pvm",
     "utm",
+    "xcassets",
+    "lrlibrary",
+    "lrdata",
+    "scriv",
+    "backupbundle",
+    "appex",
+    "xpc",
+    "git",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +87,8 @@ pub struct DupFile {
     pub size: u64,
     pub disk: u64,
     pub mtime: i64,
+    /// The nanoseconds past `mtime`, to notice a later edit.
+    pub nanos: i64,
     /// An earlier file of the group with the same blocks (clone or hard link).
     pub shares_with: Option<usize>,
 }
@@ -79,6 +101,13 @@ pub struct DupGroup {
 }
 
 impl DupGroup {
+    /// Does copy `i` have its blocks in common with another copy? Deleting
+    /// such a copy frees nothing.
+    pub fn shares(&self, i: usize) -> bool {
+        let owner = |i: usize| self.files[i].shares_with.unwrap_or(i);
+        (0..self.files.len()).any(|j| j != i && owner(j) == owner(i))
+    }
+
     /// What removing all copies but one would free: files that share blocks
     /// count once.
     pub fn reclaimable(&self) -> u64 {
@@ -92,6 +121,23 @@ impl DupGroup {
     }
 }
 
+/// Why `root` is never searched: it is, or lies inside, something skipped.
+pub fn why_not(root: &Path, home: &Path) -> Option<&'static str> {
+    if root.starts_with(home.join("Library")) {
+        return Some("the Library folder is never searched");
+    }
+    // Only what is below home counts: the way to it is not the user's choice.
+    let top = if root.starts_with(home) {
+        home
+    } else {
+        Path::new("/")
+    };
+    root.ancestors()
+        .take_while(|a| *a != top)
+        .any(|a| skipped_folder(a, home))
+        .then_some("packages, hidden folders and build folders are never searched")
+}
+
 struct Found {
     file: DupFile,
     inode: (u64, u64),
@@ -99,12 +145,15 @@ struct Found {
 
 fn skipped_folder(path: &Path, home: &Path) -> bool {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    matches!(name, ".git" | "node_modules")
+    name.starts_with('.')
+        || PROGRAM_FOLDERS.contains(&name)
         || path == home.join("Library")
         || path
             .extension()
             .and_then(|e| e.to_str())
             .is_some_and(|e| PACKAGES.iter().any(|p| e.eq_ignore_ascii_case(p)))
+        // A virtualenv by any name.
+        || path.join("pyvenv.cfg").is_file()
 }
 
 /// Every file big enough to look at, on the root's volume only.
@@ -116,7 +165,7 @@ fn walk(root: &Path, policy: &Policy, work: &Work, cancel: &AtomicBool) -> Vec<F
     let Ok(top) = fs::symlink_metadata(root) else {
         return out;
     };
-    if root.starts_with(home.join("Library")) {
+    if why_not(root, home).is_some() {
         return out;
     }
     // shortcut: one thread lists the folders; go parallel if it shows.
@@ -146,6 +195,7 @@ fn walk(root: &Path, policy: &Policy, work: &Work, cancel: &AtomicBool) -> Vec<F
                         size: md.len(),
                         disk: md.blocks() * 512,
                         mtime: md.mtime(),
+                        nanos: md.mtime_nsec(),
                         shares_with: None,
                     },
                     inode: (md.dev(), md.ino()),
@@ -223,15 +273,24 @@ fn finish(mut group: Vec<Found>) -> DupGroup {
         }
         files.push(found.file);
     }
-    let by_age = |i: &usize| (files[*i].mtime, *i);
-    let keep = match KEEP_DEFAULT {
-        Keep::Oldest => (0..files.len()).min_by_key(by_age),
-        Keep::Newest => (0..files.len()).max_by_key(by_age),
+    let mut group = DupGroup { files, keep: 0 };
+    // A copy that shares blocks is the kept one if there is one: removing it
+    // would free nothing anyway.
+    let shared: Vec<usize> = (0..group.files.len())
+        .filter(|i| group.shares(*i))
+        .collect();
+    let pool = if shared.is_empty() {
+        (0..group.files.len()).collect()
+    } else {
+        shared
     };
-    DupGroup {
-        keep: keep.unwrap_or(0),
-        files,
-    }
+    let by_age = |i: &usize| (group.files[*i].mtime, *i);
+    let keep = match KEEP_DEFAULT {
+        Keep::Oldest => pool.into_iter().min_by_key(by_age),
+        Keep::Newest => pool.into_iter().max_by_key(by_age),
+    };
+    group.keep = keep.unwrap_or(0);
+    group
 }
 
 /// The groups under `root`, the largest gain first; nothing if cancelled.
@@ -382,5 +441,39 @@ mod tests {
             .set_modified(old)
             .unwrap();
         assert_eq!(find(&home, &policy)[0].keep, 1);
+    }
+
+    #[test]
+    fn program_files_and_insides_of_packages_are_never_searched() {
+        let (_d, home, policy) = home();
+        for f in [
+            ".cache/a",
+            "p/.venv/a",
+            "p/env/a",
+            "p/target/a",
+            "p/build/a",
+            "p/repo.git/a",
+            "L.fcpbundle/ev/a",
+            "L.fcpbundle/ev/b",
+        ] {
+            put(&home.join(f), 1, BIG);
+        }
+        std::fs::write(home.join("p/env/pyvenv.cfg"), "x").unwrap();
+        assert!(find(&home, &policy).is_empty());
+        for root in ["L.fcpbundle/ev", "p/target", "Library"] {
+            assert!(why_not(&home.join(root), &home).is_some(), "{root}");
+        }
+        assert!(why_not(&home.join("p"), &home).is_none());
+        assert!(find(&home.join("L.fcpbundle/ev"), &policy).is_empty());
+    }
+
+    #[test]
+    fn the_kept_copy_is_one_that_shares_blocks() {
+        let (_d, home, policy) = home();
+        put(&home.join("w/a"), 5, BIG);
+        put(&home.join("w/b"), 5, BIG);
+        fs::hard_link(home.join("w/b"), home.join("w/c")).unwrap();
+        let g = &find(&home, &policy)[0];
+        assert!(g.shares(g.keep) && !g.shares(0));
     }
 }
