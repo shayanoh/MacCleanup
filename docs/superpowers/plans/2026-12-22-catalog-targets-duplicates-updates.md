@@ -292,3 +292,36 @@ Apps with `Contents/_MASReceipt`; `https://itunes.apple.com/lookup?bundleId=<id>
 
 - [ ] Code review of the phase's diff; fix; commit.
 - [ ] Full gate (Global Constraints plus smoke and `check-crate.sh`); `CLAUDE.md` code map and network note; the spec's status line, its `FakeRunner` line under Tests (it is a fake `Fetcher`); commit.
+
+## Built 2026-12-22: rulings and deferred minors
+
+- Ruling: branch milestone-9 instead of a worktree — previous milestones merged from branches — nothing
+- Ruling: casks without zap paths are not shipped — nothing reads them — none
+- Ruling: catalog leftovers need program gone (launch items) and no vendor app — found a false positive (dropbox-dash) — fewer leftovers
+- Ruling: Kudu com.apple.*, DeviceSupport, firmware left out in the reader — phase 2 treats them more carefully — fewer rows
+- Final: minor (deferred): phase1 M3 dead gcloud Kudu rule; M5 ids_of walks app bundles twice; M6 Safari plist row may show unmarkable
+- Task 7: Ruling: codesign spike on a clone of Chrome: signature still valid (and spctl accepts) after removing the non-Current version — shipped — if wrong for another browser, that app needs reinstalling
+- Task 7: Ruling: browser_dirs is empty until the front end sets it (like temp roots) — tests read the real /Applications otherwise
+- Task 9: Ruling: Policy offers a listed (temp_allowed) file inside iCloud Drive's Downloads, nothing else under Mobile Documents — the spec lists those installers — if wrong, a listed installer could leave every device (it is kept, warned, needs y)
+- Task 9: Ruling: evicted (dataless) iCloud files are not listed — nothing to free and reading one downloads it
+- Final: minor (deferred): extra targets are read once per session, so `r` does not re-check open installers (the delete job does)
+- Task 10: Ruling: ollama names are checked with safe_name after turning the first ':' into '/' (safe_name unchanged); frees = listed size with a note that models can share data — if wrong, the figure overstates
+- Task 11: Ruling: UTM rows also skipped while QEMULauncher runs
+- Final: Ruling: the review fixes were written with their tests in one step, red only checked for C1 (mutation) — if wrong, a test may not pin its fix
+- Final: Ruling: ollama rows are listed only while a local ollama process runs — `ollama list` would start the app — if wrong, models stay hidden until Ollama is open
+- Final: Ruling: Edge/Brave signing after removing an old version is unverified (Chrome only) — if wrong, that browser needs reinstalling
+- Final: minor (deferred): phase2 M1 failed `ps` reads as nothing running; M2 no list-time lsof lock on HF/Whisper/UTM/Tart/backup/agent rows (delete guard still refuses); M3 symlinked base folders defeat the lock; M5 zip with any top-level app counts; M6 recent uses mtime only; M7 UTM caches listed twice; M8 Ollama tags sharing an ID counted twice; M9 part_warning returns early; M10 misplaced doc comment; extras have no busy indicator
+- Task 16: Ruling: the page reuses the cleanup list (no bridge/dups.rs or front/dups.rs); the kept and shared copies are `kept` rows, so header marks take the rest — if wrong, the page differs from the Explorer columns in small ways (no tabs, list sort)
+- Task 15: Ruling: a copy is "shared" when it repeats an earlier file's blocks; the first of the pair stays markable — if wrong, marking it frees nothing while the clone remains
+- Task 17: Ruling: every member of a clone or hard-link set is locked (replaces the earlier "first of the pair stays markable") — if wrong, a clone set cannot be removed from this page
+- Final: Ruling: I4 a folder holding every copy of a file stays refused, as the spec says — if wrong, the owner wants a warned y-only path instead
+- Final: minor (deferred): phase3 M1 restore not reflected; M2 r rescans home before searching again; M4 o changes the group's key (fold state); M6 Esc swallowed while a list builds; M7 toggle_duplicate used by tests only; M8 groups cloned per list build; M9 one group hashed at a time; M11 message wording only for Library
+- Task 19: Ruling: ureq's default TLS (aws-lc-rs) kept; rustls deprecates its ring provider — if wrong, cargo install builds a large C library that ring would have avoided (no cmake needed: cc builder)
+- Task 21: Ruling: brew outdated runs with HOMEBREW_NO_AUTO_UPDATE=1 (auto-update exceeds a query's time) — if wrong, the list lags the last brew update
+- Task 21: Ruling: a brew row is dropped after its command ran even if it failed — if wrong, the user presses u again to see it
+- Task 21: Ruling: no cancel for a running check (at most 20 s per app, on its own thread) — if wrong, a slow network leaves the status line busy
+- Task 21: Ruling: App Store region comes from AppleLocale, not the store account — if wrong, a different storefront's version is compared
+- Task 22: phase 4 review 0 Critical, 7 Important (all fixed, 5 new tests seen red first), 11 Minor
+- Final: Ruling: --offline does not stop Docker's busybox pull or brew upgrade; the docs say so instead of refusing the helper build — if wrong, the owner expects --offline to mean no traffic at all
+- Final: Ruling: a cask older than or equal to the installed app, or version `latest`, is not listed — if wrong, a `latest` cask can only be upgraded from the terminal
+- Final: minor (deferred): phase4 M1 a brew-up mark survives a check that no longer lists it; M2 same token in two Homebrews shares an id; M3 a removed app keeps its row, uninstall+upgrade both markable; M4 Apple's App Store apps skipped silently; M5 'update in the App Store' ignores minimumOsVersion; M6 no length cap on feed text; M7 numeric XML references dropped; M9 a marked app shows marked on Updates but cannot be unmarked there; M10 update group fold key; plist parsing for the question runs on the UI thread
