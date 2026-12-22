@@ -53,6 +53,12 @@ impl Session {
         if matches!(self.screen_shown, Screen::Uninstall | Screen::Leftovers) {
             self.start_apps_discovery();
         }
+        // Files may have changed: compare them again.
+        if self.screen_shown == Screen::Duplicates
+            && let Some(root) = self.dups.root.clone()
+        {
+            self.find_duplicates(root);
+        }
         // Locks, running programs and versions in use are read again.
         self.extras_started = false;
         if matches!(self.screen_shown, Screen::Targets | Screen::Runtimes) {
@@ -139,6 +145,7 @@ impl Session {
         };
         let mut problems = self.docker_problems();
         problems.extend(self.receipt_pair_problems());
+        problems.extend(self.duplicate_problems());
         self.open_dialog(Dialog::Review(Review {
             items,
             commands,
@@ -388,6 +395,7 @@ impl Session {
     /// A path that is gone: leave the tree. A file is not in the tree, so its
     /// folder is counted again instead.
     pub(crate) fn forget_path(&mut self, path: &Path) -> bool {
+        self.forget_duplicates(path);
         if let Some(node) = locate(&self.root, path) {
             if node.path == self.root.path {
                 return false;

@@ -3,6 +3,7 @@
 //! code belongs here (`tests/session_is_ui_free.rs` checks).
 
 mod docker;
+mod dups;
 mod flow;
 mod home;
 pub use home::*;
@@ -84,6 +85,8 @@ pub struct Session {
     /// Where the extra targets look for browser apps. Empty until a front
     /// end sets it, so tests never read real folders.
     pub(crate) browser_dirs: Vec<std::path::PathBuf>,
+    /// The Duplicates page.
+    pub(crate) dups: dups::DupState,
     pub(crate) extras_rx: Option<mpsc::Receiver<Vec<crate::catalog::extras::Extra>>>,
     pub(crate) extras_started: bool,
     /// Ids of commands that ran this session (see `BuildSource::ran`).
@@ -209,6 +212,7 @@ impl Session {
             runtime_extra: Vec::new(),
             extras: Arc::default(),
             browser_dirs: Vec::new(),
+            dups: Default::default(),
             extras_rx: None,
             extras_started: false,
             ran_commands: HashSet::new(),

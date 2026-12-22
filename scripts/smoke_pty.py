@@ -77,7 +77,7 @@ def main():
         seen = read_for(fd, 4)
         if b"Explorer" not in seen:
             sys.exit("the sidebar never appeared:\n" + seen.decode("utf8", "replace")[-600:])
-        for page in "123456789":
+        for page in "1234567890":
             os.write(fd, page.encode())
             seen += read_for(fd, 1.0)
         os.write(fd, b"1")

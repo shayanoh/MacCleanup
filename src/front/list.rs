@@ -19,7 +19,10 @@ use crate::bridge::{
 
 /// The screens drawn by this page.
 pub fn is_list(screen: &str) -> bool {
-    matches!(screen, "caches" | "runtimes" | "uninstall" | "leftovers")
+    matches!(
+        screen,
+        "caches" | "runtimes" | "uninstall" | "leftovers" | "duplicates"
+    )
 }
 
 fn screen(ctx: Ctx) -> String {
@@ -108,6 +111,17 @@ fn mark_line(ctx: Ctx, line: &LineView) {
 pub fn mark_cursor(ctx: Ctx) {
     if let Some(line) = line_at(ctx, ctx.cursor.get_untracked()) {
         mark_line(ctx, &line);
+    }
+}
+
+/// `o` on Duplicates: this copy is the one that stays.
+pub fn keep_cursor(ctx: Ctx) {
+    if let Some(line) = line_at(ctx, ctx.cursor.get_untracked())
+        && matches!(line, LineView::Row { .. })
+    {
+        send(Command::KeepCopy {
+            id: id_of(&line).to_owned(),
+        });
     }
 }
 

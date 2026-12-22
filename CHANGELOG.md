@@ -12,6 +12,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 - Caches & Projects lists more application cache folders, from Kudu's rules (including each browser profile's caches).
 - Caches & Projects lists the old versions that Chromium-style browsers keep inside the app, while the app is not running.
 - Caches & Projects has an Installers part: disk images, packages and archived apps in Downloads, iCloud Drive Downloads and Mail Downloads. New ones are kept out of bulk marks, open ones are locked.
+- A Duplicates page: `u` in the Explorer finds equal files in the folder shown. One copy of each always stays. The To Be Deleted page moved from `9` to `0`.
 - Runtimes lists local AI models (Hugging Face, LM Studio, Whisper, and Ollama, removed with `ollama rm`).
 - Caches & Projects lists cached device firmware, UTM and Tart image caches, the Handoff clipboard cache, and iPhone and iPad backups. Backups are never bulk-marked and need `y`.
 - Runtimes lists Xcode device support older than the newest two per platform, and old versions of the claude, cursor-agent and copilot command-line agents.

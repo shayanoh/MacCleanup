@@ -630,7 +630,8 @@ mod tests {
     pub(crate) fn settle(b: &mut Bridge) {
         for _ in 0..4000 {
             b.snapshot();
-            if !b.session.tools_looking() && !b.session.targets_building() {
+            let s = &b.session;
+            if !s.tools_looking() && !s.targets_building() && !s.dups.searching() {
                 return;
             }
             std::thread::sleep(Duration::from_millis(5));
@@ -1555,5 +1556,54 @@ mod tests {
         assert_eq!(v.graph.len(), 1);
         assert!(v.graph[0].selected && v.detail.is_none());
         assert!(home.join("web/node_modules").exists());
+    }
+
+    #[test]
+    fn the_duplicates_page_lists_the_copies_and_o_moves_the_kept_one() {
+        let (_d, home, mut s) = session(&["w/x.txt"]);
+        let data = vec![7u8; crate::dups::MIN_DUPLICATE_BYTES as usize];
+        for f in ["w/a", "w/b"] {
+            std::fs::write(home.join(f), &data).unwrap();
+        }
+        s.runner = Arc::new(FakeRunner::new(&[]));
+        let mut b = Bridge::new(s);
+        b.handle(Command::Show {
+            page: PageName::Explorer,
+        })
+        .unwrap();
+        b.handle(Command::FindDuplicates).unwrap();
+        settle(&mut b);
+        let v = view(&mut b);
+        assert_eq!(rows(&v), 2);
+        let other = v
+            .lines
+            .iter()
+            .filter_map(|l| match l {
+                LineView::Row { id, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .nth(1)
+            .unwrap();
+        b.handle(Command::KeepCopy { id: other }).unwrap();
+        let g = &b.session.dups.groups[0];
+        assert_eq!(g.keep, 1);
+        // The group's header takes every copy but the kept one.
+        settle(&mut b);
+        let v = view(&mut b);
+        let header = v
+            .lines
+            .iter()
+            .find_map(|l| match l {
+                LineView::Group { id, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .unwrap();
+        b.handle(Command::ToggleMark {
+            page: "duplicates".into(),
+            id: header,
+        })
+        .unwrap();
+        let marked: Vec<_> = b.session.marks.keys().cloned().collect();
+        assert_eq!(marked, [home.join("w/a")]);
     }
 }

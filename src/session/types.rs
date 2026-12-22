@@ -27,6 +27,8 @@ pub enum Screen {
     /// Looking inside a Docker image or volume (opened from the Docker page).
     DockerFiles,
     Holding,
+    /// Duplicate files under one folder.
+    Duplicates,
 }
 
 impl Screen {
@@ -34,7 +36,11 @@ impl Screen {
     pub fn is_list(self) -> bool {
         matches!(
             self,
-            Screen::Targets | Screen::Runtimes | Screen::Uninstall | Screen::Leftovers
+            Screen::Targets
+                | Screen::Runtimes
+                | Screen::Uninstall
+                | Screen::Leftovers
+                | Screen::Duplicates
         )
     }
 }

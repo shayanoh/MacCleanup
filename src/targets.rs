@@ -16,6 +16,7 @@ use crate::catalog::runtimes::{RuntimeEntry, discover_runtimes};
 use crate::catalog::split::{SplitKind, split};
 use crate::catalog::tempfiles::{RECENT_SECS, TempInput, TempKind};
 use crate::catalog::{ArtifactKind, CommandSpec, Mode, ToolEntry, detect_artifacts};
+use crate::dups::DupGroup;
 use crate::filter::Query;
 use crate::safety::{Policy, Safety};
 use crate::scan::{Node, Row, SpaceView, file_space, locate};
@@ -45,6 +46,8 @@ pub enum SectionKind {
     Apps,
     /// Folders of apps that are gone (the Leftovers page).
     Leftovers,
+    /// Copies of one file, on the Duplicates page.
+    Duplicates,
     /// Entries of the temporary and per-user cache folders.
     Temp,
     /// Log files and crash reports.
@@ -58,6 +61,7 @@ pub enum Page {
     Runtimes,
     Uninstall,
     Leftovers,
+    Duplicates,
 }
 
 impl SectionKind {
@@ -70,6 +74,7 @@ impl SectionKind {
             | SectionKind::Logs => Page::Caches,
             SectionKind::Apps => Page::Uninstall,
             SectionKind::Leftovers => Page::Leftovers,
+            SectionKind::Duplicates => Page::Duplicates,
             _ => Page::Runtimes,
         }
     }
@@ -96,6 +101,7 @@ impl SectionKind {
             SectionKind::Simulators => "IOS SIMULATORS",
             SectionKind::Apps => "INSTALLED APPS",
             SectionKind::Leftovers => "LEFT BEHIND BY REMOVED APPS",
+            SectionKind::Duplicates => "DUPLICATE FILES",
             SectionKind::Temp => "TEMPORARY FILES",
             SectionKind::Logs => "LOGS & CRASH REPORTS",
         }
@@ -123,13 +129,14 @@ impl SectionKind {
             SectionKind::Simulators => "simulators",
             SectionKind::Apps => "apps",
             SectionKind::Leftovers => "leftovers",
+            SectionKind::Duplicates => "duplicates",
             SectionKind::Temp => "temp",
             SectionKind::Logs => "logs",
         }
     }
 
     /// Sections in the order they are listed.
-    pub const ALL: [SectionKind; 21] = [
+    pub const ALL: [SectionKind; 22] = [
         SectionKind::Projects,
         SectionKind::Tools,
         SectionKind::Installers,
@@ -151,6 +158,7 @@ impl SectionKind {
         SectionKind::Leftovers,
         SectionKind::Temp,
         SectionKind::Logs,
+        SectionKind::Duplicates,
     ];
 }
 
@@ -886,6 +894,82 @@ fn expand_split(c: Cand) -> Vec<Cand> {
 }
 
 /// The Explorer-style row for a candidate: a scanned folder, or a single file.
+/// Why a copy that shares its blocks cannot be marked.
+const SHARES: &str = "already shares disk space: deleting it would free nothing";
+
+/// One group per set of equal files. The kept copy and the ones sharing its
+/// blocks are `kept`, so a header mark takes every other copy.
+fn add_duplicate_groups(
+    groups: &mut Vec<Group>,
+    dups: &[DupGroup],
+    root: Option<&Path>,
+    src: &BuildSource,
+) {
+    for d in dups {
+        let Some(kept) = d.files.get(d.keep) else {
+            continue;
+        };
+        let title = kept
+            .path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let rows = d
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let name = root
+                    .and_then(|r| f.path.strip_prefix(r).ok())
+                    .unwrap_or(&f.path);
+                let shares = f.shares_with.map(|_| SHARES.to_string());
+                let note = match (i == d.keep, &shares) {
+                    (true, _) => Some("this copy is kept (o on another to change)".to_string()),
+                    (_, why) => why.clone(),
+                };
+                TRow {
+                    safety: src.policy.classify(&f.path),
+                    regen: "gone for good once To Be Deleted is emptied".to_string(),
+                    note,
+                    kept: i == d.keep || shares.is_some(),
+                    tier: Tier::Certain,
+                    locked: shares,
+                    shared_with: Vec::new(),
+                    kind: RowKind::Folder,
+                    row: Row {
+                        name: name.as_os_str().to_os_string(),
+                        path: f.path.clone(),
+                        is_dir: false,
+                        size: f.size,
+                        disk: f.disk,
+                        files: 1,
+                        scanning: false,
+                        node: None,
+                        space: None,
+                        frees: Some(if f.shares_with.is_some() { 0 } else { f.disk }),
+                        mtime: f.mtime,
+                    },
+                }
+            })
+            .collect();
+        let group_name = format!("{title} ({})", kept.path.display());
+        groups.push(Group {
+            open: !src
+                .closed
+                .contains(&group_key(SectionKind::Duplicates, &group_name, &[])),
+            label: title,
+            title: group_name,
+            subtitle: format!("{} copies", d.files.len()),
+            section: SectionKind::Duplicates,
+            rows,
+            bundles: Vec::new(),
+            running: false,
+            apple: false,
+        });
+    }
+}
+
 /// Add the extra targets' groups, in the order they were found.
 fn add_extra_groups(groups: &mut Vec<Group>, extras: &[Extra], src: &BuildSource) {
     let mut order: Vec<(SectionKind, &str)> = Vec::new();
@@ -1011,6 +1095,9 @@ pub struct BuildSource {
     pub temp: Option<Arc<TempInput>>,
     /// Old browser versions and the other extra targets, once discovered.
     pub extras: Arc<Vec<Extra>>,
+    /// The duplicate groups found, and the folder searched.
+    pub dups: Arc<Vec<DupGroup>>,
+    pub dups_root: Option<PathBuf>,
 }
 
 impl Targets {
@@ -1028,6 +1115,8 @@ impl Targets {
             apps,
             temp,
             extras,
+            dups,
+            dups_root,
         } = src;
         let (home, scan_idle) = (home.as_path(), *scan_idle);
         work.stage(0, 3, "listing tool caches");
@@ -1268,6 +1357,7 @@ impl Targets {
             add_temp_groups(&mut groups, temp, src, closed, work);
         }
         add_extra_groups(&mut groups, extras, src);
+        add_duplicate_groups(&mut groups, dups, dups_root.as_deref(), src);
         let mut t = Targets {
             groups,
             leftovers_note,
@@ -1482,6 +1572,8 @@ mod tests {
             apps: None,
             temp: None,
             extras: Default::default(),
+            dups: Default::default(),
+            dups_root: None,
         }
     }
 
@@ -2856,6 +2948,8 @@ mod stress {
             apps: None,
             temp: None,
             extras: Default::default(),
+            dups: Default::default(),
+            dups_root: None,
         };
         let work = Work::new();
         let t = Instant::now();
@@ -2903,6 +2997,8 @@ mod stress {
                 apps: None,
                 temp: None,
                 extras: Default::default(),
+                dups: Default::default(),
+                dups_root: None,
             };
             let t = Instant::now();
             let built = Targets::build(&src, &Work::new());

@@ -361,10 +361,16 @@ fn sidebar(ctx: Ctx) -> View {
             "Runtimes",
             Some((PageName::Runtimes, "runtimes")),
         ))
-        .child(nav_group(ctx, "Kept for now"))
         .child(nav_item(
             ctx,
             8,
+            "Duplicates",
+            Some((PageName::Duplicates, "duplicates")),
+        ))
+        .child(nav_group(ctx, "Kept for now"))
+        .child(nav_item(
+            ctx,
+            9,
             "To Be Deleted",
             Some((PageName::Tobedeleted, "tobedeleted")),
         ))

@@ -35,6 +35,16 @@ impl Session {
         if filtering {
             return ListEmpty::NoMatch;
         }
+        if page == Page::Duplicates && !self.targets_building() {
+            return ListEmpty::Nothing(
+                match (self.dups.searching(), &self.dups.root) {
+                    (true, _) => "still comparing files",
+                    (false, None) => "press u in the Explorer to search the folder shown",
+                    (false, Some(_)) => "no file of 5 MiB or more has a copy here",
+                }
+                .to_string(),
+            );
+        }
         if self.apps_looking() || self.targets_building() {
             return ListEmpty::Busy {
                 apps: self.apps_looking(),
@@ -62,6 +72,7 @@ impl Session {
                 }
                 self.build_if_out_of_date();
             }
+            Screen::Duplicates => self.build_if_out_of_date(),
             Screen::Uninstall | Screen::Leftovers => {
                 self.start_apps_discovery();
                 self.build_if_out_of_date();
@@ -400,6 +411,8 @@ impl Session {
             apps: self.apps_input.clone(),
             temp: self.temp_input.clone(),
             extras: Arc::clone(&self.extras),
+            dups: Arc::new(self.dups.groups.clone()),
+            dups_root: self.dups.root.clone(),
         };
         let work = Arc::clone(&self.build_work);
         work.begin("starting", 3);

@@ -31,6 +31,12 @@ impl Session {
             self.notice = Some(format!("{name} is already covered by a marked folder"));
             return false;
         }
+        if self.would_empty_a_group(&path) {
+            self.notice = Some(format!(
+                "{name} holds the last copy of a duplicate: one copy stays"
+            ));
+            return false;
+        }
         self.insert_mark(path, usage);
         self.marks_changed();
         true
@@ -396,6 +402,7 @@ impl Session {
 
     /// Ask for fresh set-wise numbers after the selection changed.
     pub fn marks_changed(&mut self) {
+        self.rekeep_duplicates();
         if self.marks.is_empty() && self.tool_marks.is_empty() {
             self.set_space.set_now(JointSpace::default());
             self.set_exact = true;

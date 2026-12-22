@@ -102,6 +102,13 @@ pub enum Command {
     ManualRan,
     /// Every way out of the window ends here.
     Quit,
+    /// Search the folder the Explorer shows for duplicates and open the page.
+    FindDuplicates,
+    /// Make this copy the one that stays.
+    KeepCopy {
+        id: String,
+    },
+    CancelDuplicates,
     /// Sort by this column; again on the same one reverses.
     SetSort {
         by: SortKey,
@@ -229,6 +236,7 @@ pub enum PageName {
     Uninstall,
     Leftovers,
     Docker,
+    Duplicates,
 }
 
 impl PageName {
@@ -243,6 +251,7 @@ impl PageName {
             PageName::Uninstall => "uninstall",
             PageName::Leftovers => "leftovers",
             PageName::Docker => "docker",
+            PageName::Duplicates => "duplicates",
         }
     }
 
@@ -257,6 +266,7 @@ impl PageName {
             PageName::Uninstall => Screen::Uninstall,
             PageName::Leftovers => Screen::Leftovers,
             PageName::Docker => Screen::Docker,
+            PageName::Duplicates => Screen::Duplicates,
         }
     }
 
@@ -272,6 +282,7 @@ impl PageName {
             PageName::Runtimes => Some(Page::Runtimes),
             PageName::Uninstall => Some(Page::Uninstall),
             PageName::Leftovers => Some(Page::Leftovers),
+            PageName::Duplicates => Some(Page::Duplicates),
         }
     }
 }
@@ -589,8 +600,13 @@ impl Bridge {
                 .apps_looking()
                 .then(|| WorkView::of(&s.apps_work, "looking at the installed apps")),
             building: s
-                .targets_building()
-                .then(|| WorkView::of(&s.build_work, "building the list")),
+                .dups
+                .searching()
+                .then(|| WorkView::of(&s.dups.work, "comparing files"))
+                .or_else(|| {
+                    s.targets_building()
+                        .then(|| WorkView::of(&s.build_work, "building the list"))
+                }),
             fda_missing: self.fda_missing,
             root_note: (root != s.policy.home()).then(|| {
                 format!(
@@ -916,6 +932,33 @@ impl Bridge {
                 } else {
                     Err(self.refused("that cannot be marked"))
                 }
+            }
+            Command::FindDuplicates => {
+                if self.page != PageName::Explorer {
+                    return Err(CommandError::WrongPage);
+                }
+                let Some(dir) = self.stack.last().map(|n| n.path.clone()) else {
+                    return Err(CommandError::UnknownRow);
+                };
+                self.session.find_duplicates(dir);
+                self.handle(Command::Show {
+                    page: PageName::Duplicates,
+                })
+                .map(|_| ())
+            }
+            Command::KeepCopy { id } => {
+                if self.page != PageName::Duplicates {
+                    return Err(CommandError::WrongPage);
+                }
+                let LineKey::Row { path, .. } = self.resolve_line(&id)? else {
+                    return Err(CommandError::UnknownRow);
+                };
+                self.session.keep_duplicate(&path);
+                Ok(())
+            }
+            Command::CancelDuplicates => {
+                self.session.cancel_duplicates();
+                Ok(())
             }
             Command::CommandsShown { dialog } => {
                 let id = self.dialog_named(dialog)?;

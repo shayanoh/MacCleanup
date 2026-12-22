@@ -13,7 +13,7 @@ use super::ui::*;
 use crate::bridge::{Command, PageName, SortKey};
 
 /// The menu, in the order of `app::SIDEBAR`: what `1` to `9` open.
-pub const PAGES: [(&str, Option<PageName>); 9] = [
+pub const PAGES: [(&str, Option<PageName>); 10] = [
     ("Home", Some(PageName::Home)),
     ("Explorer", Some(PageName::Explorer)),
     ("Leftovers", Some(PageName::Leftovers)),
@@ -22,6 +22,7 @@ pub const PAGES: [(&str, Option<PageName>); 9] = [
     ("Docker", Some(PageName::Docker)),
     ("Time Machine", Some(PageName::TimeMachine)),
     ("Runtimes", Some(PageName::Runtimes)),
+    ("Duplicates", Some(PageName::Duplicates)),
     ("To Be Deleted", Some(PageName::Tobedeleted)),
 ];
 
@@ -35,6 +36,7 @@ pub fn page_named(name: &str) -> Option<(PageName, &'static str)> {
         "runtimes" => (PageName::Runtimes, "Runtimes"),
         "uninstall" => (PageName::Uninstall, "Uninstall"),
         "leftovers" => (PageName::Leftovers, "Leftovers"),
+        "duplicates" => (PageName::Duplicates, "Duplicates"),
         "docker" => (PageName::Docker, "Docker"),
         "time_machine" => (PageName::TimeMachine, "Time Machine"),
         _ => return None,
@@ -45,7 +47,14 @@ pub fn page_named(name: &str) -> Option<(PageName, &'static str)> {
 fn has_filter(screen: &str) -> bool {
     matches!(
         screen,
-        "explorer" | "browse" | "docker" | "caches" | "runtimes" | "uninstall" | "leftovers"
+        "explorer"
+            | "browse"
+            | "docker"
+            | "caches"
+            | "runtimes"
+            | "uninstall"
+            | "leftovers"
+            | "duplicates"
     )
 }
 
@@ -404,6 +413,10 @@ pub fn bind_all(ctx: Ctx) {
                 clear_filter(ctx);
                 ctx.filter_box.blur();
             } else if clear_filter(ctx) {
+            } else if screen(ctx) == "duplicates"
+                && read(ctx.snap, false, |s| s.status.building.is_some())
+            {
+                send(Command::CancelDuplicates);
             } else if screen(ctx) == "explorer" && read(ctx.snap, false, |s| s.explorer.can_go_up) {
                 send(Command::Up);
             } else if screen(ctx) == "browse" {
@@ -472,6 +485,7 @@ pub fn bind_all(ctx: Ctx) {
         ("mod+7", 6),
         ("mod+8", 7),
         ("mod+9", 8),
+        ("mod+0", 9),
     ] {
         bind(ctx, key, move || open_menu_page(ctx, at));
     }
@@ -619,12 +633,24 @@ pub fn bind_all(ctx: Ctx) {
         ctx.map_h
             .update(|h| *h = (*h - 2.0 * CELL_H).max(4.0 * CELL_H))
     });
+    // `u` searches the folder shown for duplicates; `o` picks the copy kept.
+    bind(ctx, "u", move || {
+        if screen(ctx) == "explorer" {
+            send(Command::FindDuplicates);
+        }
+    });
+    bind(ctx, "o", move || {
+        if screen(ctx) == "duplicates" {
+            super::list::keep_cursor(ctx);
+        }
+    });
     // `r` rescans the folder shown; on To Be Deleted it restores the line.
     bind(ctx, "r", move || match screen(ctx).as_str() {
         "home" => send(Command::Rescan { all: true }),
         "explorer" => send(Command::Rescan { all: false }),
         "time_machine" | "docker" => send(Command::Rescan { all: true }),
         "browse" => send(Command::Rescan { all: false }),
+        "duplicates" => send(Command::Rescan { all: true }),
         "tobedeleted" => {
             if let Some(id) = held_id(ctx) {
                 send(Command::Restore { id });
@@ -660,6 +686,7 @@ pub fn bind_all(ctx: Ctx) {
     bind(ctx, "7", move || open_menu_page(ctx, 6));
     bind(ctx, "8", move || open_menu_page(ctx, 7));
     bind(ctx, "9", move || open_menu_page(ctx, 8));
+    bind(ctx, "0", move || open_menu_page(ctx, 9));
 }
 
 #[cfg(test)]
