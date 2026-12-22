@@ -43,7 +43,7 @@ fn id_shaped(s: &str) -> bool {
 }
 
 /// The bundle id a per-app file or folder name stands for, if any.
-fn id_of(name: &str) -> Option<String> {
+pub(super) fn id_of(name: &str) -> Option<String> {
     let mut n = strip_team_id(name);
     for suffix in [".plist", ".savedState", ".binarycookies"] {
         if let Some(s) = n.strip_suffix(suffix) {
@@ -59,7 +59,7 @@ fn id_of(name: &str) -> Option<String> {
 }
 
 /// The program a launchd plist starts, from `Program` or `ProgramArguments[0]`.
-fn plist_program(path: &Path) -> Option<PathBuf> {
+pub(super) fn plist_program(path: &Path) -> Option<PathBuf> {
     let v = plist::Value::from_file(path).ok()?;
     let d = v.as_dictionary()?;
     let prog = d
@@ -82,7 +82,7 @@ fn is_container_stub(dir: &Path) -> bool {
 /// program in a folder we may not read is still there, one on a volume that is
 /// not mounted is only away, and one inside an app bundle that is on disk or in
 /// the index belongs to an app that exists.
-fn program_gone(prog: &Path, index: &InstalledIndex) -> bool {
+pub(super) fn program_gone(prog: &Path, index: &InstalledIndex) -> bool {
     if let Ok(rest) = prog.strip_prefix("/Volumes")
         && let Some(volume) = rest.components().next()
         && fs::symlink_metadata(Path::new("/Volumes").join(volume)).is_err()
@@ -151,7 +151,7 @@ const LOOK_STEPS: usize = 12;
 pub const MIN_IDLE_DAYS: i64 = 30;
 
 /// Newest modification time (Unix seconds) among the top-level parts.
-fn newest_mtime(parts: &[AppPart]) -> i64 {
+pub(super) fn newest_mtime(parts: &[AppPart]) -> i64 {
     use std::os::unix::fs::MetadataExt;
     parts
         .iter()

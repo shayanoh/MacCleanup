@@ -25,3 +25,7 @@ How MacCleanup keeps you from deleting something you need.
 ## After-removal commands
 
 `lsregister -u`, `defaults import com.apple.dock -` (stdin: the Dock domain read just before, minus the tiles of removed bundles) and `killall Dock` run as the user, never elevated, are listed in the review before `y`, and run only for a bundle that no longer exists when they start. A failure is one line and never blocks the rest.
+
+## The rule catalog
+
+Homebrew's cask data and Kudu's cache rules are compiled into the program (never downloaded). They only *name* candidates. A path is used only if it is under `~/Library`, `~/.config`, `~/.cache`, `~/.local/share`, a home dot-folder of 5 characters or more, or one of eight `/Library` folders; has no `..`; has a `*` only in its last part after 5 literal characters; exists; and is not reached through a linked folder. `~/.ssh`, `~/.gnupg`, `~/.aws` and `~/.kube` are never taken. Protected paths, the review and soft delete apply as always.

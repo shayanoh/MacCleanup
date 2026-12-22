@@ -7,6 +7,8 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 ### Added
 
 - A catalog of cleanup data (Homebrew casks and Kudu cache rules) ships inside the program, with its licence notices in `THIRD_PARTY_NOTICES.md`.
+- Uninstall lists the files an app's Homebrew cask names (its `zap` paths and launch items), also for apps Homebrew installed, whose command stays `brew uninstall --cask` without `--zap`. They are never bulk-marked and the review needs `y`.
+- Leftovers lists the files of casks whose app is not installed.
 - Uninstall finds more of an app's files: crash and diagnostic reports (`~/Library/Logs/DiagnosticReports`, `/Library/Logs/DiagnosticReports`, `CrashReporter`), recent-documents lists, background-download and autosave folders, and the per-app folders of crash-reporting SDKs. Only exact ids and exact program names count.
 - Uninstall finds an app's plug-in bundles (preference panes, audio and Internet plug-ins, QuickLook, services, screen savers) by their own bundle id, never by file name.
 - Fixed: with "move, then empty now", a receipt file that moved without its pair is kept in To Be Deleted instead of being emptied; the half-moved check also covers moves that need no password; a receipt id with `+` is offered and can be marked.

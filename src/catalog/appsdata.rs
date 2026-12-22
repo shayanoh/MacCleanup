@@ -9,6 +9,7 @@ use super::apppolicy::is_apple_id;
 use super::apps::{AppBundle, build_index_with, running_executables};
 use super::command::CommandRunner;
 use super::leftovers::{LeftoversState, find_leftovers_with_receipts};
+use super::rules::{Roots, add_catalog_leftovers, add_catalog_parts, casks};
 use crate::bg::Work;
 
 /// One installed app and the places that belong to it.
@@ -171,7 +172,7 @@ pub fn discover_apps(
     // the walk pool, in parallel. The order of `listed` is kept.
     use rayon::prelude::*;
     work.begin("finding the folders of the apps", total);
-    let installed: Vec<AppGroup> = crate::bg::walk_pool().install(|| {
+    let mut installed: Vec<AppGroup> = crate::bg::walk_pool().install(|| {
         listed
             .into_par_iter()
             .map(|a| {
@@ -200,7 +201,27 @@ pub fn discover_apps(
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
-    let leftovers = find_leftovers_with_receipts(&index, home, lib, &running, now, work, &receipts);
+    let mut leftovers =
+        find_leftovers_with_receipts(&index, home, lib, &running, now, work, &receipts);
+    work.begin("matching Homebrew's cask data", 0);
+    let roots = Roots { home, lib };
+    add_catalog_parts(&mut installed, casks(), &index.apps, &receipts, &roots);
+    if let LeftoversState::Ready(found) = &mut leftovers {
+        let listed: Vec<PathBuf> = installed
+            .iter()
+            .flat_map(|g| g.parts.iter().map(|p| p.path.clone()))
+            .collect();
+        add_catalog_leftovers(
+            found,
+            casks(),
+            &index,
+            &listed,
+            &receipts,
+            &roots,
+            &running,
+            now,
+        );
+    }
     AppsInput {
         installed,
         leftovers,

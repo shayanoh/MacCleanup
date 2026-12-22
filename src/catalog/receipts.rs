@@ -223,7 +223,11 @@ fn at_id_boundary(name: &str, id: &str) -> bool {
 }
 
 impl Receipt {
-    fn belongs_to(&self, app_path: &Path, ids: &std::collections::BTreeSet<String>) -> bool {
+    pub(super) fn belongs_to(
+        &self,
+        app_path: &Path,
+        ids: &std::collections::BTreeSet<String>,
+    ) -> bool {
         ids.iter().any(|i| i.eq_ignore_ascii_case(&self.id))
             || self.app_bundles().iter().any(|b| b == app_path)
     }
