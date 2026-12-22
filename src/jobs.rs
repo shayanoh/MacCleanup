@@ -250,6 +250,13 @@ fn half_receipts(held: &[(String, PathBuf)]) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Takes the halves of receipts out of `held` and returns them.
+fn take_half_receipts(held: &mut Vec<(String, PathBuf)>) -> Vec<PathBuf> {
+    let halves = half_receipts(held);
+    held.retain(|(_, p)| !halves.contains(p));
+    halves
+}
+
 fn run_move(
     holding: &Holding,
     policy: &Policy,
@@ -404,17 +411,6 @@ fn run_move(
             done += 1;
             tally.progress(done, moved, Phase::Moving, &path);
         }
-        // A receipt is two files: when only one of them landed, `pkgutil`
-        // would find a broken receipt. Say so (the file is in To Be Deleted:
-        // restoring it puts the pair back together).
-        for path in half_receipts(&held) {
-            failures += 1;
-            let _ = tx.send(DeleteEvent::Failed {
-                path,
-                error: "only one of the receipt's two files moved: restore it from To Be Deleted"
-                    .to_string(),
-            });
-        }
         // The filesystem decides whether a MacPorts removal worked.
         for r in runs {
             if std::fs::symlink_metadata(&r.bundle).is_ok() {
@@ -431,6 +427,18 @@ fn run_move(
             done += 1;
             tally.progress(done, moved, Phase::Moving, &r.bundle);
         }
+    }
+
+    // A receipt is two files: when only one of them landed, `pkgutil` would
+    // find a broken receipt. Say so, and keep that file in To Be Deleted even
+    // when everything else is emptied (restoring it puts the pair back).
+    for path in take_half_receipts(&mut held) {
+        failures += 1;
+        let _ = tx.send(DeleteEvent::Failed {
+            path,
+            error: "only one of the receipt's two files moved: restore it from To Be Deleted"
+                .to_string(),
+        });
     }
 
     if mode == DeleteMode::SoftThenEmpty {
@@ -568,6 +576,23 @@ mod tests {
         );
         // Anything that is not a receipt file is never a "half".
         assert!(half_receipts(&[(id("1"), PathBuf::from("/Applications/X.app"))]).is_empty());
+    }
+
+    #[test]
+    fn a_lone_receipt_half_is_not_emptied_with_the_rest() {
+        let dir = std::path::Path::new(crate::catalog::apppolicy::RECEIPTS_DIR);
+        let lone = dir.join("dev.x.pkg.plist");
+        let other = PathBuf::from("/Applications/X.app");
+        let mut held = vec![
+            ("1".to_string(), lone.clone()),
+            ("2".to_string(), other.clone()),
+        ];
+        assert_eq!(take_half_receipts(&mut held), [lone]);
+        assert_eq!(
+            held,
+            [("2".to_string(), other)],
+            "only the half stays behind"
+        );
     }
 
     /// The owner's test 4: the folder the review listed was swapped for a

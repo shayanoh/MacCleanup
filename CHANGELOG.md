@@ -8,6 +8,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 - Uninstall finds more of an app's files: crash and diagnostic reports (`~/Library/Logs/DiagnosticReports`, `/Library/Logs/DiagnosticReports`, `CrashReporter`), recent-documents lists, background-download and autosave folders, and the per-app folders of crash-reporting SDKs. Only exact ids and exact program names count.
 - Uninstall finds an app's plug-in bundles (preference panes, audio and Internet plug-ins, QuickLook, services, screen savers) by their own bundle id, never by file name.
+- Fixed: with "move, then empty now", a receipt file that moved without its pair is kept in To Be Deleted instead of being emptied; the half-moved check also covers moves that need no password; a receipt id with `+` is offered and can be marked.
 - Added: an app's installer receipt (`<id>.plist` and `<id>.bom` in `/private/var/db/receipts`) can be removed with the app, as one pair through the password step and restorable from To Be Deleted; nothing else in that folder is offered.
 - Fixed: To Be Deleted can be moved through with the keyboard in the terminal (`j`/`k`, arrows, `g`/`G`, PageUp/PageDown); `r` restores the line the cursor is on, `D` deletes it for good.
 - Changed: finding the folders of the installed apps (Uninstall and Leftovers) runs on the walk pool, one app per task, instead of one app after another; the list keeps its order.

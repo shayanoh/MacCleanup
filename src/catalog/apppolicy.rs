@@ -81,7 +81,7 @@ pub fn receipt_file_id(path: &Path) -> Option<String> {
         && !id.starts_with('.')
         && id
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'));
     (plain && !is_apple_id(id)).then(|| id.to_string())
 }
 
