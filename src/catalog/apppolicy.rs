@@ -62,8 +62,36 @@ fn is_apple_name(name: &str) -> bool {
     APPLE_APP_NAMES.contains(&stem) || is_apple_id(name)
 }
 
+/// The installer receipts' folder.
+pub const RECEIPTS_DIR: &str = "/private/var/db/receipts";
+
+/// The package id of `<RECEIPTS_DIR>/<id>.plist` or `.bom`, when the path has
+/// exactly that shape and the id is a plain, non-Apple one. Nothing else in
+/// that folder (the folder itself, other file kinds, Apple's receipts) is ever
+/// a receipt file.
+pub fn receipt_file_id(path: &Path) -> Option<String> {
+    if path.parent()? != Path::new(RECEIPTS_DIR) {
+        return None;
+    }
+    let name = path.file_name()?.to_str()?;
+    let id = name
+        .strip_suffix(".plist")
+        .or_else(|| name.strip_suffix(".bom"))?;
+    let plain = !id.is_empty()
+        && !id.starts_with('.')
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'));
+    (plain && !is_apple_id(id)).then(|| id.to_string())
+}
+
 /// Is this path Apple's or the system's (by name, not by reading anything)?
 pub fn is_apple_path(path: &Path) -> bool {
+    // A third-party package's own receipt is the one thing under `/private`
+    // that may be offered (and only as the pair the receipts rules build).
+    if receipt_file_id(path).is_some() {
+        return false;
+    }
     let names: Vec<String> = path
         .components()
         .filter_map(|c| match c {
@@ -75,7 +103,13 @@ pub fn is_apple_path(path: &Path) -> bool {
         return true;
     };
     if SYSTEM_ROOTS.contains(&first.as_str()) {
-        return true;
+        // `/usr/local` is where installers put their own files: what is
+        // inside it is judged by the receipt rules, not called the system's.
+        let inside_usr_local =
+            first == "usr" && names.get(1).is_some_and(|n| n == "local") && names.len() > 2;
+        if !inside_usr_local {
+            return true;
+        }
     }
     if first == "Library" && names.get(1).is_some_and(|n| n.starts_with("Apple")) {
         return true;
@@ -115,8 +149,63 @@ pub fn app_location(path: &Path) -> Option<Safety> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_third_party_receipt_pair_shape_is_not_the_systems() {
+        let r = |n: &str| Path::new(RECEIPTS_DIR).join(n);
+        for ok in [
+            "dev.x.pkg.plist",
+            "dev.x.pkg.bom",
+            "com.vendor-co.App_1.bom",
+        ] {
+            assert!(receipt_file_id(&r(ok)).is_some(), "{ok}");
+            assert!(!is_apple_path(&r(ok)), "{ok}");
+        }
+        for bad in [
+            "com.apple.pkg.Foo.plist",
+            "dev.x.pkg.txt",
+            "dev.x.pkg",
+            ".plist",
+            ".hidden.plist",
+            "a b.plist",
+            "a;b.bom",
+        ] {
+            assert!(receipt_file_id(&r(bad)).is_none(), "{bad}");
+            assert!(is_apple_path(&r(bad)), "{bad}");
+        }
+        // The folder, a file deeper inside, and the neighbours stay the system's.
+        for p in [
+            RECEIPTS_DIR,
+            "/private/var/db/receipts/sub/dev.x.pkg.plist",
+            "/private/var/db/dev.x.pkg.plist",
+            "/private/var/db/receipts/../dev.x.pkg.plist",
+        ] {
+            assert!(is_apple_path(Path::new(p)), "{p}");
+        }
+    }
+
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn usr_local_is_not_system_but_the_rest_of_usr_is() {
+        assert!(!is_apple_path(Path::new("/usr/local/mysql-8.0")));
+        assert!(!is_apple_path(Path::new("/usr/local/bin/mytool")));
+        assert!(is_apple_path(Path::new("/usr/bin/ls")));
+        assert!(is_apple_path(Path::new("/usr/lib/x")));
+        assert!(
+            is_apple_path(Path::new("/usr/localx/y")),
+            "a lookalike folder"
+        );
+        assert!(is_apple_path(Path::new("/usr")));
+        assert!(
+            is_apple_path(Path::new("/usr/local")),
+            "the folder itself stays system"
+        );
+        assert!(
+            is_apple_path(Path::new("/usr/local/Safari.app")),
+            "Apple names still count"
+        );
+    }
 
     #[test]
     fn app_in_applications_is_caution() {

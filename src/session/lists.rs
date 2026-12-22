@@ -147,10 +147,11 @@ impl Session {
         let (tx, rx) = mpsc::channel();
         let runner = Arc::clone(&self.runner);
         let home = self.policy.home().to_path_buf();
-        let (roots, lib, managers) = (
+        let (roots, lib, managers, temp_roots) = (
             self.apps_roots.clone(),
             self.apps_lib.clone(),
             self.apps_managers.clone(),
+            self.temp_roots.clone(),
         );
         let work = Arc::clone(&self.apps_work);
         work.begin("starting", 0);
@@ -160,6 +161,7 @@ impl Session {
                 &lib,
                 &roots,
                 &managers,
+                &temp_roots,
                 runner.as_ref(),
                 &work,
             ));
@@ -197,9 +199,8 @@ impl Session {
         let Some(rx) = &self.temp_rx else { return };
         match rx.try_recv() {
             Ok(input) => {
-                self.policy
-                    .allow_temp(input.entries.iter().map(|e| e.path.clone()).collect());
                 self.temp_input = Some(Arc::new(input));
+                self.sync_temp_allowed();
                 self.temp_rx = None;
                 self.rebuild_targets();
             }
@@ -213,11 +214,15 @@ impl Session {
     pub(crate) fn temp_guard(&self) -> crate::jobs::InUse {
         use crate::catalog::openfiles::read_open_files;
         use crate::catalog::tempfiles::{CHECK_FAILED, in_use_text};
-        let listed: std::collections::HashSet<PathBuf> = self
+        let mut listed: std::collections::HashSet<PathBuf> = self
             .temp_input
             .iter()
             .flat_map(|t| t.entries.iter().map(|e| e.path.clone()))
             .collect();
+        // An app's own temp entries are asked again before moving too.
+        for g in self.apps_input.iter().flat_map(|a| a.installed.iter()) {
+            listed.extend(g.parts.iter().filter(|p| p.temp).map(|p| p.path.clone()));
+        }
         let runner = Arc::clone(&self.runner);
         Arc::new(move |paths| {
             let mine: Vec<PathBuf> = paths
@@ -248,12 +253,27 @@ impl Session {
                 self.policy
                     .allow_outside(outside_parts(&input, self.policy.home()));
                 self.apps_input = Some(Arc::new(input));
+                self.sync_temp_allowed();
                 self.apps_rx = None;
                 self.rebuild_targets();
             }
             Err(mpsc::TryRecvError::Empty) => {}
             Err(mpsc::TryRecvError::Disconnected) => self.apps_rx = None,
         }
+    }
+
+    /// The temporary entries the policy offers: the Temporary files list's
+    /// and the ones an app's group lists. Never escalated either way.
+    fn sync_temp_allowed(&self) {
+        let mut v: Vec<PathBuf> = self
+            .temp_input
+            .iter()
+            .flat_map(|t| t.entries.iter().map(|e| e.path.clone()))
+            .collect();
+        for g in self.apps_input.iter().flat_map(|a| a.installed.iter()) {
+            v.extend(g.parts.iter().filter(|p| p.temp).map(|p| p.path.clone()));
+        }
+        self.policy.allow_temp(v);
     }
 
     /// Is the look for installed apps still running?
@@ -355,7 +375,7 @@ fn outside_parts(input: &AppsInput, _home: &Path) -> Vec<PathBuf> {
         .installed
         .iter()
         .filter(|g| !is_apple_id(&g.app.id))
-        .flat_map(|g| g.parts.iter().map(|p| p.path.clone()))
+        .flat_map(|g| g.parts.iter().filter(|p| !p.temp).map(|p| p.path.clone()))
         .collect();
     if let LeftoversState::Ready(found) = &input.leftovers {
         out.extend(
@@ -603,6 +623,376 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         panic!("the temporary folders never reached the list");
+    }
+
+    fn write_app(apps: &Path, name: &str, id: &str) {
+        let contents = apps.join(format!("{name}.app/Contents"));
+        std::fs::create_dir_all(contents.join("MacOS")).unwrap();
+        std::fs::write(
+            contents.join("Info.plist"),
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>{id}</string><key>CFBundleName</key><string>{name}</string><key>CFBundleExecutable</key><string>{name}</string></dict></plist>"#
+            ),
+        )
+        .unwrap();
+    }
+
+    fn wait_apps(s: &mut Session) {
+        for _ in 0..4000 {
+            s.poll();
+            if !s.apps_looking() && !s.targets_building() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the app list never settled");
+    }
+
+    fn app_titles(s: &Session) -> Vec<String> {
+        s.targets
+            .groups
+            .iter()
+            .filter(|g| g.section == SectionKind::Apps)
+            .map(|g| g.title.clone())
+            .collect()
+    }
+
+    #[test]
+    fn showing_the_page_does_not_re_read_but_r_does() {
+        let (dir, _home, mut s) = session(&["a.txt"]);
+        let base = dir.path().canonicalize().unwrap();
+        let apps = base.join("Applications");
+        write_app(&apps, "Toy", "com.example.toy");
+        s.runner = Arc::new(FakeRunner::new(&[]));
+        s.set_app_roots(vec![apps.clone()], base.join("lib"));
+        s.show(Screen::Uninstall);
+        wait_apps(&mut s);
+        assert_eq!(app_titles(&s), ["Toy"]);
+        // A new app appears; showing the page again must not read it.
+        write_app(&apps, "Other", "com.example.other");
+        s.show(Screen::Explorer);
+        s.show(Screen::Uninstall);
+        wait_apps(&mut s);
+        assert_eq!(app_titles(&s), ["Toy"], "pages are read once");
+        // `r` asks again, and the page says it is reading while it runs.
+        assert!(s.rescan_everything().is_some());
+        assert!(s.apps_looking(), "reading apps shows at once");
+        while !s.scanner.is_idle() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        wait_apps(&mut s);
+        let mut t = app_titles(&s);
+        t.sort();
+        assert_eq!(t, ["Other", "Toy"]);
+    }
+
+    fn group_of(app: PathBuf, others: &[PathBuf]) -> crate::catalog::appsdata::AppGroup {
+        use crate::catalog::appfiles::{AppPart, Tier};
+        let part = |path: PathBuf| AppPart {
+            path,
+            label: "x".into(),
+            shared_vendor: false,
+            outside_home: false,
+            temp: false,
+            locked: None,
+            tier: Tier::Certain,
+            warn: None,
+        };
+        let mut parts = vec![part(app.clone())];
+        parts.extend(others.iter().cloned().map(part));
+        crate::catalog::appsdata::AppGroup {
+            app: crate::catalog::apps::AppBundle {
+                path: app,
+                id: "com.foo.bar".into(),
+                name: "Foo".into(),
+                version: String::new(),
+                executable: PathBuf::new(),
+                owner: "u".into(),
+                last_used: 0,
+            },
+            parts,
+            managed: None,
+        }
+    }
+
+    #[test]
+    fn finish_line_counts_things_still_on_disk() {
+        let (_dir, home, mut s) = session(&["a.txt"]);
+        let (cache, prefs) = (home.join("Library/Caches/com.foo.bar"), home.join("prefs"));
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::create_dir_all(&prefs).unwrap();
+        let app = home.join("Applications/Foo.app");
+        s.apps_input = Some(std::sync::Arc::new(crate::catalog::appsdata::AppsInput {
+            installed: vec![group_of(app.clone(), &[cache, prefs.clone()])],
+            leftovers: crate::catalog::leftovers::LeftoversState::Ready(Vec::new()),
+            running: Vec::new(),
+        }));
+        // The bundle is gone, the prefs folder moved too, the cache stays.
+        std::fs::remove_dir_all(&prefs).unwrap();
+        s.insert_mark(app, Usage::default());
+        s.moves_done(Usage::default(), Usage::default());
+        assert_eq!(
+            s.config_hints,
+            ["1 thing of Foo still on disk (see Leftovers after R)"]
+        );
+    }
+
+    #[test]
+    fn a_removed_helper_tool_says_a_restart_is_needed_but_a_daemon_plist_does_not() {
+        let (_dir, home, mut s) = session(&["a.txt"]);
+        s.insert_mark(
+            home.join("Library/PrivilegedHelperTools/x"),
+            Usage::default(),
+        );
+        s.insert_mark(home.join("Library/LaunchDaemons/x.plist"), Usage::default());
+        s.moves_done(Usage::default(), Usage::default());
+        assert_eq!(s.config_hints.len(), 1, "{:?}", s.config_hints);
+        assert!(s.config_hints[0].starts_with("Restart the Mac"));
+        assert!(s.config_hints[0].contains("helper tool"));
+    }
+
+    #[test]
+    fn no_line_when_nothing_left() {
+        let (_dir, home, mut s) = session(&["a.txt"]);
+        let app = home.join("Applications/Foo.app");
+        s.apps_input = Some(std::sync::Arc::new(crate::catalog::appsdata::AppsInput {
+            installed: vec![group_of(app.clone(), &[])],
+            leftovers: crate::catalog::leftovers::LeftoversState::Ready(Vec::new()),
+            running: Vec::new(),
+        }));
+        s.insert_mark(app, Usage::default());
+        s.moves_done(Usage::default(), Usage::default());
+        assert!(s.config_hints.is_empty());
+    }
+
+    #[test]
+    fn a_config_file_that_mentions_a_moved_path_is_named_in_the_finish_step() {
+        let (_dir, home, mut s) = session(&["a.txt"]);
+        std::fs::write(
+            home.join(".zshrc"),
+            "export PATH=\"$HOME/tools/foo/bin:$PATH\"\n",
+        )
+        .unwrap();
+        // A marked folder that is gone by the time the move job reports.
+        s.insert_mark(home.join("tools/foo"), Usage::default());
+        s.insert_mark(home.join("tools/other"), Usage::default());
+        s.moves_done(Usage::default(), Usage::default());
+        let want = format!(
+            "~/.zshrc still mentions {}",
+            home.join("tools/foo").display()
+        );
+        assert_eq!(s.config_hints.len(), 1);
+        assert_eq!(s.config_hints[0], want);
+        // The finish dialog takes the lines and clears them.
+        s.after_delete(
+            crate::jobs::DeleteMode::SoftThenEmpty,
+            Usage::default(),
+            Usage::default(),
+            0,
+            0,
+        );
+        let Some(Dialog::Finish(f)) = &s.dialog else {
+            panic!("no finish dialog");
+        };
+        assert_eq!(f.hints.len(), 1);
+        assert_eq!(f.hints[0], want);
+        assert!(s.config_hints.is_empty());
+    }
+
+    #[test]
+    fn bulk_mark_takes_certain_only_and_likely_marks_one_by_one() {
+        use crate::catalog::appfiles::Tier;
+        let (dir, home, mut s) = session(&[
+            "Library/Application Support/Google/Chrome/Default/Login Data",
+            "Library/Caches/com.google.Chrome/c.bin",
+        ]);
+        let base = dir.path().canonicalize().unwrap();
+        let apps = base.join("Applications");
+        write_app(&apps, "Google Chrome", "com.google.Chrome");
+        s.runner = Arc::new(FakeRunner::new(&[]));
+        s.set_app_roots(vec![apps], base.join("lib"));
+        s.show(Screen::Uninstall);
+        wait_apps(&mut s);
+        let g = s
+            .targets
+            .groups
+            .iter()
+            .find(|g| g.section == SectionKind::Apps)
+            .unwrap();
+        let tier_of = |p: &Path| g.rows.iter().find(|r| r.row.path == p).map(|r| r.tier);
+        let profile = home.join("Library/Application Support/Google/Chrome");
+        let cache = home.join("Library/Caches/com.google.Chrome");
+        assert_eq!(tier_of(&profile), Some(Tier::Likely));
+        assert_eq!(tier_of(&cache), Some(Tier::Certain));
+        // The group's own mark takes the Certain rows and leaves the Likely one.
+        let group = crate::targets::LineKey::Group(g.key());
+        let row = |p: &Path| crate::targets::LineKey::Row {
+            group: g.key(),
+            path: p.to_path_buf(),
+            command: None,
+        };
+        let (profile_key, cache_key) = (row(&profile), row(&cache));
+        s.toggle_target(&group, Page::Uninstall);
+        assert!(
+            s.marks.contains_key(&cache),
+            "a Certain row is marked in bulk"
+        );
+        assert!(!s.marks.contains_key(&profile), "a Likely row is not");
+        // One by one it can be marked and unmarked.
+        s.toggle_target(&profile_key, Page::Uninstall);
+        assert!(s.marks.contains_key(&profile));
+        s.toggle_target(&profile_key, Page::Uninstall);
+        assert!(!s.marks.contains_key(&profile));
+        let _ = cache_key;
+    }
+
+    #[test]
+    fn a_profile_folder_is_skipped_by_bulk_marks_and_its_review_needs_y() {
+        use crate::session::types::Consent;
+        let (dir, home, mut s) =
+            session(&["Library/Application Support/Google/Chrome/Default/Login Data"]);
+        let base = dir.path().canonicalize().unwrap();
+        let apps = base.join("Applications");
+        write_app(&apps, "Google Chrome", "com.google.Chrome");
+        s.runner = Arc::new(FakeRunner::new(&[]));
+        s.set_app_roots(vec![apps], base.join("lib"));
+        s.show(Screen::Uninstall);
+        wait_apps(&mut s);
+        let g = s
+            .targets
+            .groups
+            .iter()
+            .find(|g| g.section == SectionKind::Apps)
+            .unwrap();
+        let profile = home.join("Library/Application Support/Google/Chrome");
+        let row = g
+            .rows
+            .iter()
+            .find(|r| r.row.path == profile)
+            .expect("profile row");
+        assert!(row.kept, "bulk marks skip it");
+        assert!(row.note.as_deref().unwrap().contains("logins"));
+        // Marked by hand it can be reviewed, but Enter never confirms.
+        let key = crate::targets::LineKey::Row {
+            group: g.key(),
+            path: profile.clone(),
+            command: None,
+        };
+        s.toggle_target(&key, Page::Uninstall);
+        assert!(s.marks.contains_key(&profile));
+        s.open_review();
+        let Some(Dialog::Review(r)) = &s.dialog else {
+            panic!("no review");
+        };
+        assert!(r.items.iter().any(|i| i.warn.is_some()));
+        assert!(r.needs_y());
+        assert!(
+            !s.confirm(s.dialog_id, Consent::DefaultKey),
+            "Enter never confirms"
+        );
+        assert!(s.dialog.is_some());
+    }
+
+    #[test]
+    fn r_on_another_page_leaves_the_apps_unread_until_shown() {
+        let (dir, _home, mut s) = session(&["a.txt"]);
+        let base = dir.path().canonicalize().unwrap();
+        s.set_app_roots(vec![base.join("Applications")], base.join("lib"));
+        s.runner = Arc::new(FakeRunner::new(&[]));
+        s.show(Screen::Explorer);
+        assert!(s.rescan_everything().is_some());
+        assert!(!s.apps_looking(), "nothing is read for a page nobody shows");
+        s.show(Screen::Uninstall);
+        assert!(s.apps_looking());
+    }
+
+    #[test]
+    fn an_apps_temp_entries_are_listed_locked_when_open_and_never_escalated() {
+        use crate::catalog::tempfiles::{TempKind, TempRoot};
+        let (dir, _home, mut s) = session(&["a.txt"]);
+        let base = dir.path().canonicalize().unwrap();
+        let apps = base.join("Applications");
+        let contents = apps.join("Toy.app/Contents");
+        std::fs::create_dir_all(contents.join("MacOS")).unwrap();
+        std::fs::write(
+            contents.join("Info.plist"),
+            concat!(
+                r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>"#,
+                "<key>CFBundleIdentifier</key><string>com.example.toy</string>",
+                "<key>CFBundleName</key><string>Toy</string>",
+                "<key>CFBundleExecutable</key><string>Toy</string></dict></plist>",
+            ),
+        )
+        .unwrap();
+        let root = base.join("outside");
+        crate::testutil::write(&root.join("com.example.toy/f"), 2_000_000);
+        crate::testutil::write(&root.join("com.example.toy.busy/f"), 2_000_000);
+        crate::testutil::write(&root.join("com.example.toyx/f"), 2_000_000);
+        let lsof = format!(
+            "p7\ncToy\nn{}\n",
+            root.join("com.example.toy.busy/f").display()
+        );
+        s.runner = Arc::new(FakeRunner::new(&[]).answering(&[("lsof", &lsof)]));
+        s.set_temp_roots(vec![TempRoot {
+            path: root.clone(),
+            kind: TempKind::Temp,
+            label: "outside".into(),
+        }]);
+        s.set_app_roots(vec![apps], base.join("lib"));
+        s.show(Screen::Uninstall);
+        for _ in 0..4000 {
+            s.poll();
+            if !s.apps_looking()
+                && !s.targets_building()
+                && s.targets
+                    .groups
+                    .iter()
+                    .any(|g| g.section == SectionKind::Apps)
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let g = s
+            .targets
+            .groups
+            .iter()
+            .find(|g| g.section == SectionKind::Apps)
+            .unwrap();
+        let row = |name: &str| g.rows.iter().find(|r| r.row.path == root.join(name));
+        let free = row("com.example.toy").expect("the entry named by the id");
+        let busy = row("com.example.toy.busy").expect("id.something");
+        assert!(row("com.example.toyx").is_none(), "no dot, no match");
+        assert!(free.locked.is_none() && free.kept, "never bulk-marked");
+        assert!(busy.locked.as_deref().is_some_and(|l| l.contains("Toy")));
+        for r in [free, busy] {
+            assert!(
+                s.policy.is_temp_entry(&r.row.path),
+                "never reaches the elevator"
+            );
+            assert_ne!(
+                s.policy.classify(&r.row.path),
+                crate::safety::Safety::Protected
+            );
+        }
+        let key = |p: PathBuf| crate::targets::LineKey::Row {
+            group: g.key(),
+            path: p,
+            command: None,
+        };
+        // The delete job asks again, though the Caches page was never shown.
+        assert!(s.temp_input.is_none());
+        let guard = s.temp_guard();
+        let busy_now = guard(&[root.join("com.example.toy.busy")]);
+        assert_eq!(busy_now.len(), 1, "an app's temp entry is guarded too");
+        let (kf, kb) = (
+            key(root.join("com.example.toy")),
+            key(root.join("com.example.toy.busy")),
+        );
+        s.toggle_target(&kb, Page::Uninstall);
+        assert!(s.marks.is_empty(), "the busy entry refuses");
+        s.toggle_target(&kf, Page::Uninstall);
+        assert!(s.marks.contains_key(&root.join("com.example.toy")));
     }
 
     #[test]

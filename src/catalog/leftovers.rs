@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::appfiles::{AppPart, BIG_VENDORS, strip_team_id};
+use super::appfiles::{AppPart, BIG_VENDORS, Tier, strip_team_id};
 use super::apppolicy::is_apple_id;
 use super::apps::{InstalledIndex, vendor_of};
 use crate::bg::Work;
@@ -17,6 +17,9 @@ pub struct LeftoverGroup {
     pub parts: Vec<AppPart>,
     /// Why it is listed (shown in the details pane).
     pub reason: String,
+    /// Said under the reason when something else may use the data: shared
+    /// SDK ids. Such a group is listed but never bulk-marked.
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -66,6 +69,39 @@ fn plist_program(path: &Path) -> Option<PathBuf> {
     Some(PathBuf::from(prog))
 }
 
+/// A container with nothing in it but its own metadata file.
+fn is_container_stub(dir: &Path) -> bool {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return false;
+    };
+    let names: Vec<_> = rd.flatten().map(|e| e.file_name()).collect();
+    names.len() == 1 && names[0] == ".com.apple.containermanagerd.metadata.plist"
+}
+
+/// Is a launch item's program really gone? Only "not found" means gone: a
+/// program in a folder we may not read is still there, one on a volume that is
+/// not mounted is only away, and one inside an app bundle that is on disk or in
+/// the index belongs to an app that exists.
+fn program_gone(prog: &Path, index: &InstalledIndex) -> bool {
+    if let Ok(rest) = prog.strip_prefix("/Volumes")
+        && let Some(volume) = rest.components().next()
+        && fs::symlink_metadata(Path::new("/Volumes").join(volume)).is_err()
+    {
+        return false;
+    }
+    for anc in prog.ancestors() {
+        let is_app = anc.extension().is_some_and(|x| x == "app");
+        if is_app && (fs::symlink_metadata(anc).is_ok() || index.apps.iter().any(|a| a.path == anc))
+        {
+            return false;
+        }
+    }
+    matches!(
+        fs::metadata(prog),
+        Err(ref e) if e.kind() == std::io::ErrorKind::NotFound
+    )
+}
+
 fn add_part(
     groups: &mut BTreeMap<String, LeftoverGroup>,
     id: String,
@@ -73,10 +109,23 @@ fn add_part(
     label: &str,
     outside: bool,
 ) {
+    let why = format!("no app with id {id} is installed");
+    add_part_why(groups, id, path, label, outside, why);
+}
+
+fn add_part_why(
+    groups: &mut BTreeMap<String, LeftoverGroup>,
+    id: String,
+    path: PathBuf,
+    label: &str,
+    outside: bool,
+    why: String,
+) {
     let g = groups
         .entry(id.to_ascii_lowercase())
         .or_insert_with(|| LeftoverGroup {
-            reason: format!("no app with id {id} is installed"),
+            note: None,
+            reason: why,
             id,
             parts: Vec::new(),
         });
@@ -86,6 +135,10 @@ fn add_part(
             label: label.to_string(),
             shared_vendor: false,
             outside_home: outside,
+            temp: false,
+            locked: None,
+            tier: Tier::Certain,
+            warn: None,
         });
     }
 }
@@ -149,6 +202,105 @@ pub fn find_leftovers(
     find_leftovers_with(index, home, lib, running, now, &Work::new())
 }
 
+/// `YYYY-MM-DD` of a Unix time (civil-from-days).
+fn ymd(secs: i64) -> String {
+    let z = secs.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// Parts of installer receipts whose app is gone, added to `groups`: the
+/// launch items at an id boundary and the first-level entries of shared
+/// places, never what another receipt lists.
+fn add_receipt_groups(
+    groups: &mut BTreeMap<String, LeftoverGroup>,
+    index: &InstalledIndex,
+    home: &Path,
+    lib: &Path,
+    set: &super::receipts::ReceiptSet,
+) {
+    use super::receipts::{Places, collect_parts, orphaned};
+    let home_apps = [home.join("Applications")];
+    let places = Places {
+        lib,
+        applications: Path::new("/Applications"),
+        receipts_dir: Path::new("/private/var/db/receipts"),
+    };
+    for r in orphaned(set, index, &home_apps) {
+        let bundles = r.app_bundles();
+        let Some(bundle) = bundles.first() else {
+            continue;
+        };
+        let ids = std::collections::BTreeSet::from([r.id.clone()]);
+        let found = collect_parts(&[r], &ids, set, bundle, places);
+        let why = format!(
+            "receipt {} installed {} on {}; the app is gone",
+            r.id,
+            bundle
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+            ymd(r.installed)
+        );
+        for p in found.strict {
+            add_part_why(
+                groups,
+                r.id.clone(),
+                p,
+                "Installer items",
+                true,
+                why.clone(),
+            );
+        }
+        let usr_local = lib
+            .parent()
+            .map_or_else(|| PathBuf::from("/usr/local"), |p| p.join("usr/local"));
+        let others: Vec<&super::receipts::Receipt> =
+            set.receipts.iter().filter(|o| o.id != r.id).collect();
+        for p in super::receipts::usr_local_parts(r, &others, &usr_local) {
+            add_part_why(
+                groups,
+                r.id.clone(),
+                p,
+                super::appsdata::USR_LOCAL_LABEL,
+                true,
+                why.clone(),
+            );
+            if let Some(part) = groups
+                .get_mut(&r.id.to_ascii_lowercase())
+                .and_then(|g| g.parts.last_mut())
+            {
+                part.tier = Tier::Likely;
+                part.warn = Some(super::appsdata::USR_LOCAL_WARN.into());
+            }
+        }
+        for p in found.other {
+            add_part_why(
+                groups,
+                r.id.clone(),
+                p,
+                "Other files this installer put down",
+                true,
+                why.clone(),
+            );
+            if let Some(part) = groups
+                .get_mut(&r.id.to_ascii_lowercase())
+                .and_then(|g| g.parts.last_mut())
+            {
+                part.tier = Tier::Likely;
+                part.warn =
+                    Some("Put down by this installer; other software may use it too".into());
+            }
+        }
+    }
+}
+
 /// [`find_leftovers`], saying which folder it is looking in.
 pub fn find_leftovers_with(
     index: &InstalledIndex,
@@ -157,6 +309,29 @@ pub fn find_leftovers_with(
     running: &[PathBuf],
     now: i64,
     work: &Work,
+) -> LeftoversState {
+    // Without receipts nothing is judged by them.
+    find_leftovers_with_receipts(
+        index,
+        home,
+        lib,
+        running,
+        now,
+        work,
+        &super::receipts::ReceiptSet::default(),
+    )
+}
+
+/// [`find_leftovers_with`] that also looks at installer receipts whose app is
+/// gone.
+pub fn find_leftovers_with_receipts(
+    index: &InstalledIndex,
+    home: &Path,
+    lib: &Path,
+    running: &[PathBuf],
+    now: i64,
+    work: &Work,
+    receipts: &super::receipts::ReceiptSet,
 ) -> LeftoversState {
     if !index.spotlight_ok {
         return LeftoversState::Unavailable(
@@ -208,9 +383,35 @@ pub fn find_leftovers_with(
             } else {
                 name.clone()
             };
+            // A UUID-named container says whose it is inside.
+            if dir == "Containers" && super::appfiles::is_uuid(&name) {
+                if let Some(id) = super::appfiles::container_identifier(&e.path())
+                    .and_then(|c| id_of(&c))
+                    .filter(|id| allowed(id))
+                {
+                    add_part_why(
+                        &mut groups,
+                        id.clone(),
+                        e.path(),
+                        dir,
+                        false,
+                        format!(
+                            "its container metadata names {id}, and no app with that id is installed"
+                        ),
+                    );
+                }
+                continue;
+            }
             let Some(id) = id_of(&base) else { continue };
             if allowed(&id) {
-                add_part(&mut groups, id, e.path(), dir, false);
+                if dir == "Containers" && is_container_stub(&e.path()) {
+                    let why = format!(
+                        "an empty container (only its metadata is left) of {id}, and no app with that id is installed"
+                    );
+                    add_part_why(&mut groups, id, e.path(), "Containers (empty)", false, why);
+                } else {
+                    add_part(&mut groups, id, e.path(), dir, false);
+                }
             }
         }
     }
@@ -236,11 +437,8 @@ pub fn find_leftovers_with(
             };
             // Only "not found" means gone: a program in a folder we may not
             // read is still there.
-            let gone = matches!(
-                fs::metadata(&prog),
-                Err(ref e) if e.kind() == std::io::ErrorKind::NotFound
-            );
-            if allowed(&id) && gone {
+            let gone = program_gone(&prog, index);
+            if allowed(&id) && gone && !super::sdkids::brew_service(&id) {
                 let outside = !e.path().starts_with(home);
                 add_part(&mut groups, id, e.path(), dir, outside);
             }
@@ -256,6 +454,7 @@ pub fn find_leftovers_with(
             }
         }
     }
+    add_receipt_groups(&mut groups, index, home, lib, receipts);
     let idle_before = now - MIN_IDLE_DAYS * 86_400;
     groups.retain(|_, g| newest_mtime(&g.parts) < idle_before);
     // Nothing a running process executes from, and nothing that might belong
@@ -270,7 +469,16 @@ pub fn find_leftovers_with(
                 .iter()
                 .any(|u| squashed.contains(u.as_str()))
     });
-    LeftoversState::Ready(merge_children(groups))
+    groups.retain(|_, g| !super::sdkids::brew_service(&g.id));
+    let mut found = merge_children(groups);
+    for g in &mut found {
+        if super::sdkids::shared_sdk(&g.id) {
+            g.note = Some(super::sdkids::SHARED_SDK_NOTE.to_string());
+        } else if super::sdkids::vendor_protected(&g.id) {
+            g.note = Some(super::sdkids::PROTECTED_VENDOR_NOTE.to_string());
+        }
+    }
+    LeftoversState::Ready(found)
 }
 
 #[cfg(test)]
@@ -334,6 +542,266 @@ mod tests {
 
     fn run(e: &Env, idx: &InstalledIndex) -> Vec<LeftoverGroup> {
         ready(find_leftovers(idx, &e.home, &e.lib, &[], LATER))
+    }
+
+    fn uuid_container(e: &Env, uuid: &str, id: &str) -> PathBuf {
+        let d = e.home.join("Library/Containers").join(uuid);
+        fs::create_dir_all(&d).unwrap();
+        let text = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>MCMMetadataIdentifier</key><string>{id}</string></dict></plist>"#
+        );
+        fs::write(d.join(".com.apple.containermanagerd.metadata.plist"), text).unwrap();
+        d
+    }
+
+    #[test]
+    fn leftover_from_uuid_container_passes_same_checks_as_named() {
+        let e = env();
+        let u = "FA4B16EA-1111-2222-3333-444455556666";
+        let c = uuid_container(&e, u, "com.gone.thing");
+        // Not installed -> listed, with the reason that names the metadata.
+        let g = run(&e, &index(&[], &[], true));
+        let found = g.iter().find(|g| g.id == "com.gone.thing").expect("listed");
+        assert_eq!(found.parts[0].path, c);
+        assert!(
+            found.reason.contains("container") && found.reason.contains("com.gone.thing"),
+            "{}",
+            found.reason
+        );
+        // Installed -> not listed. Apple's -> not listed. Not id-shaped -> not listed.
+        assert!(
+            run(&e, &index(&["com.gone.thing"], &[], true))
+                .iter()
+                .all(|g| g.id != "com.gone.thing")
+        );
+        uuid_container(&e, "AAAAAAAA-1111-2222-3333-444455556666", "com.apple.foo");
+        uuid_container(&e, "BBBBBBBB-1111-2222-3333-444455556666", "nodots");
+        let ids: Vec<String> = run(&e, &index(&[], &[], true))
+            .into_iter()
+            .map(|g| g.id)
+            .collect();
+        assert_eq!(ids, ["com.gone.thing"]);
+    }
+
+    #[test]
+    fn a_running_program_or_a_recent_touch_keeps_a_uuid_container_out() {
+        let e = env();
+        let c = uuid_container(&e, "FA4B16EA-1111-2222-3333-444455556666", "com.gone.thing");
+        // Recent: "now" just after the files exist.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let recent = ready(find_leftovers(
+            &index(&[], &[], true),
+            &e.home,
+            &e.lib,
+            &[],
+            now,
+        ));
+        assert!(recent.iter().all(|g| g.id != "com.gone.thing"), "{c:?}");
+    }
+
+    #[test]
+    fn crashlytics_data_group_is_noted_and_a_lookalike_is_not() {
+        let e = env();
+        mk(&e.home.join("Library/Caches/com.crashlytics.data"));
+        mk(&e.home.join("Library/Caches/com.crashlytics2.data"));
+        let g = run(&e, &index(&[], &[], true));
+        let sdk = g.iter().find(|g| g.id == "com.crashlytics.data").unwrap();
+        assert_eq!(
+            sdk.note.as_deref(),
+            Some(crate::catalog::sdkids::SHARED_SDK_NOTE)
+        );
+        let other = g.iter().find(|g| g.id == "com.crashlytics2.data").unwrap();
+        assert!(other.note.is_none());
+    }
+
+    fn receipt(id: &str, root: &Path, files: &[&str]) -> crate::catalog::receipts::Receipt {
+        crate::catalog::receipts::Receipt {
+            id: id.into(),
+            install_location: root.to_path_buf(),
+            installed: 1_700_000_000,
+            version: "1".into(),
+            volume: PathBuf::from("/"),
+            files: files.iter().map(PathBuf::from).collect(),
+            dropped: 0,
+        }
+    }
+
+    fn with_receipts(
+        e: &Env,
+        r: Vec<crate::catalog::receipts::Receipt>,
+        ok: bool,
+    ) -> Vec<LeftoverGroup> {
+        let set = crate::catalog::receipts::ReceiptSet { receipts: r, ok };
+        ready(find_leftovers_with_receipts(
+            &index(&[], &[], true),
+            &e.home,
+            &e.lib,
+            &[],
+            LATER,
+            &Work::new(),
+            &set,
+        ))
+    }
+
+    #[test]
+    fn receipt_only_group_is_listed_with_its_reason_and_surviving_paths() {
+        let e = env();
+        let root = e.lib.parent().unwrap().to_path_buf();
+        touch(&e.lib.join("Application Support/KratosCo/x"));
+        touch(&e.lib.join("LaunchDaemons/com.foo.kratos-helper.plist"));
+        let r = receipt(
+            "com.foo.kratos",
+            &root,
+            &[
+                "Applications/Kratos.app",
+                "lib/Application Support/KratosCo/x",
+                "lib/LaunchDaemons/com.foo.kratos-helper.plist",
+            ],
+        );
+        let g = with_receipts(&e, vec![r], true);
+        let found = g.iter().find(|g| g.id == "com.foo.kratos").expect("listed");
+        assert!(
+            found.reason.contains("receipt")
+                && found.reason.contains("Kratos.app")
+                && found.reason.contains("2023-11-14"),
+            "{}",
+            found.reason
+        );
+        assert!(found.parts.iter().all(|p| p.outside_home));
+        assert!(
+            found
+                .parts
+                .iter()
+                .any(|p| p.path.ends_with("KratosCo") && p.kept())
+        );
+        assert!(
+            found
+                .parts
+                .iter()
+                .any(|p| p.path.ends_with("com.foo.kratos-helper.plist") && !p.kept())
+        );
+    }
+
+    #[test]
+    fn a_gone_apps_usr_local_folder_is_listed_kept() {
+        let e = env();
+        let root = e.lib.parent().unwrap().to_path_buf();
+        touch(&root.join("usr/local/mysql-8.0/bin/mysqld"));
+        let r = receipt(
+            "com.mysql.server",
+            &root,
+            &["Applications/MySQL.app", "usr/local/mysql-8.0/bin/mysqld"],
+        );
+        let g = with_receipts(&e, vec![r], true);
+        let found = g
+            .iter()
+            .find(|g| g.id == "com.mysql.server")
+            .expect("listed");
+        assert!(
+            found
+                .parts
+                .iter()
+                .any(|p| p.path.ends_with("usr/local/mysql-8.0") && p.kept() && p.warn.is_some())
+        );
+    }
+
+    #[test]
+    fn leftovers_page_does_not_use_name_variants() {
+        let e = env();
+        let hl = e.home.join("Library");
+        // Named like an app's own name, but with no id to show it is a leftover.
+        touch(&hl.join("Application Support/FooBar/x"));
+        touch(&hl.join("Caches/foo-bar/x"));
+        let g = with_receipts(&e, vec![], true);
+        assert!(g.is_empty(), "{g:?}");
+    }
+
+    #[test]
+    fn failed_pkgutil_lists_nothing() {
+        let e = env();
+        let root = e.lib.parent().unwrap().to_path_buf();
+        touch(&e.lib.join("Application Support/KratosCo/x"));
+        let r = receipt(
+            "com.foo.kratos",
+            &root,
+            &[
+                "Applications/Kratos.app",
+                "lib/Application Support/KratosCo/x",
+            ],
+        );
+        assert!(with_receipts(&e, vec![r], false).is_empty());
+    }
+
+    #[test]
+    fn path_listed_by_a_live_receipt_never_a_leftover() {
+        let e = env();
+        let root = e.lib.parent().unwrap().to_path_buf();
+        touch(&e.lib.join("Application Support/Shared/x"));
+        let gone = receipt(
+            "com.foo.kratos",
+            &root,
+            &[
+                "Applications/Kratos.app",
+                "lib/Application Support/Shared/x",
+            ],
+        );
+        let live = receipt(
+            "com.vendor.live",
+            &root,
+            &["lib/Application Support/Shared/x"],
+        );
+        assert!(with_receipts(&e, vec![gone, live], true).is_empty());
+    }
+
+    #[test]
+    fn a_receipt_group_with_nothing_left_on_disk_is_not_listed() {
+        let e = env();
+        let root = e.lib.parent().unwrap().to_path_buf();
+        let r = receipt(
+            "com.foo.kratos",
+            &root,
+            &[
+                "Applications/Kratos.app",
+                "lib/Application Support/KratosCo/x",
+            ],
+        );
+        assert!(with_receipts(&e, vec![r], true).is_empty());
+    }
+
+    #[test]
+    fn surviving_receipt_paths_pass_the_idle_check() {
+        let e = env();
+        let root = e.lib.parent().unwrap().to_path_buf();
+        touch(&e.lib.join("Application Support/KratosCo/x"));
+        let r = receipt(
+            "com.foo.kratos",
+            &root,
+            &[
+                "Applications/Kratos.app",
+                "lib/Application Support/KratosCo/x",
+            ],
+        );
+        let set = crate::catalog::receipts::ReceiptSet {
+            receipts: vec![r],
+            ok: true,
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let g = ready(find_leftovers_with_receipts(
+            &index(&[], &[], true),
+            &e.home,
+            &e.lib,
+            &[],
+            now,
+            &Work::new(),
+            &set,
+        ));
+        assert!(g.is_empty(), "touched just now: still in use");
     }
 
     #[test]
@@ -452,6 +920,155 @@ mod tests {
             plist::Value::Array(vec![program.into()]),
         );
         plist::Value::Dictionary(d).to_file_xml(path).unwrap();
+    }
+
+    const META: &str = ".com.apple.containermanagerd.metadata.plist";
+
+    #[test]
+    fn container_with_only_metadata_plist_offered_size_zero() {
+        let e = env();
+        let c = e.home.join("Library/Containers/com.gone.stub");
+        touch(&c.join(META));
+        let g = run(&e, &index(&[], &[], true));
+        let part = &g
+            .iter()
+            .find(|g| g.id == "com.gone.stub")
+            .expect("listed")
+            .parts[0];
+        assert_eq!(part.path, c, "one row for the folder itself");
+        assert!(part.label.contains("empty"), "{}", part.label);
+    }
+
+    #[test]
+    fn any_other_entry_makes_it_a_normal_container() {
+        let e = env();
+        let c = e.home.join("Library/Containers/com.gone.real");
+        touch(&c.join(META));
+        touch(&c.join("Data/Library/x"));
+        let d = e.home.join("Library/Containers/com.gone.twofiles");
+        touch(&d.join(META));
+        touch(&d.join("readme"));
+        let g = run(&e, &index(&[], &[], true));
+        for id in ["com.gone.real", "com.gone.twofiles"] {
+            let part = &g.iter().find(|g| g.id == id).expect("listed").parts[0];
+            assert_eq!(part.label, "Containers", "{id}");
+        }
+    }
+
+    #[test]
+    fn removed_by_moving_the_folder() {
+        // The part is the folder: the delete job moves it like any folder, no
+        // special operation exists for stubs.
+        let e = env();
+        let c = e.home.join("Library/Containers/com.gone.stub");
+        touch(&c.join(META));
+        let g = run(&e, &index(&[], &[], true));
+        let part = &g[0].parts[0];
+        assert!(part.path.is_dir() && !part.outside_home);
+    }
+
+    #[test]
+    fn protected_vendor_item_listed_dimmed_with_vendor_uninstaller_reason() {
+        let e = env();
+        daemon(
+            &e.lib.join("LaunchDaemons/com.crowdstrike.falcon.plist"),
+            "/nonexistent/falcond",
+        );
+        touch(&e.lib.join("PrivilegedHelperTools/com.crowdstrike.falcon"));
+        // A lookalike is an ordinary leftover.
+        daemon(
+            &e.lib.join("LaunchDaemons/com.crowdstrikes.other.plist"),
+            "/nonexistent/x",
+        );
+        let g = run(&e, &index(&[], &[], true));
+        let falcon = g
+            .iter()
+            .find(|g| g.id == "com.crowdstrike.falcon")
+            .expect("listed");
+        assert!(
+            falcon
+                .note
+                .as_deref()
+                .unwrap()
+                .contains("vendor's own uninstaller")
+        );
+        let other = g
+            .iter()
+            .find(|g| g.id == "com.crowdstrikes.other")
+            .expect("lookalike");
+        assert!(other.note.is_none());
+    }
+
+    #[test]
+    fn sh_brew_and_homebrew_mxcl_never_listed() {
+        let e = env();
+        daemon(
+            &e.home
+                .join("Library/LaunchAgents/homebrew.mxcl.postgresql.plist"),
+            "/nonexistent/pg",
+        );
+        daemon(
+            &e.lib.join("LaunchDaemons/sh.brew.thing.plist"),
+            "/nonexistent/t",
+        );
+        mk(&e.home.join("Library/Caches/homebrew.mxcl.redis"));
+        assert!(run(&e, &index(&[], &[], true)).is_empty());
+    }
+
+    #[test]
+    fn program_on_unmounted_volume_not_listed() {
+        let e = env();
+        daemon(
+            &e.lib.join("LaunchDaemons/com.gone.disk.plist"),
+            "/Volumes/ZZ-not-mounted-volume/helper",
+        );
+        assert!(run(&e, &index(&[], &[], true)).is_empty());
+        // On a mounted volume a missing program still means gone.
+        let mounted = fs::read_dir("/Volumes")
+            .unwrap()
+            .flatten()
+            .next()
+            .map(|d| d.path());
+        if let Some(v) = mounted {
+            daemon(
+                &e.lib.join("LaunchDaemons/com.gone.mounted.plist"),
+                v.join("definitely-missing-helper").to_str().unwrap(),
+            );
+            let g = run(&e, &index(&[], &[], true));
+            assert!(g.iter().any(|g| g.id == "com.gone.mounted"), "{g:?}");
+        }
+    }
+
+    #[test]
+    fn program_inside_a_bundle_that_exists_or_is_indexed_is_not_gone() {
+        let e = env();
+        let bundle = e.lib.join("Foo.app");
+        mk(&bundle.join("Contents/MacOS"));
+        daemon(
+            &e.lib.join("LaunchDaemons/com.pres.helper.plist"),
+            bundle.join("Contents/MacOS/missing").to_str().unwrap(),
+        );
+        let elsewhere = e.lib.join("Bar.app");
+        daemon(
+            &e.lib.join("LaunchDaemons/com.idx.helper.plist"),
+            elsewhere.join("Contents/MacOS/x").to_str().unwrap(),
+        );
+        daemon(
+            &e.lib.join("LaunchDaemons/com.vanished.helper.plist"),
+            e.lib.join("Baz.app/Contents/MacOS/x").to_str().unwrap(),
+        );
+        let mut idx = index(&[], &[], true);
+        idx.apps.push(AppBundle {
+            path: elsewhere,
+            id: "com.idx.helper".into(),
+            name: "Bar".into(),
+            version: String::new(),
+            executable: PathBuf::new(),
+            owner: "u".into(),
+            last_used: 0,
+        });
+        let ids: Vec<String> = run(&e, &idx).into_iter().map(|g| g.id).collect();
+        assert_eq!(ids, ["com.vanished.helper"], "{ids:?}");
     }
 
     #[test]

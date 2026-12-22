@@ -828,6 +828,15 @@ impl Bridge {
                     format!("all {count}"),
                 ),
             },
+            Dialog::ConfirmRestore(t) => (
+                "Restore with your password?".to_string(),
+                format!(
+                    "{} goes back to {} and is given back to its owner. macOS asks for your password.",
+                    snapshot::clean_text(&t.name),
+                    snapshot::clean_text(&t.original.to_string_lossy())
+                ),
+                format!("restore {}", t.id),
+            ),
             Dialog::QuitWarning(w) => (
                 "Quit and leave items waiting?".to_string(),
                 format!(
@@ -1406,6 +1415,7 @@ mod tests {
             retry: Vec::new(),
             started_tick: 0,
             vm_disk: None,
+            hints: Vec::new(),
         }));
         b.session.free_now = b.session.accounting.free_at_start() + 5;
         let d = serde_json::to_value(b.snapshot()).unwrap()["dialog"].clone();
@@ -1829,6 +1839,8 @@ mod tests {
             usage: Usage::new(1, 1),
             safety: crate::safety::Safety::Caution,
             needs_admin: true,
+            warn: None,
+            key: None,
         };
         command_review(&mut b, vec![item], Vec::new());
         let p = ask(&mut b);

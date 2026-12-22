@@ -41,6 +41,14 @@ pub fn page_named(name: &str) -> Option<(PageName, &'static str)> {
     })
 }
 
+/// Does this screen draw the filter box (`explorer::filter_box`)?
+fn has_filter(screen: &str) -> bool {
+    matches!(
+        screen,
+        "explorer" | "browse" | "docker" | "caches" | "runtimes" | "uninstall" | "leftovers"
+    )
+}
+
 fn screen(ctx: Ctx) -> String {
     read(ctx.snap, String::new(), |s| {
         if s.browse.is_some() {
@@ -59,6 +67,7 @@ fn len(ctx: Ctx) -> usize {
         "time_machine" => super::timemachine::len(ctx),
         "docker" => super::docker::len(ctx),
         "browse" => super::browse::len(ctx),
+        "tobedeleted" => read(ctx.snap, 0, |s| s.held.items.len()),
         // the folders, then the reminders under them
         "home" => read(ctx.snap, 0, |s| {
             s.home
@@ -364,8 +373,15 @@ fn bind_modal(ctx: Ctx, keystroke: &'static str, f: impl Fn() + 'static) {
 fn held_id(ctx: Ctx) -> Option<String> {
     let at = ctx.cursor.get_untracked();
     read(ctx.snap, None, |s| {
+        let at = held_line(at, s.held.items.len())?;
         s.held.items.get(at).map(|i| i.id.clone())
     })
+}
+
+/// The line the keyboard is on among `n` held items: a cursor left over from
+/// another page, or past the end after a restore, lands on the last one.
+pub(super) fn held_line(cursor: usize, n: usize) -> Option<usize> {
+    n.checked_sub(1).map(|last| cursor.min(last))
 }
 
 /// The row the keyboard is on, as the session names it.
@@ -433,7 +449,7 @@ pub fn bind_all(ctx: Ctx) {
     // The window's Cmd shortcuts (`docs/keys.md`, desktop app): Cmd+F the filter,
     // Cmd+R / Shift+Cmd+R rescan, Cmd+1..9 the pages.
     bind(ctx, "mod+f", move || {
-        if screen(ctx) == "explorer" {
+        if has_filter(&screen(ctx)) {
             ctx.menu_focus.set(false);
             ctx.filter_box.focus();
         }
@@ -630,7 +646,7 @@ pub fn bind_all(ctx: Ctx) {
     });
     bind(ctx, "shift+r", move || send(Command::Rescan { all: true }));
     bind(ctx, "/", move || {
-        if screen(ctx) == "explorer" {
+        if has_filter(&screen(ctx)) {
             ctx.menu_focus.set(false);
             ctx.filter_box.focus();
         }
@@ -644,4 +660,36 @@ pub fn bind_all(ctx: Ctx) {
     bind(ctx, "7", move || open_menu_page(ctx, 6));
     bind(ctx, "8", move || open_menu_page(ctx, 7));
     bind(ctx, "9", move || open_menu_page(ctx, 8));
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_held_cursor_stays_on_a_real_item() {
+        assert_eq!(super::held_line(0, 0), None);
+        assert_eq!(super::held_line(3, 5), Some(3));
+        assert_eq!(
+            super::held_line(9, 5),
+            Some(4),
+            "past the end: the last one"
+        );
+    }
+
+    #[test]
+    fn the_filter_key_works_on_every_page_that_draws_a_filter_box() {
+        for s in [
+            "explorer",
+            "browse",
+            "docker",
+            "caches",
+            "runtimes",
+            "uninstall",
+            "leftovers",
+        ] {
+            assert!(super::has_filter(s), "{s}");
+        }
+        for s in ["home", "tobedeleted", "time_machine"] {
+            assert!(!super::has_filter(s), "{s}");
+        }
+    }
 }

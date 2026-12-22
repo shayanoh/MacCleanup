@@ -4,6 +4,51 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+### Added
+
+- Uninstall finds more of an app's files: crash and diagnostic reports (`~/Library/Logs/DiagnosticReports`, `/Library/Logs/DiagnosticReports`, `CrashReporter`), recent-documents lists, background-download and autosave folders, and the per-app folders of crash-reporting SDKs. Only exact ids and exact program names count.
+- Uninstall finds an app's plug-in bundles (preference panes, audio and Internet plug-ins, QuickLook, services, screen savers) by their own bundle id, never by file name.
+- Fixed: with "move, then empty now", a receipt file that moved without its pair is kept in To Be Deleted instead of being emptied; the half-moved check also covers moves that need no password; a receipt id with `+` is offered and can be marked.
+- Added: an app's installer receipt (`<id>.plist` and `<id>.bom` in `/private/var/db/receipts`) can be removed with the app, as one pair through the password step and restorable from To Be Deleted; nothing else in that folder is offered.
+- Fixed: To Be Deleted can be moved through with the keyboard in the terminal (`j`/`k`, arrows, `g`/`G`, PageUp/PageDown); `r` restores the line the cursor is on, `D` deletes it for good.
+- Changed: finding the folders of the installed apps (Uninstall and Leftovers) runs on the walk pool, one app per task, instead of one app after another; the list keeps its order.
+- Fixed: an app that MacPorts installed (in `/Applications/MacPorts`, owned by root) was not recognised, so Uninstall offered a plain folder move instead of `port uninstall`. The bundle's own `Info.plist` is now asked about, and only an answer naming that file counts.
+- Fixed: `/` and `Cmd-F` focus the filter box on every page that has one (Caches & Projects, Runtimes, Uninstall, Leftovers, Docker, the file browser), not only on the Explorer.
+- Fixed: a folder that was swapped for a link between the review and `y` is now refused ("changed since the review, look again"): its identity is read when the review opens, not when the move starts.
+- Uninstall tells copies of one app apart: each shows its version and the folder it is in.
+- Removing an app bundle also lists, in the review, `lsregister -u <app>` (drops it from Launch Services) and, when the Dock has a tile of it, one `defaults import com.apple.dock -` that removes only that tile followed by one `killall Dock`. They run as you after the move, only for a bundle that is really gone; a failure is one line and stops nothing. A removed helper tool or kernel/system extension adds a "Restart the Mac" line (a launch daemon was already stopped by `launchctl bootout`, so it adds none).
+- After removing an app, the finish step says how many other things of that app (its known folders) are still on disk; press `R` to see them on the Leftovers page.
+- After a removal the finish step says which of your shell and tool config files (`~/.zshrc`, `~/.gitconfig`, ...) still mention a removed path ("`~/.zshrc` still mentions `/Applications/Foo.app`"). Read-only, text files up to 1 MiB, never shows a line of the file and never edits it.
+- Leftovers says "Containers (empty)" for a container of a removed app that holds only its own metadata file; it is moved like any folder.
+- Leftovers never lists Homebrew services (`sh.brew.*`, `homebrew.mxcl.*`) or a launch item whose program is on a volume that is not mounted or inside an app that is on disk or installed; items of device-management, endpoint-security, antivirus and VPN vendors are listed dimmed ("remove with the vendor's own uninstaller") and never marked in bulk.
+- Uninstall also finds folders called exactly like the app (`Foo Bar` as `FooBar`, `Foo-Bar`, `Foo_Bar`) in Application Support, Caches, Logs and Saved Application State: marked "matched by name", never taken by a bulk mark. Names under five characters and generic words (`Data`, `Cache`, `Shared`...) are never used.
+- Uninstall and Leftovers rows say how sure we are: a row that is only "likely" (profile data, an installer's other files, `/usr/local`, a shared app group) shows that word and is never taken by a bulk mark; mark it one by one.
+- Uninstall reads the app groups an app's code signature declares (in process, no password) and offers exactly those folders in `Group Containers`; a group not named after the app is kept out of bulk marks and needs `y`. Apple's groups are never offered; an app whose signature cannot be read keeps the name rule.
+- Apps an installer receipt names (a real `.app` directly in an `Applications` folder) are listed on the Uninstall page and count as installed for Leftovers, even outside the scanned folders or when Spotlight misses them; the id comes from the app's own `Info.plist`.
+- Uninstall labels a Steam shortcut (an `.app` whose launcher opens `steam://run/<n>`): the details say the game's files are Steam's and only the shortcut is removed.
+- Two installed apps with the same bundle id (`Xcode` and a beta) remove only their own bundle: no folder named by the id, no launcher payload, no installer-receipt or temp items; the details say another install shares the id.
+- Uninstall finds `<id>.stable`, `.beta`, `.nightly`, `.preview`, `.dev` and `.canary` folders in Application Support and Caches.
+- Uninstall finds the browser native-messaging manifests (Chrome, Chromium, Edge, Brave, Firefox) whose host program is inside the app.
+- Uninstall finds an app's launch agents and daemons by the program they run (inside its bundle, links resolved), whatever the plist is called.
+- Uninstall finds the folders named by the ids of an app's own helpers and extensions (`<id>.helper`) in every exact-id place, not only its containers.
+- Uninstall and Leftovers list files an installer put in `/usr/local` (kept, with a warning), from its receipt.
+- Leftovers lists what the installer receipt of an app that is gone left behind (launch items, shared-folder entries), with the receipt in the reason.
+- Uninstall uses an app's installer receipt: launch items and helpers it installed, and the shared folders it wrote into (kept, with a warning).
+- Uninstall knows the data folders of Chrome, Edge, VS Code and Spotify: shown as profile data, never bulk-marked, and the review needs `y`.
+- Uninstall lists an app whose `Info.plist` cannot be read when Spotlight knows its bundle id.
+- `r` on the Uninstall and Leftovers pages reads the installed apps again (it used to keep the first list for the whole session).
+- Leftovers: data of known shared SDKs (Crashlytics, install4j, Sentry, Segment, Sparkle, Google updaters) is listed with a note and skipped by bulk marks.
+- Uninstall and Leftovers find UUID-named containers through the id in their metadata plist.
+- Uninstall lists an app's per-user temporary and cache entries (named by its id), locked while a program has them open.
+
+### Changed
+
+- Restoring something that needed your password to remove (a launch daemon, a root-owned app) now asks for the password again and puts it back owned by its old owner, instead of failing with a permission error. A cancelled prompt shows the exact `sudo` commands.
+- ToBeDeleted now remembers who owned each item (owner, group, permissions) and whether its move needed the password, so a later restore of a root-owned item can give it back to root. Older entries keep working as before.
+- `port uninstall` for a MacPorts app now runs inside the same password prompt as the moves, so it no longer fails for lack of root. It cannot be cancelled once started (the review row says so), and it counts as done only when the app's folder is really gone.
+- Removing a launch daemon or agent now stops it first (`launchctl bootout`: a system daemon inside the same password prompt, an agent as you), so it no longer keeps running after its file is gone. A daemon that is still running afterwards is left where it is and the result says so.
+- The password step now refuses an item that is not the one the review listed (replaced by another file or a link after the review): it stays where it is and the result says "changed since the review, look again". A batch that fails after some items moved no longer reports those items as failed.
+
 ## [0.13.1] - 2026-12-20
 
 ### Fixed

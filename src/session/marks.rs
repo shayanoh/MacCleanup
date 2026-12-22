@@ -704,6 +704,7 @@ mod tests {
             regen: String::new(),
             note: None,
             kept: false,
+            tier: crate::catalog::appfiles::Tier::Certain,
             locked: None,
             shared_with: Vec::new(),
         }

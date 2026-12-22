@@ -1074,11 +1074,14 @@ fn name_cell(
                                     LineView::Row {
                                         locked,
                                         kept,
+                                        tier,
                                         queued,
                                         ..
                                     } => {
                                         if let Some(why) = locked {
                                             format!("· {why}")
+                                        } else if let Some(word) = tier {
+                                            format!("· {word}")
                                         } else if *kept {
                                             "· kept".to_owned()
                                         } else if *queued {

@@ -37,6 +37,11 @@ pub enum DialogBody {
         count: usize,
         disk: u64,
     },
+    /// Restoring something root owned asks for the password.
+    ConfirmRestore {
+        name: String,
+        original: String,
+    },
     Deleting {
         phase: &'static str,
         done: usize,
@@ -68,6 +73,8 @@ pub enum DialogBody {
         settling: bool,
         /// `Docker.raw` on the Mac before and after Docker commands.
         vm_disk: Option<(u64, u64)>,
+        /// Config files that still mention what was removed.
+        hints: Vec<String>,
     },
     Notice {
         text: String,
@@ -159,6 +166,8 @@ pub struct ReviewItemView {
     pub disk: u64,
     pub safety: &'static str,
     pub needs_admin: bool,
+    /// Said under the path (profile data).
+    pub warn: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -205,6 +214,7 @@ fn review_view(r: &Review, session: &Session) -> ReviewView {
                 disk: i.usage.disk,
                 safety: safety_name(i.safety),
                 needs_admin: i.needs_admin,
+                warn: i.warn.as_deref().map(clean_text),
             })
             .collect(),
         more: r.items.len().saturating_sub(REVIEW_CAP),
@@ -236,7 +246,10 @@ fn review_view(r: &Review, session: &Session) -> ReviewView {
 pub(super) fn dialog_view(dialog: &Dialog, session: &Session) -> DialogView {
     let needs_y = match dialog {
         Dialog::Review(r) => r.needs_y(),
-        Dialog::Irreversible(_) | Dialog::ConfirmForever(_) | Dialog::QuitWarning(_) => true,
+        Dialog::Irreversible(_)
+        | Dialog::ConfirmForever(_)
+        | Dialog::ConfirmRestore(_)
+        | Dialog::QuitWarning(_) => true,
         _ => false,
     };
     let body = match dialog {
@@ -253,6 +266,10 @@ pub(super) fn dialog_view(dialog: &Dialog, session: &Session) -> DialogView {
             name: None,
             count: *count,
             disk: usage.disk,
+        },
+        Dialog::ConfirmRestore(t) => DialogBody::ConfirmRestore {
+            name: clean_text(&t.name),
+            original: clean_text(&t.original.to_string_lossy()),
         },
         Dialog::Deleting(p) => {
             let status = session
@@ -300,6 +317,7 @@ pub(super) fn dialog_view(dialog: &Dialog, session: &Session) -> DialogView {
                 .collect(),
             can_retry: !f.retry.is_empty(),
             vm_disk: f.vm_disk,
+            hints: f.hints.iter().map(|h| clean_text(h)).collect(),
         },
         Dialog::Notice(text) => DialogBody::Notice {
             text: clean_text(text),

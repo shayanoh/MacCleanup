@@ -60,6 +60,12 @@ pub struct ReviewItem {
     /// Outside home in a folder we cannot write to: moving it will ask for
     /// the password (through the system's own prompt).
     pub needs_admin: bool,
+    /// Said under it: the user's own data (a browser profile). A review with
+    /// one needs `y` to confirm.
+    pub warn: Option<String>,
+    /// What this path was when the review listed it (`elevate::identity_key`):
+    /// the move refuses a different object at the same path.
+    pub key: Option<String>,
 }
 
 /// A tool's own cleanup command in the review.
@@ -135,7 +141,7 @@ impl Review {
     /// commands cannot be undone, and a password prompt must not come as a
     /// surprise.
     pub fn needs_y(&self) -> bool {
-        !self.commands.is_empty() || self.items.iter().any(|i| i.needs_admin)
+        !self.commands.is_empty() || self.items.iter().any(|i| i.needs_admin || i.warn.is_some())
     }
 
     /// Lines of the review's scrolling list: one per folder, then the
@@ -184,6 +190,8 @@ pub struct FinishInfo {
     /// What the Docker VM disk file took on the Mac before and after the
     /// Docker commands (allocated bytes); `None` when none ran.
     pub vm_disk: Option<(u64, u64)>,
+    /// Config files that still mention what was removed (read-only hints).
+    pub hints: Vec<String>,
 }
 
 /// What the quit warning tells the user is still waiting in ToBeDeleted.
@@ -205,6 +213,18 @@ pub enum ForeverTarget {
         count: usize,
         usage: Usage,
     },
+}
+
+/// A restore that needs the password: what the question names.
+#[derive(Clone, Debug)]
+pub struct RestoreTarget {
+    pub id: String,
+    pub name: String,
+    pub original: PathBuf,
+    pub from: PathBuf,
+    pub uid: u32,
+    pub gid: u32,
+    pub usage: Usage,
 }
 
 /// How a confirmation was given.
@@ -239,6 +259,8 @@ pub enum Dialog {
     Review(Review),
     Irreversible(Review),
     ConfirmForever(ForeverTarget),
+    /// Restoring a root-owned item asks for the password again.
+    ConfirmRestore(RestoreTarget),
     Deleting(DeleteProgress),
     Finish(FinishInfo),
     Notice(String),
@@ -255,6 +277,8 @@ pub struct Manual {
     pub lines: Vec<String>,
     pub copied: bool,
     pub(crate) slots: Vec<crate::softdelete::Reserved>,
+    /// The held item these commands restore (forgotten once they were run).
+    pub(crate) restore: Option<String>,
 }
 
 /// A running tool command as the Working dialog shows it.

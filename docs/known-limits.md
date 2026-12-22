@@ -4,15 +4,19 @@
 
 **Uninstall and Leftovers, known gaps** (none of them can delete something it should not; they leave something undone or imprecise):
 
-- `launchctl bootout` is never run. A launch daemon or agent that is moved out keeps running until the next logout or reboot (the elevated script only does `mv` and `chown`; stopping a system daemon needs root too). Next step: add the bootout to the same single password prompt.
-- A launch daemon restored from ToBeDeleted comes back owned by you (the move is followed by `chown -R`), and launchd refuses to load a daemon plist that root does not own. Restore would need to give it back to root.
-- `port uninstall` normally needs root and is run as you, so it may fail with its own message. The fix is to run it through the same password prompt.
-- The apps and leftovers are read once per session. An app installed or removed while the app runs is noticed on the next start (`r` rescans folders but does not re-read the app list), so a just-removed app can briefly look like a leftover.
-- An app whose `Info.plist` cannot be read is not listed, and data that might be its is hidden from Leftovers by name. Reading its id with Spotlight (`kMDItemCFBundleIdentifier`) instead would list it.
+- Restoring an item that went through the password step asks for the password again and gives the whole restored tree the owner and group of its top level (single files such as launch daemons are exact; an `.app` that was `root:admin` inside with user-owned children comes back uniformly owned).
+- The apps and leftovers are read when you first open the page and again on `R` (rescan everything) while the Uninstall or Leftovers page is shown; showing the page does not read again. An app installed or removed in between is not noticed until then.
+- An app whose `Info.plist` cannot be read is listed when Spotlight knows its id (`kMDItemCFBundleIdentifier`); when it does not, the app is not listed and data that might be its is hidden from Leftovers by name.
+- The Profile-data warning and `y` gate apply to the exact folder of a known app; marking its parent (`Application Support/Google` from the Explorer) or a folder inside it carries no warning.
 - A vendor folder shared by several apps counts in each of their totals.
-- Some Leftovers groups are SDK or tool data that other software still uses (`com.install4j.installations`, `com.crashlytics.data`). They pass every check (no installed id, idle for 30 days), so check what a group is before you delete it; every group says why it is listed.
+- Removing an app removes its Dock tile (kept out of ToBeDeleted restores: a restored app does not get its tile back). The Dock edit is a read, edit and `defaults import` of the whole Dock domain; a change made to the Dock in the milliseconds between is lost. The Dock is read on the UI thread at review time and when the move finishes (normally a few milliseconds; a stuck `cfprefsd` would stall the screen up to the 15 s query limit).
+- Receipt `.plist`/`.bom` files are not offered (they wait for a manual password-prompt check, plan Task 19). Brew casks' `--zap` paths wait for milestone 9's catalog (G14).
+- The signature's app groups are read without validating the signature or the team prefix: an app may attach a folder of another vendor named after its own group (listed as likely, needs `y`, never bulk-marked).
+- `Containers (empty)`, config-file hints and the leftover count are read-only hints; the count comes from the app's own known folders, and `R` is what lists them on the Leftovers page.
+- Leftovers groups whose id is a known shared SDK (`com.crashlytics`, `com.install4j`, `io.sentry`, `com.segment`, `org.sparkle-project`, Google's updaters) are listed as "kept" with a note and are never bulk-marked; mark them one by one if you are sure. Other SDK or tool data that other software still uses is not recognised: check what a group is before you delete it; every group says why it is listed.
 - Sizes outside your home folder are plain allocated bytes (no clone accounting), and the real `osascript` prompt, a cancelled prompt and a session without a GUI have been tested only with fakes.
-- Other users' folders, other volumes, system and kernel extensions, and receipts in `/var/db/receipts` are not looked at.
+- A receipt only says an app is gone when every bundle it lists sits in `Applications` (or one folder down); an app moved to another volume or renamed by hand may still be judged gone if the pkg id and bundle ids are unrelated.
+- Other users' folders, other volumes and system and kernel extensions are not looked at. Installer receipts are read with `pkgutil` (never changed, never `pkgutil --forget`): a non-Apple app's two receipt files (`<id>.plist` and `<id>.bom` in `/private/var/db/receipts`, both present) are offered as "Installer receipt" and move together through the password step; nothing else in that folder is ever offered. A receipt that lists files outside the shared places is not used for them.
 - The second whole-branch code review was not repeated after the last round of changes (progress display, preferences files, tags, fold all).
 
 **Temporary files and logs, known gaps:**

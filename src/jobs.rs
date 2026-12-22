@@ -9,6 +9,7 @@ pub enum DeleteMode {
     EmptyHeld,
 }
 
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
@@ -16,7 +17,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::catalog::{CommandRunner, CommandSpec, RunControl};
-use crate::elevate::{ElevatedMove, Elevator, NoElevator};
+use crate::elevate::{ElevatedMove, ElevatedOp, Elevator, NoElevator, bootout_op, identity_key};
 use crate::safety::Policy;
 use crate::softdelete::{DeleteCounters, HeldItem, HoldError, Holding};
 use crate::usage::Usage;
@@ -56,6 +57,14 @@ pub enum DeleteEvent {
     },
 }
 
+/// A MacPorts `uninstall` that runs in the password batch, after the moves;
+/// the job checks `bundle` is gone afterwards, whatever the batch reported.
+#[derive(Clone, Debug)]
+pub struct PortRun {
+    pub op: ElevatedOp,
+    pub bundle: PathBuf,
+}
+
 /// A delete running on its own thread; the UI polls it without blocking.
 /// Asked on the job thread just before the moves, with every path of the
 /// job: the ones that are in use right now, with why (`in use by Safari`).
@@ -93,6 +102,7 @@ impl DeleteJob {
             mode,
             elevator,
             Arc::new(|_| Vec::new()),
+            Vec::new(),
         )
     }
 
@@ -106,6 +116,34 @@ impl DeleteJob {
         mode: DeleteMode,
         elevator: Arc<dyn Elevator>,
         in_use: InUse,
+        runs: Vec<PortRun>,
+    ) -> DeleteJob {
+        DeleteJob::start_checked(
+            holding,
+            policy,
+            items,
+            mode,
+            elevator,
+            in_use,
+            runs,
+            HashMap::new(),
+        )
+    }
+
+    /// Like [`start_guarded`](Self::start_guarded); `expected` holds the
+    /// identity key ([`identity_key`]) each item had when the review listed
+    /// it. An item that is a different object now (a folder swapped for a
+    /// link) is left alone and reported as changed since the review.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_checked(
+        holding: Arc<Holding>,
+        policy: Arc<Policy>,
+        items: Vec<(PathBuf, Usage)>,
+        mode: DeleteMode,
+        elevator: Arc<dyn Elevator>,
+        in_use: InUse,
+        runs: Vec<PortRun>,
+        expected: HashMap<PathBuf, String>,
     ) -> DeleteJob {
         let (tx, rx) = mpsc::channel();
         let thread = thread::spawn(move || {
@@ -115,7 +153,11 @@ impl DeleteJob {
                 items,
                 mode,
                 elevator.as_ref(),
-                &in_use,
+                Extras {
+                    in_use: &in_use,
+                    runs: &runs,
+                    expected: &expected,
+                },
                 &tx,
             )
         });
@@ -185,15 +227,50 @@ impl Tally<'_> {
     }
 }
 
+/// What a move job asks besides its items.
+struct Extras<'a> {
+    in_use: &'a InUse,
+    runs: &'a [PortRun],
+    expected: &'a HashMap<PathBuf, String>,
+}
+
+/// The moved receipt files whose other half did not move.
+fn half_receipts(held: &[(String, PathBuf)]) -> Vec<PathBuf> {
+    held.iter()
+        .filter_map(|(_, path)| {
+            let id = crate::catalog::apppolicy::receipt_file_id(path)?;
+            let other = if path.extension().is_some_and(|e| e == "plist") {
+                "bom"
+            } else {
+                "plist"
+            };
+            let sibling = path.with_file_name(format!("{id}.{other}"));
+            (!held.iter().any(|(_, p)| *p == sibling)).then(|| path.clone())
+        })
+        .collect()
+}
+
+/// Takes the halves of receipts out of `held` and returns them.
+fn take_half_receipts(held: &mut Vec<(String, PathBuf)>) -> Vec<PathBuf> {
+    let halves = half_receipts(held);
+    held.retain(|(_, p)| !halves.contains(p));
+    halves
+}
+
 fn run_move(
     holding: &Holding,
     policy: &Policy,
     items: Vec<(PathBuf, Usage)>,
     mode: DeleteMode,
     elevator: &dyn Elevator,
-    in_use: &InUse,
+    extras: Extras<'_>,
     tx: &mpsc::Sender<DeleteEvent>,
 ) {
+    let Extras {
+        in_use,
+        runs,
+        expected,
+    } = extras;
     let phases = if mode == DeleteMode::SoftThenEmpty {
         2
     } else {
@@ -202,7 +279,7 @@ fn run_move(
     let items_total: Usage = items.iter().map(|(_, u)| *u).sum();
     let tally = Tally {
         tx,
-        total: items.len() * phases,
+        total: items.len() * phases + runs.len(),
         of: (0..phases).fold(Usage::default(), |acc, _| acc + items_total),
     };
     let (mut done, mut failures) = (0usize, 0usize);
@@ -223,6 +300,20 @@ fn run_move(
             tally.progress(done, moved, Phase::Moving, &path);
             continue;
         }
+        // The object the review listed must still be the one at this path.
+        if let Some(key) = expected.get(&path)
+            && identity_key(&path).is_ok_and(|now| now != *key)
+        {
+            failures += 1;
+            let _ = tx.send(DeleteEvent::Failed {
+                path: path.clone(),
+                error: "changed since the review, look again".to_string(),
+            });
+            done += 1;
+            tally.progress(done, moved, Phase::Moving, &path);
+            continue;
+        }
+        elevator.stop_agent(&path);
         match holding.move_in(policy, &path, usage) {
             Ok(item) => {
                 moved += usage;
@@ -248,11 +339,15 @@ fn run_move(
         tally.progress(done, moved, Phase::Moving, &path);
     }
 
-    if !denied.is_empty() {
+    if !denied.is_empty() || !runs.is_empty() {
         let mut slots = Vec::new();
         for (path, usage) in denied {
-            match holding.reserve(policy, &path, usage) {
-                Ok(r) => slots.push((path, usage, r)),
+            // Which object the review listed, read before anything else
+            // happens; the script refuses a different one.
+            let booked =
+                identity_key(&path).map_err(|e| HoldError::Io(io::Error::other(e.to_string())));
+            match booked.and_then(|key| holding.reserve(policy, &path, usage).map(|r| (key, r))) {
+                Ok((key, r)) => slots.push((path, usage, r, key)),
                 Err(e) => {
                     failures += 1;
                     done += 1;
@@ -264,27 +359,47 @@ fn run_move(
                 }
             }
         }
-        let moves: Vec<ElevatedMove> = slots
-            .iter()
-            .map(|(p, _, r)| ElevatedMove {
+        // A launch daemon is stopped first, in the same batch.
+        let daemons = elevator.daemons_dir();
+        let mut ops: Vec<ElevatedOp> = Vec::new();
+        let mut stopped: Vec<PathBuf> = Vec::new();
+        for (p, _, r, key) in &slots {
+            if let Some(op) = bootout_op(p, &daemons) {
+                ops.push(op);
+                stopped.push(p.clone());
+            }
+            ops.push(ElevatedOp::Mv(ElevatedMove {
                 from: p.clone(),
                 to: r.payload.clone(),
-            })
-            .collect();
-        let result = elevator.move_all(&moves);
-        for (path, usage, r) in slots {
-            // Trust the filesystem, not the report: the item must be gone
-            // from where it was and present in its slot.
-            let landed = result.is_ok()
-                && std::fs::symlink_metadata(&path).is_err()
-                && std::fs::symlink_metadata(&r.payload).is_ok();
+                key: key.clone(),
+            }));
+        }
+        ops.extend(runs.iter().map(|r| r.op.clone()));
+        let result = if ops.is_empty() {
+            Ok(())
+        } else {
+            elevator.run_batch(&ops)
+        };
+        for (path, usage, r, key) in slots {
+            // Trust the filesystem, not the report (a batch can fail after
+            // some items moved): what matters is that the payload is in its
+            // slot. The original may be back by now (an updater): that must
+            // never turn a moved item into an untracked payload.
+            let landed = std::fs::symlink_metadata(&r.payload).is_ok();
             if landed {
+                // A failure to note it only costs a plainer restore later.
+                let _ = holding.mark_elevated(&r.item.id);
                 moved += usage;
                 held.push((r.item.id.clone(), path.clone()));
             } else {
                 holding.unreserve(&r);
                 failures += 1;
+                let swapped = identity_key(&path).is_ok_and(|now| now != key);
                 let error = match &result {
+                    _ if swapped => "changed since the review, look again".to_string(),
+                    _ if stopped.contains(&path) && result.is_ok() => {
+                        "still running after launchctl bootout: left where it was".to_string()
+                    }
                     Err(e) => e.to_string(),
                     Ok(()) => "the item is still where it was".to_string(),
                 };
@@ -296,6 +411,34 @@ fn run_move(
             done += 1;
             tally.progress(done, moved, Phase::Moving, &path);
         }
+        // The filesystem decides whether a MacPorts removal worked.
+        for r in runs {
+            if std::fs::symlink_metadata(&r.bundle).is_ok() {
+                failures += 1;
+                let error = match &result {
+                    Err(e) => e.to_string(),
+                    Ok(()) => "port uninstall did not remove it".to_string(),
+                };
+                let _ = tx.send(DeleteEvent::Failed {
+                    path: r.bundle.clone(),
+                    error,
+                });
+            }
+            done += 1;
+            tally.progress(done, moved, Phase::Moving, &r.bundle);
+        }
+    }
+
+    // A receipt is two files: when only one of them landed, `pkgutil` would
+    // find a broken receipt. Say so, and keep that file in To Be Deleted even
+    // when everything else is emptied (restoring it puts the pair back).
+    for path in take_half_receipts(&mut held) {
+        failures += 1;
+        let _ = tx.send(DeleteEvent::Failed {
+            path,
+            error: "only one of the receipt's two files moved: restore it from To Be Deleted"
+                .to_string(),
+        });
     }
 
     if mode == DeleteMode::SoftThenEmpty {
@@ -416,6 +559,83 @@ mod tests {
     use crate::elevate::{ElevateError, FakeElevator};
     use std::os::unix::fs::PermissionsExt;
 
+    #[test]
+    fn a_receipt_with_only_one_moved_file_is_reported() {
+        let dir = std::path::Path::new(crate::catalog::apppolicy::RECEIPTS_DIR);
+        let id = |s: &str| s.to_string();
+        let plist = dir.join("dev.x.pkg.plist");
+        let bom = dir.join("dev.x.pkg.bom");
+        let other = dir.join("dev.y.pkg.plist");
+        assert!(half_receipts(&[(id("1"), plist.clone()), (id("2"), bom.clone())]).is_empty());
+        let lone = half_receipts(&[(id("1"), plist.clone())]);
+        assert_eq!(lone.len(), 1);
+        assert_eq!(lone[0], plist);
+        assert_eq!(
+            half_receipts(&[(id("1"), plist), (id("2"), bom), (id("3"), other.clone())]),
+            [other]
+        );
+        // Anything that is not a receipt file is never a "half".
+        assert!(half_receipts(&[(id("1"), PathBuf::from("/Applications/X.app"))]).is_empty());
+    }
+
+    #[test]
+    fn a_lone_receipt_half_is_not_emptied_with_the_rest() {
+        let dir = std::path::Path::new(crate::catalog::apppolicy::RECEIPTS_DIR);
+        let lone = dir.join("dev.x.pkg.plist");
+        let other = PathBuf::from("/Applications/X.app");
+        let mut held = vec![
+            ("1".to_string(), lone.clone()),
+            ("2".to_string(), other.clone()),
+        ];
+        assert_eq!(take_half_receipts(&mut held), [lone]);
+        assert_eq!(
+            held,
+            [("2".to_string(), other)],
+            "only the half stays behind"
+        );
+    }
+
+    /// The owner's test 4: the folder the review listed was swapped for a
+    /// link between the review and the `y`.
+    #[test]
+    fn an_item_swapped_for_a_link_after_the_review_is_left_alone() {
+        let s = sandbox();
+        let items = two_files(&s);
+        let (a, b) = (items[0].0.clone(), items[1].0.clone());
+        let expected: HashMap<PathBuf, String> = items
+            .iter()
+            .map(|(p, _)| (p.clone(), identity_key(p).unwrap()))
+            .collect();
+        // `a` becomes a link to somewhere else; `b` is untouched.
+        let real = s.home.join("p/a.real");
+        std::fs::rename(&a, &real).unwrap();
+        std::os::unix::fs::symlink(&real, &a).unwrap();
+        let job = DeleteJob::start_checked(
+            s.holding.clone(),
+            s.policy.clone(),
+            items,
+            DeleteMode::SoftOnly,
+            Arc::new(crate::elevate::NoElevator),
+            Arc::new(|_| Vec::new()),
+            Vec::new(),
+            expected,
+        );
+        let events = run_to_end(&job);
+        assert!(
+            a.is_symlink() && real.exists(),
+            "the link and its target stay"
+        );
+        assert!(!b.exists(), "the unchanged item moved");
+        assert!(
+            events.iter().any(|e| matches!(
+                e,
+                DeleteEvent::Failed { path, error }
+                    if *path == a && error.contains("changed since the review")
+            )),
+            "{events:?}"
+        );
+    }
+
     /// Two files in a folder we cannot write to, outside home but counted as
     /// an app location by the policy. Skipped as root.
     type LockedPair = (Arc<Policy>, Vec<(PathBuf, Usage)>);
@@ -504,6 +724,364 @@ mod tests {
         assert!(!items[0].0.exists());
     }
 
+    type LockedDaemons = (Arc<Policy>, Vec<(PathBuf, Usage)>, PathBuf);
+
+    fn daemon_plist(label: &str) -> String {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>{label}</string></dict></plist>"#
+        )
+    }
+
+    /// `outside/locked/{d.plist, e.plist}` in a folder we cannot write.
+    fn locked_daemons(s: &Sandbox) -> Option<LockedDaemons> {
+        if unsafe { libc::geteuid() } == 0 {
+            return None;
+        }
+        let dir = s.home.parent().unwrap().join("outside/locked");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("d.plist"), daemon_plist("com.example.d")).unwrap();
+        fs::write(dir.join("e.txt"), "no label").unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+        let policy = Arc::new(
+            Policy::new(&s.home, s.home.parent().unwrap().join("hold").as_path())
+                .with_extra_root(&s.home.parent().unwrap().join("outside")),
+        );
+        let items = vec![
+            (dir.join("d.plist"), Usage::new(10, 4096)),
+            (dir.join("e.txt"), Usage::new(10, 4096)),
+        ];
+        Some((policy, items, dir))
+    }
+
+    fn port_run(bundle: &Path) -> PortRun {
+        PortRun {
+            op: ElevatedOp::Run {
+                program: "/opt/local/bin/port".into(),
+                name: "foo".into(),
+            },
+            bundle: bundle.to_path_buf(),
+        }
+    }
+
+    fn start_with_runs(
+        s: &Sandbox,
+        policy: Arc<Policy>,
+        items: Vec<(PathBuf, Usage)>,
+        runs: Vec<PortRun>,
+        e: Arc<FakeElevator>,
+    ) -> DeleteJob {
+        DeleteJob::start_guarded(
+            s.holding.clone(),
+            policy,
+            items,
+            DeleteMode::SoftOnly,
+            e,
+            Arc::new(|_| Vec::new()),
+            runs,
+        )
+    }
+
+    #[test]
+    fn a_port_run_follows_the_moves_in_the_same_batch() {
+        let s = sandbox();
+        let Some((policy, items)) = locked_pair(&s) else {
+            return;
+        };
+        let gone = s.home.parent().unwrap().join("outside/Foo.app");
+        let elevator = Arc::new(FakeElevator::moving());
+        let job = start_with_runs(&s, policy, items, vec![port_run(&gone)], elevator.clone());
+        let (_, _, failures) = finished(&run_to_end(&job));
+        unlock(&s);
+        assert_eq!(failures, 0);
+        let batches = elevator.batches.lock().unwrap();
+        assert_eq!(batches.len(), 1, "one prompt");
+        assert_eq!(batches[0].len(), 3);
+        assert!(
+            matches!(batches[0][2], ElevatedOp::Run { .. }),
+            "run is last"
+        );
+    }
+
+    #[test]
+    fn a_port_only_job_runs_one_batch_without_items() {
+        let s = sandbox();
+        let gone = s.home.join("Foo.app");
+        let elevator = Arc::new(FakeElevator::moving());
+        let job = start_with_runs(
+            &s,
+            s.policy.clone(),
+            Vec::new(),
+            vec![port_run(&gone)],
+            elevator.clone(),
+        );
+        let (_, _, failures) = finished(&run_to_end(&job));
+        assert_eq!(failures, 0);
+        assert_eq!(elevator.batches.lock().unwrap()[0].len(), 1);
+    }
+
+    #[test]
+    fn a_port_run_whose_bundle_is_still_there_is_failed() {
+        let s = sandbox();
+        let still = s.home.join("Foo.app");
+        fs::create_dir_all(&still).unwrap();
+        let elevator = Arc::new(FakeElevator::moving());
+        let job = start_with_runs(
+            &s,
+            s.policy.clone(),
+            Vec::new(),
+            vec![port_run(&still)],
+            elevator,
+        );
+        let events = run_to_end(&job);
+        assert_eq!(
+            finished(&events).2,
+            1,
+            "the report said ok, the folder says no"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, DeleteEvent::Failed { path, .. } if *path == still))
+        );
+    }
+
+    #[test]
+    fn a_failed_batch_fails_the_port_run_with_its_error() {
+        let s = sandbox();
+        let still = s.home.join("Foo.app");
+        fs::create_dir_all(&still).unwrap();
+        let elevator = Arc::new(FakeElevator::failing(ElevateError::Failed(
+            "port: boom".into(),
+        )));
+        let job = start_with_runs(
+            &s,
+            s.policy.clone(),
+            Vec::new(),
+            vec![port_run(&still)],
+            elevator,
+        );
+        let events = run_to_end(&job);
+        let said = events.iter().find_map(|e| match e {
+            DeleteEvent::Failed { error, .. } => Some(error.clone()),
+            _ => None,
+        });
+        assert_eq!(said.as_deref(), Some("port: boom"));
+    }
+
+    #[test]
+    fn a_cancelled_prompt_fails_the_port_run_and_leaves_the_bundle() {
+        let s = sandbox();
+        let still = s.home.join("Foo.app");
+        fs::create_dir_all(&still).unwrap();
+        let elevator = Arc::new(FakeElevator::failing(ElevateError::Cancelled));
+        let job = start_with_runs(
+            &s,
+            s.policy.clone(),
+            Vec::new(),
+            vec![port_run(&still)],
+            elevator,
+        );
+        assert_eq!(finished(&run_to_end(&job)).2, 1);
+        assert!(still.exists());
+    }
+
+    #[test]
+    fn items_moved_through_the_password_step_are_marked_elevated() {
+        let s = sandbox();
+        let Some((policy, items)) = locked_pair(&s) else {
+            return;
+        };
+        let job = DeleteJob::start_with(
+            s.holding.clone(),
+            policy,
+            items,
+            DeleteMode::SoftOnly,
+            Arc::new(FakeElevator::moving()),
+        );
+        let _ = run_to_end(&job);
+        unlock(&s);
+        let held = s.holding.list().unwrap();
+        assert_eq!(held.len(), 2);
+        assert!(held.iter().all(|i| i.elevated));
+    }
+
+    #[test]
+    fn plain_moves_are_not_marked_elevated() {
+        let s = sandbox();
+        let items = two_files(&s);
+        let job = DeleteJob::start(
+            s.holding.clone(),
+            s.policy.clone(),
+            items,
+            DeleteMode::SoftOnly,
+        );
+        let _ = run_to_end(&job);
+        assert!(s.holding.list().unwrap().iter().all(|i| !i.elevated));
+    }
+
+    #[test]
+    fn a_payload_that_landed_keeps_its_entry_even_if_the_original_reappears() {
+        let s = sandbox();
+        let Some((policy, items)) = locked_pair(&s) else {
+            return;
+        };
+        let (a, b) = (items[0].0.clone(), items[1].0.clone());
+        let elevator = Arc::new(FakeElevator::moving());
+        {
+            // An updater puts its file back right after the move.
+            let a = a.clone();
+            *elevator.after.lock().unwrap() = Some(Box::new(move || {
+                fs::write(&a, "recreated").unwrap();
+            }));
+        }
+        let job = DeleteJob::start_with(
+            s.holding.clone(),
+            policy,
+            items,
+            DeleteMode::SoftOnly,
+            elevator,
+        );
+        let events = run_to_end(&job);
+        unlock(&s);
+        assert_eq!(finished(&events).2, 0, "both moved, nothing failed");
+        let held = s.holding.list().unwrap();
+        assert_eq!(held.len(), 2, "no payload without an entry");
+        for i in &held {
+            let payload = s.holding.dir().join("items").join(&i.id).join("payload");
+            assert!(payload.exists(), "{payload:?}");
+        }
+        assert!(a.exists() && !b.exists());
+    }
+
+    #[test]
+    fn a_launch_daemon_gets_a_bootout_before_its_move() {
+        let s = sandbox();
+        let Some((policy, items, dir)) = locked_daemons(&s) else {
+            return;
+        };
+        let elevator = Arc::new(FakeElevator::moving());
+        *elevator.daemons.lock().unwrap() = dir.clone();
+        let job = DeleteJob::start_with(
+            s.holding.clone(),
+            policy,
+            items,
+            DeleteMode::SoftOnly,
+            elevator.clone(),
+        );
+        let (_, _, failures) = finished(&run_to_end(&job));
+        unlock(&s);
+        assert_eq!(failures, 0);
+        let batches = elevator.batches.lock().unwrap();
+        assert_eq!(batches.len(), 1, "still one prompt");
+        let names: Vec<&str> = batches[0]
+            .iter()
+            .map(|o| match o {
+                ElevatedOp::Bootout { .. } => "bootout",
+                ElevatedOp::Mv(_) => "mv",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(
+            names,
+            ["bootout", "mv", "mv"],
+            "the plain file has no bootout"
+        );
+        assert_eq!(
+            batches[0][0],
+            ElevatedOp::Bootout {
+                target: "system/com.example.d".into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_daemon_still_running_after_bootout_is_left_and_says_so() {
+        let s = sandbox();
+        let Some((policy, items, dir)) = locked_daemons(&s) else {
+            return;
+        };
+        let elevator = Arc::new(FakeElevator::moving());
+        *elevator.daemons.lock().unwrap() = dir.clone();
+        elevator
+            .still_loaded
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let job = DeleteJob::start_with(
+            s.holding.clone(),
+            policy,
+            items,
+            DeleteMode::SoftOnly,
+            elevator,
+        );
+        let events = run_to_end(&job);
+        unlock(&s);
+        let (moved, _, failures) = finished(&events);
+        assert_eq!((moved.size, failures), (10, 1), "the plain file moved");
+        assert!(dir.join("d.plist").exists());
+        let said = events.iter().find_map(|e| match e {
+            DeleteEvent::Failed { path, error } if path.ends_with("d.plist") => Some(error.clone()),
+            _ => None,
+        });
+        assert!(said.is_some_and(|m| m.contains("still running")));
+    }
+
+    #[test]
+    fn every_item_is_offered_to_stop_agent_before_its_move() {
+        let s = sandbox();
+        let items = two_files(&s);
+        let elevator = Arc::new(FakeElevator::moving());
+        let job = DeleteJob::start_with(
+            s.holding.clone(),
+            s.policy.clone(),
+            items.clone(),
+            DeleteMode::SoftOnly,
+            elevator.clone(),
+        );
+        let _ = run_to_end(&job);
+        let asked = elevator.stopped.lock().unwrap().clone();
+        assert_eq!(asked, vec![items[0].0.clone(), items[1].0.clone()]);
+    }
+
+    #[test]
+    fn an_item_swapped_after_booking_is_left_and_reported_changed() {
+        let s = sandbox();
+        let Some((policy, items)) = locked_pair(&s) else {
+            return;
+        };
+        let (a, b) = (items[0].0.clone(), items[1].0.clone());
+        let elevator = Arc::new(FakeElevator::moving());
+        {
+            // Between the booking and the password: `a` becomes another object.
+            let a = a.clone();
+            *elevator.before.lock().unwrap() = Some(Box::new(move || {
+                let dir = a.parent().unwrap();
+                fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
+                fs::remove_file(&a).unwrap();
+                fs::write(&a, "someone else's file").unwrap();
+            }));
+        }
+        let job = DeleteJob::start_with(
+            s.holding.clone(),
+            policy,
+            items,
+            DeleteMode::SoftOnly,
+            elevator,
+        );
+        let events = run_to_end(&job);
+        unlock(&s);
+        let (moved, _, failures) = finished(&events);
+        assert_eq!((moved.size, failures), (10, 1), "b moved, a stayed");
+        assert!(a.exists() && !b.exists());
+        let said = events.iter().find_map(|e| match e {
+            DeleteEvent::Failed { path, error } if *path == a => Some(error.clone()),
+            _ => None,
+        });
+        assert!(
+            said.is_some_and(|m| m.contains("changed since the review")),
+            "the result says why"
+        );
+        assert_eq!(s.holding.list().unwrap().len(), 1, "no stale entry for a");
+    }
+
     #[test]
     fn cancelled_elevation_leaves_no_manifest_entry_and_reports_failures() {
         let s = sandbox();
@@ -567,6 +1145,7 @@ mod tests {
             DeleteMode::SoftOnly,
             Arc::new(crate::elevate::NoElevator),
             guard,
+            Vec::new(),
         );
         let events = run_to_end(&job);
         assert!(busy.exists(), "left where it was");

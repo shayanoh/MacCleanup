@@ -45,6 +45,7 @@ pub fn kind(ctx: Ctx) -> &'static str {
             DialogBody::Review(_) => "review",
             DialogBody::Irreversible(_) => "irreversible",
             DialogBody::ConfirmForever { .. } => "confirm_forever",
+            DialogBody::ConfirmRestore { .. } => "confirm_restore",
             DialogBody::Deleting { .. } => "deleting",
             DialogBody::Finish { .. } => "finish",
             DialogBody::Notice { .. } => "notice",
@@ -633,13 +634,18 @@ fn review(ctx: Ctx) -> impl IntoElement {
                                         item.with(|i| {
                                             i.as_ref().map_or_else(String::new, |i| {
                                                 format!(
-                                                    "{}{}",
+                                                    "{}{}{}",
                                                     i.path,
                                                     if i.needs_admin {
                                                         " (asks for your password)"
                                                     } else {
                                                         ""
-                                                    }
+                                                    },
+                                                    i.warn
+                                                        .as_ref()
+                                                        .map_or_else(String::new, |w| format!(
+                                                            "  ·  {w}"
+                                                        ))
                                                 )
                                             })
                                         })
@@ -1064,6 +1070,12 @@ fn finish(ctx: Ctx) -> impl IntoElement {
                 _ => None,
             })
         }))
+        .child(warn_line(ctx, move || {
+            dlg(ctx, String::new(), |b| match b {
+                DialogBody::Finish { hints, .. } if !hints.is_empty() => Some(hints.join("; ")),
+                _ => None,
+            })
+        }))
         .child(each(
             move || dlg(ctx, Vec::new(), |b| if let DialogBody::Finish { commands, .. } = b { Some(commands.clone()) } else { None }),
             |c: &crate::bridge::OutcomeView| c.line.clone(),
@@ -1186,6 +1198,37 @@ fn confirm_forever(ctx: Ctx) -> impl IntoElement {
                 ctx,
                 || "Delete for good".into(),
                 || Look::Danger,
+                always,
+                move || confirm(ctx, false),
+            ),
+        ],
+    )
+}
+
+fn confirm_restore(ctx: Ctx) -> impl IntoElement {
+    simple(
+        ctx,
+        "Restore with your password?",
+        move || {
+            dlg(ctx, String::new(), |b| match b {
+                DialogBody::ConfirmRestore { name, original } => Some(format!(
+                    "{name} goes back to {original} and is given back to its owner. macOS asks for your password."
+                )),
+                _ => None,
+            })
+        },
+        vec![
+            button(
+                ctx,
+                || "Cancel".into(),
+                || Look::Plain,
+                always,
+                move || cancel(ctx),
+            ),
+            button(
+                ctx,
+                || "Restore".into(),
+                || Look::Plain,
                 always,
                 move || confirm(ctx, false),
             ),
@@ -1361,6 +1404,9 @@ pub fn overlay(ctx: Ctx) -> View {
         .child(when(when_kind(&["finish"]), move || finish(ctx)))
         .child(when(when_kind(&["confirm_forever"]), move || {
             confirm_forever(ctx)
+        }))
+        .child(when(when_kind(&["confirm_restore"]), move || {
+            confirm_restore(ctx)
         }))
         .child(when(when_kind(&["quit_warning"]), move || {
             quit_warning(ctx)

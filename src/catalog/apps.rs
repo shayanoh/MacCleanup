@@ -107,6 +107,27 @@ fn read_plist(bundle: &Path) -> Option<plist::Dictionary> {
         .and_then(|v| v.into_dictionary())
 }
 
+/// `CFBundleName` and `CFBundleDisplayName` of a bundle, as written.
+pub fn plist_names(bundle: &Path) -> (Option<String>, Option<String>) {
+    match read_plist(bundle) {
+        Some(info) => (
+            plist_string(&info, "CFBundleName"),
+            plist_string(&info, "CFBundleDisplayName"),
+        ),
+        None => (None, None),
+    }
+}
+
+/// The `CFBundleIdentifier` of a bundle folder; `None` for a plain file, a
+/// link, or an unreadable or missing plist.
+pub fn bundle_id(bundle: &Path) -> Option<String> {
+    let meta = fs::symlink_metadata(bundle).ok()?;
+    if !meta.is_dir() {
+        return None;
+    }
+    plist_string(&read_plist(bundle)?, "CFBundleIdentifier")
+}
+
 fn owner_name(uid: u32) -> String {
     // SAFETY: getpwuid returns a pointer to static storage or null; the name
     // is copied out immediately and the pointer is not kept.
@@ -153,6 +174,12 @@ pub fn read_bundle(path: &Path) -> Option<AppBundle> {
 /// Ids of bundles nested inside an app (`.app`, `.xpc`, `.appex`), a few
 /// levels deep under `Contents`. Symlinks are not followed.
 fn nested_ids(app: &Path, out: &mut BTreeSet<String>) {
+    out.extend(nested_bundles(app).into_iter().map(|(id, _)| id));
+}
+
+/// The id and executable name of every bundle nested inside an app.
+pub fn nested_bundles(app: &Path) -> Vec<(String, String)> {
+    let mut out = Vec::new();
     let mut stack = vec![(app.join("Contents"), 0usize)];
     while let Some((dir, depth)) = stack.pop() {
         let Ok(entries) = fs::read_dir(&dir) else {
@@ -171,13 +198,15 @@ fn nested_ids(app: &Path, out: &mut BTreeSet<String>) {
                 && let Some(info) = read_plist(&p)
                 && let Some(id) = plist_string(&info, "CFBundleIdentifier")
             {
-                out.insert(id);
+                let exe = plist_string(&info, "CFBundleExecutable").unwrap_or_default();
+                out.push((id, exe));
             }
             if depth < 12 {
                 stack.push((p, depth + 1));
             }
         }
     }
+    out
 }
 
 /// Apps under `root`, descending into plain subfolders (`Utilities`,
@@ -188,7 +217,7 @@ fn collect(
     depth: usize,
     seen: &mut HashSet<PathBuf>,
     out: &mut Vec<AppBundle>,
-    unreadable: &mut Vec<String>,
+    unreadable: &mut Vec<(PathBuf, String)>,
     found: &dyn Fn(usize),
 ) {
     let Ok(entries) = fs::read_dir(root) else {
@@ -210,7 +239,11 @@ fn collect(
                     }
                     None => {
                         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
-                        unreadable.extend(stem.map(|s| squash(&s)).filter(|s| !s.is_empty()));
+                        unreadable.extend(
+                            stem.map(|s| squash(&s))
+                                .filter(|s| !s.is_empty())
+                                .map(|s| (path.clone(), s)),
+                        );
                     }
                 }
             }
@@ -287,6 +320,20 @@ fn fill_last_used(apps: &mut [AppBundle], runner: &dyn CommandRunner, work: &Wor
     }
 }
 
+/// The bundle id Spotlight has for an app whose own `Info.plist` could not be
+/// read. `(null)`, an empty answer, a failed query and anything that is not
+/// shaped like an id are `None`.
+pub fn id_from_mdls(runner: &dyn CommandRunner, bundle: &Path) -> Option<String> {
+    let path = bundle.to_string_lossy();
+    let out = runner.query(&CommandSpec::new(
+        "/usr/bin/mdls",
+        &["-name", "kMDItemCFBundleIdentifier", "-raw", &path],
+    ))?;
+    let id = out.trim();
+    (plain_component(id) && id.contains('.') && !id.contains(char::is_whitespace))
+        .then(|| id.to_string())
+}
+
 /// Build the index from the scan roots plus whatever Spotlight lists.
 pub fn build_index(roots: &[PathBuf], runner: &dyn CommandRunner) -> InstalledIndex {
     build_index_with(roots, runner, &Work::new())
@@ -300,7 +347,7 @@ pub fn build_index_with(
 ) -> InstalledIndex {
     let mut seen = HashSet::new();
     let mut apps = Vec::new();
-    let mut unreadable = Vec::new();
+    let mut broken: Vec<(PathBuf, String)> = Vec::new();
     for (i, r) in roots.iter().enumerate() {
         let (label, total) = (r.display().to_string(), roots.len());
         // The number of apps is not known up front: a moving bar, a count.
@@ -314,7 +361,33 @@ pub fn build_index_with(
                 0,
             )
         };
-        collect(r, 0, &mut seen, &mut apps, &mut unreadable, &say);
+        collect(r, 0, &mut seen, &mut apps, &mut broken, &say);
+    }
+    // An app whose plist cannot be read: Spotlight may still know its id
+    // (asked once per bundle, here on the discovery thread). Without an
+    // answer its name stays on the list that hides data that might be its.
+    work.begin("asking Spotlight about apps that could not be read", 0);
+    let mut unreadable = Vec::new();
+    for (path, squashed) in broken {
+        match id_from_mdls(runner, &path) {
+            Some(id) => {
+                let name = path
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let uid = fs::metadata(&path).map_or(0, |m| m.uid());
+                apps.push(AppBundle {
+                    executable: path.join("Contents/MacOS").join(&name),
+                    path,
+                    id,
+                    name,
+                    version: String::new(),
+                    owner: owner_name(uid),
+                    last_used: 0,
+                });
+            }
+            None => unreadable.push(squashed),
+        }
     }
     work.begin("asking Spotlight which apps exist (mdfind)", 0);
     // Spotlight knows apps in places we do not scan (other volumes, Setapp).
@@ -470,6 +543,91 @@ mod tests {
         fs::create_dir_all(d.path().join("Broken App.app/Contents")).unwrap();
         let idx = build_index(&[d.path().to_path_buf()], &FakeRunner::new(&[]));
         assert_eq!(idx.unreadable, ["brokenapp"]);
+    }
+
+    fn broken(root: &Path, name: &str) -> PathBuf {
+        let app = root.join(format!("{name}.app"));
+        fs::create_dir_all(app.join("Contents")).unwrap();
+        fs::write(app.join("Contents/Info.plist"), b"\x00 not a plist").unwrap();
+        app
+    }
+
+    const ID_QUERY: &str = "kMDItemCFBundleIdentifier";
+
+    #[test]
+    fn unreadable_plist_listed_with_mdls_id() {
+        let d = tempfile::tempdir().unwrap();
+        broken(d.path(), "Broken App");
+        let runner = FakeRunner::new(&[]).answering(&[(ID_QUERY, "com.broken.app")]);
+        let idx = build_index(&[d.path().to_path_buf()], &runner);
+        assert!(idx.unreadable.is_empty(), "{:?}", idx.unreadable);
+        let a = idx
+            .apps
+            .iter()
+            .find(|a| a.id == "com.broken.app")
+            .expect("listed");
+        assert_eq!(a.name, "Broken App");
+        assert!(a.path.ends_with("Broken App.app"));
+    }
+
+    #[test]
+    fn mdls_null_keeps_name_in_unreadable() {
+        let d = tempfile::tempdir().unwrap();
+        broken(d.path(), "Broken App");
+        for out in ["(null)", "", "not an id", "a/b.c", "nodots"] {
+            let runner = FakeRunner::new(&[]).answering(&[(ID_QUERY, out)]);
+            let idx = build_index(&[d.path().to_path_buf()], &runner);
+            assert_eq!(idx.unreadable, ["brokenapp"], "{out:?}");
+            assert!(idx.apps.is_empty(), "{out:?}");
+        }
+    }
+
+    #[test]
+    fn mdls_failure_keeps_name_in_unreadable() {
+        let d = tempfile::tempdir().unwrap();
+        broken(d.path(), "Broken App");
+        // No answer at all: the query fails.
+        let idx = build_index(&[d.path().to_path_buf()], &FakeRunner::new(&[]));
+        assert_eq!(idx.unreadable, ["brokenapp"]);
+    }
+
+    /// Counts the id questions (`FakeRunner::calls` records only `run`).
+    struct CountIds {
+        inner: FakeRunner,
+        asked: std::sync::atomic::AtomicUsize,
+    }
+
+    impl CommandRunner for CountIds {
+        fn run(
+            &self,
+            spec: &CommandSpec,
+            ctl: &crate::catalog::RunControl,
+        ) -> crate::catalog::CommandResult {
+            self.inner.run(spec, ctl)
+        }
+        fn query(&self, spec: &CommandSpec) -> Option<String> {
+            if spec.full().contains(ID_QUERY) {
+                self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            self.inner.query(spec)
+        }
+        fn available(&self, program: &str) -> bool {
+            self.inner.available(program)
+        }
+    }
+
+    #[test]
+    fn mdls_called_once_per_unreadable_bundle_and_never_for_a_readable_one() {
+        let d = tempfile::tempdir().unwrap();
+        broken(d.path(), "One");
+        broken(d.path(), "Two");
+        make_app(d.path(), "Fine", "com.fine.app");
+        let runner = CountIds {
+            inner: FakeRunner::new(&[]).answering(&[(ID_QUERY, "(null)")]),
+            asked: Default::default(),
+        };
+        build_index(&[d.path().to_path_buf()], &runner);
+        assert_eq!(runner.asked.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     #[test]

@@ -1,0 +1,5 @@
+Microsoft Edge.app
+Microsoft Edge.app/Contents
+Microsoft Edge.app/Contents/Info.plist
+Microsoft Edge.app/Contents/MacOS
+Microsoft Edge.app/Contents/MacOS/Microsoft Edge

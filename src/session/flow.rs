@@ -6,10 +6,11 @@ use std::sync::Arc;
 
 use super::*;
 use crate::catalog::{CommandSpec, RunControl, is_lock_wait};
+use crate::elevate::{ElevateError, Elevator};
 use crate::fmt::both_usage;
 use crate::jobs::{CommandEvent, CommandJob, DeleteEvent, DeleteJob, DeleteMode, Phase};
 use crate::scan::{Node, Space, locate};
-use crate::softdelete::HeldItem;
+use crate::softdelete::{HeldItem, RestorePlan};
 
 /// Something that changed on disk after a cleanup, to be reflected in the scan.
 #[derive(Clone, Debug)]
@@ -46,6 +47,12 @@ impl Session {
         if self.screen_shown == Screen::Targets {
             self.start_temp_discovery();
         }
+        // The same for the installed apps: a program installed or removed
+        // since the first look shows up, and the Leftovers follow.
+        self.apps_started = false;
+        if matches!(self.screen_shown, Screen::Uninstall | Screen::Leftovers) {
+            self.start_apps_discovery();
+        }
         Some(root)
     }
 
@@ -75,7 +82,10 @@ impl Session {
     /// second job would drop the first one's results, and a new dialog would
     /// hide what is on screen. Checked here so no front end has to remember.
     fn busy(&mut self) -> bool {
-        let busy = self.job.is_some() || self.cmd_job.is_some() || self.dialog.is_some();
+        let busy = self.job.is_some()
+            || self.cmd_job.is_some()
+            || self.restore_job.is_some()
+            || self.dialog.is_some();
         if busy {
             self.notice = Some("Finish what is open first".to_string());
         }
@@ -104,6 +114,8 @@ impl Session {
                 safety: self.policy.classify_real(path),
                 needs_admin: !path.starts_with(self.policy.home())
                     && path.parent().is_none_or(|p| !crate::elevate::can_write(p)),
+                warn: self.part_warning(path),
+                key: crate::elevate::identity_key(path).ok(),
             })
             .collect();
         items.sort_by(|a, b| {
@@ -120,7 +132,8 @@ impl Session {
             (false, Some(j)) => (j.base, true),
             _ => (Space::default(), false),
         };
-        let problems = self.docker_problems();
+        let mut problems = self.docker_problems();
+        problems.extend(self.receipt_pair_problems());
         self.open_dialog(Dialog::Review(Review {
             items,
             commands,
@@ -129,6 +142,22 @@ impl Session {
             space,
             problems,
         }));
+    }
+
+    /// The warning an app's page puts on this folder (its profile data).
+    fn part_warning(&self, path: &Path) -> Option<String> {
+        let input = self.apps_input.as_ref()?;
+        let left = match &input.leftovers {
+            crate::catalog::leftovers::LeftoversState::Ready(g) => g.as_slice(),
+            _ => &[],
+        };
+        input
+            .installed
+            .iter()
+            .flat_map(|g| g.parts.iter())
+            .chain(left.iter().flat_map(|g| g.parts.iter()))
+            .find(|p| p.path == path)
+            .and_then(|p| p.warn.clone())
     }
 
     /// `x`: the review becomes the "delete for good" question.
@@ -201,13 +230,32 @@ impl Session {
         let Some(Dialog::Manual(m)) = &self.dialog else {
             return false;
         };
+        if let Some(id) = m.restore.clone() {
+            let usage = self.held.iter().find(|i| i.id == id).map(HeldItem::usage);
+            if self.holding.forget_restored(&id).is_ok()
+                && let Some(u) = usage
+            {
+                self.accounting.record_restore(u);
+                self.list_is_out_of_date();
+            }
+        }
         // Slots whose item never arrived are given back.
+        let Some(Dialog::Manual(m)) = &self.dialog else {
+            return false;
+        };
         for r in &m.slots {
             if std::fs::symlink_metadata(&r.payload).is_err() {
                 self.holding.unreserve(r);
+            } else {
+                // Moved by hand with sudo: a restore needs the password too.
+                let _ = self.holding.mark_elevated(&r.item.id);
             }
         }
         self.dialog = None;
+        // What was moved by hand is gone from the lists too: the marks of
+        // paths that no longer exist go and the scan forgets them.
+        self.moves_done(Usage::default(), Usage::default());
+        self.config_hints.clear();
         self.refresh_held();
         true
     }
@@ -218,12 +266,26 @@ impl Session {
             return;
         }
         match self.held.iter().find(|i| i.id == id).cloned() {
-            Some(item) => match self.holding.restore(&item.id) {
-                Ok(_) => {
-                    self.accounting.record_restore(item.usage());
-                    self.list_is_out_of_date();
-                    self.notice = Some(format!("Restored {}", item.held_name));
+            Some(item) => match self.holding.restore_plan(&item.id) {
+                Ok(RestorePlan::NeedsPassword { from, to, uid, gid }) => {
+                    self.open_dialog(Dialog::ConfirmRestore(RestoreTarget {
+                        id: item.id.clone(),
+                        name: item.held_name.clone(),
+                        original: to,
+                        from,
+                        uid,
+                        gid,
+                        usage: item.usage(),
+                    }));
                 }
+                Ok(RestorePlan::Direct) => match self.holding.restore(&item.id) {
+                    Ok(_) => {
+                        self.accounting.record_restore(item.usage());
+                        self.list_is_out_of_date();
+                        self.notice = Some(format!("Restored {}", item.held_name));
+                    }
+                    Err(e) => self.notice = Some(e.to_string()),
+                },
                 Err(e) => self.notice = Some(e.to_string()),
             },
             None => self.notice = Some("That item is no longer in ToBeDeleted".to_string()),
@@ -447,7 +509,10 @@ impl Session {
             let needs_explicit = match &self.dialog {
                 Some(Dialog::Review(r)) => r.needs_y(),
                 Some(
-                    Dialog::Irreversible(_) | Dialog::ConfirmForever(_) | Dialog::QuitWarning(_),
+                    Dialog::Irreversible(_)
+                    | Dialog::ConfirmForever(_)
+                    | Dialog::ConfirmRestore(_)
+                    | Dialog::QuitWarning(_),
                 ) => true,
                 _ => false,
             };
@@ -473,6 +538,7 @@ impl Session {
             Some(Dialog::Review(r)) => self.run_delete(r, DeleteMode::SoftOnly),
             Some(Dialog::Irreversible(r)) => self.run_delete(r, DeleteMode::SoftThenEmpty),
             Some(Dialog::ConfirmForever(t)) => self.run_forever(t),
+            Some(Dialog::ConfirmRestore(t)) => self.run_restore(t),
             Some(Dialog::Deleting(p)) => {
                 self.dialog = Some(Dialog::Deleting(p));
                 return false;
@@ -485,6 +551,77 @@ impl Session {
             None => return false,
         }
         true
+    }
+
+    /// The privileged step, built the same way for a delete and a restore.
+    fn elevator(&self) -> crate::elevate::OsascriptElevator {
+        crate::elevate::OsascriptElevator {
+            runner: Arc::clone(&self.runner),
+            policy: Arc::clone(&self.policy),
+            items_dir: self.holding.dir().join("items"),
+            run_programs: crate::catalog::appmgr::Managers::system().port,
+        }
+    }
+
+    /// Give a root-owned item back to root through the password prompt. The
+    /// prompt waits for a person, so it runs on a thread.
+    fn run_restore(&mut self, t: RestoreTarget) {
+        let elevator = self.elevator();
+        let op = crate::elevate::ElevatedOp::Put {
+            from: t.from.clone(),
+            to: t.original.clone(),
+            uid: t.uid,
+            gid: t.gid,
+        };
+        self.notice = Some("Waiting for your password...".to_string());
+        let handle = std::thread::spawn(move || elevator.run_batch(&[op]));
+        self.restore_job = Some((t, handle));
+    }
+
+    /// The restore's prompt finished: the filesystem says whether it worked.
+    pub(crate) fn poll_restore(&mut self) {
+        if !self
+            .restore_job
+            .as_ref()
+            .is_some_and(|(_, h)| h.is_finished())
+        {
+            return;
+        }
+        let Some((t, handle)) = self.restore_job.take() else {
+            return;
+        };
+        let result = handle
+            .join()
+            .unwrap_or_else(|_| Err(ElevateError::Failed("the restore thread panicked".into())));
+        if self.holding.forget_restored(&t.id).is_ok() {
+            self.accounting.record_restore(t.usage);
+            self.list_is_out_of_date();
+            self.notice = Some(format!("Restored {}", t.name));
+        } else {
+            let reason = match result {
+                Err(e) => e.to_string(),
+                Ok(()) => "the item is still in ToBeDeleted".to_string(),
+            };
+            let (from, to) = (t.from.to_string_lossy(), t.original.to_string_lossy());
+            self.notice = Some(format!("{} was not restored ({reason})", t.name));
+            self.open_dialog(Dialog::Manual(Manual {
+                reason,
+                // One line, guarded like the script: never into something that
+                // appeared at the original place meanwhile.
+                lines: vec![format!(
+                    "[ ! -e {to} ] && [ ! -L {to} ] && sudo /bin/mv -- {} {to} && sudo /usr/sbin/chown -R {}:{} {to}",
+                    shell_quote(&from),
+                    t.uid,
+                    t.gid,
+                    to = shell_quote(&to)
+                )],
+                copied: false,
+                slots: Vec::new(),
+                restore: Some(t.id.clone()),
+            }));
+        }
+        self.refresh_held();
+        self.changes.push(Change::Rows);
     }
 
     /// `c` in the "run it yourself" dialog: put the commands on the clipboard.
@@ -510,12 +647,16 @@ impl Session {
         let failed = std::mem::take(&mut self.job_failed);
         let user = crate::elevate::current_user().unwrap_or_default();
         let (mut slots, mut lines) = (Vec::new(), Vec::new());
+        let daemons = crate::elevate::Elevator::daemons_dir(&self.elevator());
         for path in failed {
             if std::fs::symlink_metadata(&path).is_err() {
                 continue;
             }
             let usage = self.job_usage.get(&path).copied().unwrap_or_default();
             if let Ok(r) = self.holding.reserve(&self.policy, &path, usage) {
+                // A launch daemon is stopped first, as the password step does:
+                // moving its file alone would leave it running without one.
+                lines.extend(daemon_stop_line(&path, &daemons));
                 lines.push(format!(
                     "sudo /bin/mv -- {} {}",
                     shell_quote(&path.to_string_lossy()),
@@ -535,6 +676,7 @@ impl Session {
                 lines,
                 copied: false,
                 slots,
+                restore: None,
             }));
         }
     }
@@ -560,14 +702,132 @@ impl Session {
                         can_force: spec.can_force(),
                         force: false,
                         group: Vec::new(),
-                        warn: notes.warn.clone(),
+                        warn: crate::catalog::appmgr::review_warn(id, notes.warn.clone()),
                     })
                 }
                 _ => None,
             })
             .chain(self.docker_review_commands())
             .chain(self.snap_review_commands())
+            .chain(self.after_removal_commands())
             .collect()
+    }
+
+    /// An installer receipt is two files; with only one marked, `pkgutil` would
+    /// find a broken receipt. The review explains and runs nothing.
+    pub(crate) fn receipt_pair_problems(&self) -> Vec<String> {
+        use crate::catalog::apppolicy::{RECEIPTS_DIR, receipt_file_id};
+        let mut out = Vec::new();
+        for path in self.marks.keys() {
+            let Some(id) = receipt_file_id(path) else {
+                continue;
+            };
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            let other = if ext == "plist" { "bom" } else { "plist" };
+            let sibling = Path::new(RECEIPTS_DIR).join(format!("{id}.{other}"));
+            if !self.marks.contains_key(&sibling) {
+                out.push(format!(
+                    "The installer receipt of {id} is two files: mark both ({id}.{other} is not marked)"
+                ));
+            }
+        }
+        out
+    }
+
+    /// The marked app bundles (a folder ending `.app`).
+    fn marked_bundles(&self) -> Vec<PathBuf> {
+        self.marks
+            .keys()
+            .filter(|p| p.extension().is_some_and(|e| e == "app"))
+            .cloned()
+            .collect()
+    }
+
+    /// What runs after a marked bundle is moved: forget it in Launch Services
+    /// and, if the Dock has a tile of it, remove the tile and restart the Dock
+    /// once. Listed like any command so it is seen before `y`.
+    fn after_removal_commands(&self) -> Vec<ReviewCommand> {
+        use crate::catalog::afterremoval as ar;
+        let bundles = self.marked_bundles();
+        let make =
+            |id: String, line: String, spec: CommandSpec, warn: Option<String>| ReviewCommand {
+                id,
+                tool: "After removal".to_string(),
+                line,
+                spec,
+                up_to: 0,
+                path: PathBuf::new(),
+                can_force: false,
+                force: false,
+                group: Vec::new(),
+                warn,
+            };
+        let mut out: Vec<ReviewCommand> = bundles
+            .iter()
+            .map(|b| {
+                let spec = ar::lsregister_spec(b);
+                make(ar::lsregister_id(b), spec.display(), spec, None)
+            })
+            .collect();
+        if let Some(spec) = ar::dock_edit(self.runner.as_ref(), &bundles) {
+            let mut c = make(
+                ar::DOCK_ID.to_string(),
+                format!(
+                    "{} && {}",
+                    spec.display(),
+                    ar::killall_dock_spec().display()
+                ),
+                spec,
+                Some("removes the Dock tile of a removed app and restarts the Dock".into()),
+            );
+            c.group = vec![(ar::DOCK_RESTART_ID.to_string(), ar::killall_dock_spec())];
+            out.push(c);
+        }
+        out
+    }
+
+    /// Just before the commands run, the folders have moved (or not): keep an
+    /// after-removal command only for a bundle that is really gone, and read
+    /// the Dock again so the edit is made from what it is now.
+    fn prune_after_removal(&mut self) {
+        use crate::catalog::afterremoval as ar;
+        let bundles: Vec<PathBuf> = self
+            .pending_commands
+            .iter()
+            .filter_map(|(id, _)| ar::lsregister_bundle(id))
+            .collect();
+        let gone: Vec<PathBuf> = bundles
+            .iter()
+            .filter(|b| std::fs::symlink_metadata(b).is_err())
+            .cloned()
+            .collect();
+        let fresh = ar::dock_edit(self.runner.as_ref(), &gone);
+        let keep = |id: &str| match ar::lsregister_bundle(id) {
+            Some(b) => gone.contains(&b),
+            None if id == ar::DOCK_ID || id == ar::DOCK_RESTART_ID => fresh.is_some(),
+            None => true,
+        };
+        self.pending_commands.retain(|(id, _)| keep(id));
+        self.pending_meta.retain(|m| keep(&m.id));
+        // The Dock edit and the unregistering come first, while the Dock was
+        // just read (the other commands can take minutes); the restart of the
+        // Dock stays last, once, at the end of the whole review.
+        let first = |id: &str| id.starts_with(ar::PREFIX) && id != ar::DOCK_RESTART_ID;
+        self.pending_commands
+            .sort_by_key(|(id, _)| (!first(id), id == ar::DOCK_RESTART_ID));
+        self.pending_meta.sort_by_key(|m| !first(&m.id));
+        if let Some(spec) = fresh {
+            for (id, s) in &mut self.pending_commands {
+                if id == ar::DOCK_ID {
+                    *s = spec.clone();
+                }
+            }
+            for m in &mut self.pending_meta {
+                if m.id == ar::DOCK_ID {
+                    m.spec = spec.clone();
+                }
+            }
+        }
     }
 
     /// Start the delete on a background thread and show its progress.
@@ -587,44 +847,64 @@ impl Session {
         self.job_failure = None;
         self.last_moves = (Usage::default(), Usage::default(), 0);
         self.cmd_outcomes.clear();
-        self.pending_commands = review
-            .commands
+        // A MacPorts removal runs in the password batch, not as the user.
+        let (mut runs, mut commands) = (Vec::new(), Vec::new());
+        for c in review.commands.iter().cloned() {
+            match crate::catalog::appmgr::port_run(&c.id, &c.spec) {
+                Some(op) => runs.push(crate::jobs::PortRun {
+                    op,
+                    bundle: c.path.clone(),
+                }),
+                None => commands.push(c),
+            }
+        }
+        self.pending_commands = commands
             .iter()
             .flat_map(|c| {
                 std::iter::once((c.id.clone(), c.effective_spec())).chain(c.group.iter().cloned())
             })
             .collect();
-        self.pending_meta = review.commands.clone();
-        let ids: Vec<String> = review.commands.iter().map(|c| c.id.clone()).collect();
+        self.pending_meta = commands.clone();
+        let ids: Vec<String> = commands.iter().map(|c| c.id.clone()).collect();
         self.docker_note_vm_before(&ids);
-        self.docker_note_expected_gone(&review.commands);
-        if items.is_empty() {
-            self.start_commands();
+        self.docker_note_expected_gone(&commands);
+        if items.is_empty() && runs.is_empty() {
+            self.prune_after_removal();
+            if self.pending_commands.is_empty() {
+                // Only after-removal commands were listed, and none applies.
+                self.pending_meta.clear();
+                self.commands_done();
+            } else {
+                self.start_commands();
+            }
             return;
         }
         let items_total: Usage = items.iter().map(|(_, u)| *u).sum();
         self.open_dialog(Dialog::Deleting(DeleteProgress {
             done: 0,
-            total: items.len() * phases,
+            total: items.len() * phases + runs.len(),
             usage: Usage::default(),
             of: (0..phases).fold(Usage::default(), |acc, _| acc + items_total),
             phase: Phase::Moving,
             current: PathBuf::new(),
         }));
+        let expected: std::collections::HashMap<PathBuf, String> = review
+            .items
+            .iter()
+            .filter_map(|i| Some((i.path.clone(), i.key.clone()?)))
+            .collect();
         self.job_failed.clear();
         self.job_usage = items.iter().cloned().collect();
-        let elevator = Arc::new(crate::elevate::OsascriptElevator {
-            runner: Arc::clone(&self.runner),
-            policy: Arc::clone(&self.policy),
-            items_dir: self.holding.dir().join("items"),
-        });
-        self.job = Some(DeleteJob::start_guarded(
+        let elevator = Arc::new(self.elevator());
+        self.job = Some(DeleteJob::start_checked(
             Arc::clone(&self.holding),
             Arc::clone(&self.policy),
             items,
             mode,
             elevator,
             self.temp_guard(),
+            runs,
+            expected,
         ));
     }
 
@@ -671,6 +951,9 @@ impl Session {
         }
         if let Some((moved, emptied, failures)) = finished {
             self.job = None;
+            // After-removal commands only for bundles that really moved: when
+            // none is left, a refused move still gets its manual-commands dialog.
+            self.prune_after_removal();
             if !self.pending_commands.is_empty() {
                 // The folders are moved; now the tools' own commands run.
                 self.moves_done(moved, emptied);
@@ -715,6 +998,7 @@ impl Session {
                 retry: Vec::new(),
                 started_tick: tick,
                 vm_disk: None,
+                hints: std::mem::take(&mut self.config_hints),
             }),
             DeleteMode::SoftOnly => {
                 let mut msg = format!(
@@ -727,10 +1011,62 @@ impl Session {
                         msg.push_str(&format!(" ({reason})"));
                     }
                 }
+                let hints = std::mem::take(&mut self.config_hints);
+                if !hints.is_empty() {
+                    msg.push_str(&format!(". {}", hints.join("; ")));
+                }
                 Dialog::Notice(msg)
             }
         };
         self.open_dialog(dialog);
+    }
+
+    /// Which of the user's config files still mention the removed paths, as
+    /// lines for the finish step (at most five, then a count). Read-only.
+    fn hints_for(&self, gone: &[PathBuf]) -> Vec<String> {
+        use crate::catalog::confighint::{hint_line, mentions};
+        let home = self.policy.home();
+        let found = mentions(home, gone);
+        let mut lines: Vec<String> = self.leftover_lines(gone);
+        if let Some(why) = gone
+            .iter()
+            .find_map(|p| crate::catalog::afterremoval::restart_reason(p))
+        {
+            lines.push(format!("Restart the Mac to stop {why} that was removed"));
+        }
+        lines.extend(found.iter().take(5).map(|(f, r)| hint_line(home, f, r)));
+        if found.len() > 5 {
+            lines.push(format!("and {} more", found.len() - 5));
+        }
+        lines
+    }
+
+    /// For each removed app bundle: how many other things of that app (known
+    /// from its Uninstall group) are still on disk. Reads only the group the
+    /// page already holds; the Leftovers page lists them after `R`.
+    fn leftover_lines(&self, gone: &[PathBuf]) -> Vec<String> {
+        let Some(input) = &self.apps_input else {
+            return Vec::new();
+        };
+        input
+            .installed
+            .iter()
+            .filter(|g| gone.contains(&g.app.path))
+            .filter_map(|g| {
+                let n = g
+                    .parts
+                    .iter()
+                    .filter(|p| p.path != g.app.path && std::fs::symlink_metadata(&p.path).is_ok())
+                    .count();
+                (n > 0).then(|| {
+                    format!(
+                        "{n} {} of {} still on disk (see Leftovers after R)",
+                        if n == 1 { "thing" } else { "things" },
+                        g.app.name
+                    )
+                })
+            })
+            .collect()
     }
 
     /// Book what a move job did and refresh everything that shows it.
@@ -751,6 +1087,10 @@ impl Session {
             .collect();
         self.marks
             .retain(|p, _| std::fs::symlink_metadata(p).is_ok());
+        // A later call with nothing new (the finish step books again) keeps them.
+        if !gone.is_empty() {
+            self.config_hints = self.hints_for(&gone);
+        }
         self.refresh_queue
             .extend(gone.into_iter().map(Refresh::Gone));
         self.marks_changed();
@@ -897,6 +1237,7 @@ impl Session {
             retry,
             started_tick: self.tick,
             vm_disk,
+            hints: std::mem::take(&mut self.config_hints),
         };
         self.open_dialog(Dialog::Finish(finish));
         if self.quit_after_job {
@@ -929,6 +1270,17 @@ impl Session {
             current: PathBuf::new(),
         }));
         self.job = Some(DeleteJob::empty_held(Arc::clone(&self.holding), items));
+    }
+}
+
+/// `sudo launchctl bootout system/<label>` for a plist of the daemons folder.
+fn daemon_stop_line(path: &Path, daemons: &Path) -> Option<String> {
+    match crate::elevate::bootout_op(path, daemons)? {
+        crate::elevate::ElevatedOp::Bootout { target } => Some(format!(
+            "sudo /bin/launchctl bootout {}",
+            shell_quote(&target)
+        )),
+        _ => None,
     }
 }
 
@@ -1032,6 +1384,7 @@ mod tests {
                 regen: String::new(),
                 note: None,
                 kept: false,
+                tier: crate::catalog::appfiles::Tier::Certain,
                 locked: None,
                 shared_with: Vec::new(),
             })
@@ -1168,6 +1521,170 @@ mod tests {
         assert!(s.confirm(id, Consent::Explicit));
     }
 
+    fn dock_with(app: &Path) -> String {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>persistent-apps</key><array><dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>file://{}/</string></dict></dict></dict></array></dict></plist>"#,
+            app.display()
+        )
+    }
+
+    #[test]
+    fn the_manual_lines_for_a_daemon_stop_it_before_the_move() {
+        let d = tempfile::tempdir().unwrap();
+        let plist = d.path().join("dev.x.stubborn.plist");
+        std::fs::write(
+            &plist,
+            r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>dev.x.stubborn</string></dict></plist>"#,
+        )
+        .unwrap();
+        assert_eq!(
+            super::daemon_stop_line(&plist, d.path()).as_deref(),
+            Some("sudo /bin/launchctl bootout 'system/dev.x.stubborn'")
+        );
+        // Anything else gets no such line.
+        assert_eq!(super::daemon_stop_line(&d.path().join("x"), d.path()), None);
+        assert_eq!(
+            super::daemon_stop_line(&plist, Path::new("/elsewhere")),
+            None
+        );
+    }
+
+    #[test]
+    fn one_receipt_file_marked_without_its_pair_blocks_the_review() {
+        use crate::catalog::apppolicy::RECEIPTS_DIR;
+        let (_dir, _home, mut s) = session(&["a.txt"]);
+        let dir = Path::new(RECEIPTS_DIR);
+        s.insert_mark(dir.join("dev.x.pkg.plist"), Usage::default());
+        let p = s.receipt_pair_problems();
+        assert_eq!(p.len(), 1, "{p:?}");
+        assert!(p[0].contains("dev.x.pkg.bom"), "{p:?}");
+        s.insert_mark(dir.join("dev.x.pkg.bom"), Usage::default());
+        assert!(s.receipt_pair_problems().is_empty());
+    }
+
+    #[test]
+    fn killall_dock_is_listed_in_the_review_commands() {
+        let (_dir, home, mut s) = session(&["Foo.app/Contents/x"]);
+        let app = home.join("Foo.app");
+        let fake = FakeRunner::new(&[])
+            .answering(&[("defaults export com.apple.dock -", &dock_with(&app))]);
+        s.runner = Arc::new(fake);
+        assert!(s.toggle_path(app.clone(), Usage::default(), "Foo.app"));
+        s.open_review();
+        let Some(Dialog::Review(r)) = &s.dialog else {
+            panic!("no review")
+        };
+        let ids: Vec<&str> = r.commands.iter().map(|c| c.id.as_str()).collect();
+        assert!(
+            ids.iter().any(|i| i.starts_with("after:lsregister:")),
+            "{ids:?}"
+        );
+        let dock = r
+            .commands
+            .iter()
+            .find(|c| c.id == "after:dock")
+            .expect("dock");
+        assert_eq!(dock.group[0].1.display(), "killall Dock");
+    }
+
+    #[test]
+    fn killall_dock_once_at_end_and_only_if_changed() {
+        // Tile present: import then one killall, after the lsregister.
+        let (_dir, home, mut s) = session(&["Foo.app/Contents/x"]);
+        let app = home.join("Foo.app");
+        let fake = Arc::new(
+            FakeRunner::new(&[])
+                .answering(&[("defaults export com.apple.dock -", &dock_with(&app))]),
+        );
+        s.runner = fake.clone();
+        assert!(s.toggle_path(app.clone(), Usage::default(), "Foo.app"));
+        confirm_review(&mut s);
+        poll_until(&mut s, "the commands", |_, _| fake.calls().len() >= 3);
+        let shown: Vec<String> = fake.calls().iter().map(|c| c.display()).collect();
+        assert!(!app.exists());
+        assert_eq!(
+            shown.iter().filter(|c| *c == "killall Dock").count(),
+            1,
+            "{shown:?}"
+        );
+        assert!(shown.last().unwrap() == "killall Dock", "{shown:?}");
+        assert!(
+            shown.iter().any(|c| c.starts_with("lsregister -u")),
+            "{shown:?}"
+        );
+
+        // No tile: lsregister only, no import and no killall.
+        let (_dir, home, mut s) = session(&["Bar.app/Contents/x"]);
+        let fake = Arc::new(FakeRunner::new(&[]));
+        s.runner = fake.clone();
+        assert!(s.toggle_path(home.join("Bar.app"), Usage::default(), "Bar.app"));
+        confirm_review(&mut s);
+        poll_until(&mut s, "the command", |_, _| !fake.calls().is_empty());
+        std::thread::sleep(Duration::from_millis(100));
+        let shown: Vec<String> = fake.calls().iter().map(|c| c.display()).collect();
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert!(shown[0].starts_with("lsregister -u"));
+    }
+
+    #[test]
+    fn dock_edit_runs_before_slow_commands_and_the_restart_is_last() {
+        use crate::catalog::afterremoval as ar;
+        let (_dir, home, mut s) = session(&["a.txt"]);
+        let gone = home.join("Gone.app");
+        let fake = FakeRunner::new(&[])
+            .answering(&[("defaults export com.apple.dock -", &dock_with(&gone))]);
+        s.runner = Arc::new(fake);
+        let tool = CommandSpec::new("pnpm", &["store", "prune"]);
+        s.pending_commands = vec![
+            ("pnpm:store".into(), tool),
+            (ar::DOCK_ID.into(), ar::killall_dock_spec()),
+            (ar::DOCK_RESTART_ID.into(), ar::killall_dock_spec()),
+            (ar::lsregister_id(&gone), ar::lsregister_spec(&gone)),
+            ("docker:x".into(), CommandSpec::new("docker", &["rm", "x"])),
+        ];
+        s.prune_after_removal();
+        let ids: Vec<&str> = s.pending_commands.iter().map(|(i, _)| i.as_str()).collect();
+        assert_eq!(ids.last(), Some(&ar::DOCK_RESTART_ID), "{ids:?}");
+        let pos = |p: &str| ids.iter().position(|i| *i == p).unwrap();
+        assert!(pos(ar::DOCK_ID) < pos("pnpm:store"), "{ids:?}");
+        assert!(
+            pos(&ar::lsregister_id(&gone)) < pos("pnpm:store"),
+            "{ids:?}"
+        );
+        assert!(
+            pos("pnpm:store") < pos("docker:x"),
+            "tool order kept: {ids:?}"
+        );
+    }
+
+    #[test]
+    fn an_after_removal_command_for_a_bundle_that_did_not_move_is_dropped() {
+        let (_dir, home, mut s) = session(&["Foo.app/Contents/x"]);
+        let app = home.join("Foo.app");
+        let fake = Arc::new(
+            FakeRunner::new(&[])
+                .answering(&[("defaults export com.apple.dock -", &dock_with(&app))]),
+        );
+        s.runner = fake.clone();
+        s.pending_commands = vec![
+            (
+                crate::catalog::afterremoval::lsregister_id(&app),
+                crate::catalog::afterremoval::lsregister_spec(&app),
+            ),
+            (
+                "after:dock".into(),
+                crate::catalog::afterremoval::killall_dock_spec(),
+            ),
+            (
+                "after:dock-restart".into(),
+                crate::catalog::afterremoval::killall_dock_spec(),
+            ),
+        ];
+        // The bundle is still there: nothing may run.
+        s.prune_after_removal();
+        assert!(s.pending_commands.is_empty(), "{:?}", s.pending_commands);
+    }
+
     /// The session itself refuses; a front end need not remember to.
     #[test]
     fn nothing_replaces_a_running_job_or_an_open_dialog() {
@@ -1207,6 +1724,28 @@ mod tests {
     }
 
     #[test]
+    fn running_the_manual_commands_by_hand_drops_the_item_from_the_list() {
+        let (_dir, home, mut s) = session(&["stuck/f"]);
+        let stuck = home.join("stuck");
+        assert!(s.toggle_path(stuck.clone(), Usage::new(4096, 4096), "stuck"));
+        s.job_usage.insert(stuck.clone(), Usage::new(4096, 4096));
+        s.job_failed.push(stuck.clone());
+        s.open_manual("test".into());
+        let Some(Dialog::Manual(m)) = &s.dialog else {
+            panic!("no manual dialog")
+        };
+        // The person runs the `mv` by hand.
+        std::fs::rename(&stuck, &m.slots[0].payload).unwrap();
+        assert!(s.manual_ran());
+        assert!(
+            s.marks.is_empty(),
+            "{:?}",
+            s.marks.keys().collect::<Vec<_>>()
+        );
+        assert!(s.config_hints.is_empty());
+    }
+
+    #[test]
     fn finish_now_books_no_slot_nobody_will_fill() {
         // A move that failed outside home would open "run it yourself".
         let (_dir, home, mut s) = session(&["work/f", "stuck/f"]);
@@ -1215,6 +1754,203 @@ mod tests {
         s.job_failed.push(home.join("stuck"));
         let s = finish_within_five_seconds(s);
         assert_eq!(s.holding.list().unwrap().len(), 1, "only what moved");
+    }
+
+    /// An item moved through the password step whose original folder is locked.
+    fn locked_elevated_item(s: &mut Session, home: &Path) -> (String, PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let target = home.join("lock/f");
+        crate::testutil::write(&target, 10);
+        let item = s
+            .holding
+            .move_in(&s.policy, &target, Usage::new(10, 4096))
+            .unwrap();
+        s.holding.mark_elevated(&item.id).unwrap();
+        std::fs::set_permissions(home.join("lock"), std::fs::Permissions::from_mode(0o555))
+            .unwrap();
+        s.refresh_held();
+        let payload = s.holding.dir().join("items").join(&item.id).join("payload");
+        (item.id, target, payload)
+    }
+
+    fn unlock(home: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(home.join("lock"), std::fs::Permissions::from_mode(0o755));
+    }
+
+    #[test]
+    fn restoring_a_root_item_asks_first_and_needs_y() {
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let (_dir, home, mut s) = session(&["x"]);
+        let runner = Arc::new(FakeRunner::new(&[]));
+        s.runner = runner.clone();
+        let (id, _, _) = locked_elevated_item(&mut s, &home);
+        s.restore(&id);
+        assert!(matches!(s.dialog, Some(Dialog::ConfirmRestore(_))));
+        assert!(
+            !s.confirm(s.dialog_id, Consent::DefaultKey),
+            "Enter never confirms"
+        );
+        assert!(runner.calls().is_empty(), "no prompt yet");
+        unlock(&home);
+    }
+
+    #[test]
+    fn confirming_a_root_restore_runs_one_put_through_the_prompt() {
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let (_dir, home, mut s) = session(&["x"]);
+        let runner = Arc::new(FakeRunner::new(&[]));
+        s.runner = runner.clone();
+        let (id, target, payload) = locked_elevated_item(&mut s, &home);
+        s.restore(&id);
+        assert!(s.confirm(s.dialog_id, Consent::Explicit));
+        poll_until(&mut s, "the prompt", |s, _| s.restore_job.is_none());
+        let calls = runner.calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].program, "/usr/bin/osascript");
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        let rec: Vec<&str> = calls[0].args[3..].iter().map(String::as_str).collect();
+        assert_eq!(
+            rec,
+            [
+                "put",
+                payload.to_str().unwrap(),
+                target.to_str().unwrap(),
+                &format!("{uid}:{gid}")
+            ]
+        );
+        unlock(&home);
+    }
+
+    #[test]
+    fn a_root_restore_the_filesystem_did_not_do_is_reported_not_forgotten() {
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let (_dir, home, mut s) = session(&["x"]);
+        s.runner = Arc::new(FakeRunner::new(&[]));
+        let (id, _, _) = locked_elevated_item(&mut s, &home);
+        s.restore(&id);
+        s.confirm(s.dialog_id, Consent::Explicit);
+        poll_until(&mut s, "the prompt", |s, _| s.restore_job.is_none());
+        assert_eq!(s.holding.list().unwrap().len(), 1, "still held");
+        assert!(
+            s.notice
+                .as_deref()
+                .is_some_and(|n| n.contains("not restored"))
+        );
+        unlock(&home);
+    }
+
+    /// Every `run` is the user closing the password dialog.
+    struct Cancelling;
+
+    impl crate::catalog::CommandRunner for Cancelling {
+        fn run(
+            &self,
+            _: &CommandSpec,
+            _: &crate::catalog::RunControl,
+        ) -> crate::catalog::CommandResult {
+            crate::catalog::CommandResult {
+                ok: false,
+                cancelled: false,
+                output_tail: "execution error: User canceled. (-128)".into(),
+            }
+        }
+        fn query(&self, _: &CommandSpec) -> Option<String> {
+            None
+        }
+        fn available(&self, _: &str) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_cancelled_root_restore_shows_the_manual_commands_and_forgets_after_you_ran_them() {
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let (_dir, home, mut s) = session(&["x"]);
+        s.runner = Arc::new(Cancelling);
+        let (id, target, payload) = locked_elevated_item(&mut s, &home);
+        s.restore(&id);
+        s.confirm(s.dialog_id, Consent::Explicit);
+        poll_until(&mut s, "the prompt", |s, _| s.restore_job.is_none());
+        let Some(Dialog::Manual(m)) = &s.dialog else {
+            panic!("expected the manual dialog, got {:?}", s.dialog);
+        };
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        assert_eq!(m.lines.len(), 1);
+        let (q_from, q_to) = (
+            super::shell_quote(payload.to_str().unwrap()),
+            super::shell_quote(target.to_str().unwrap()),
+        );
+        assert_eq!(
+            m.lines[0],
+            format!(
+                "[ ! -e {q_to} ] && [ ! -L {q_to} ] && sudo /bin/mv -- {q_from} {q_to} && sudo /usr/sbin/chown -R {uid}:{gid} {q_to}"
+            )
+        );
+        // "I ran the commands": the payload is back, so the entry goes.
+        std::fs::rename(&payload, &target).ok();
+        unlock(&home);
+        std::fs::rename(&payload, &target).ok();
+        assert!(s.manual_ran());
+        assert!(s.holding.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn items_the_user_moved_by_hand_become_elevated_so_a_restore_asks_the_password() {
+        let (_dir, home, mut s) = session(&["stuck/f"]);
+        let slot = s
+            .holding
+            .reserve(&s.policy, &home.join("stuck"), Usage::new(9, 9))
+            .unwrap();
+        std::fs::rename(home.join("stuck"), &slot.payload).unwrap(); // "sudo mv" done
+        let id = slot.item.id.clone();
+        s.open_dialog(Dialog::Manual(Manual {
+            reason: String::new(),
+            lines: Vec::new(),
+            copied: false,
+            slots: vec![slot],
+            restore: None,
+        }));
+        assert!(s.manual_ran());
+        let item = s
+            .holding
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|i| i.id == id)
+            .unwrap();
+        assert!(item.elevated);
+    }
+
+    #[test]
+    fn a_restore_conflict_is_refused_before_any_prompt() {
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let (_dir, home, mut s) = session(&["x"]);
+        let runner = Arc::new(FakeRunner::new(&[]));
+        s.runner = runner.clone();
+        let (id, target, _) = locked_elevated_item(&mut s, &home);
+        unlock(&home);
+        crate::testutil::write(&target, 5);
+        std::fs::set_permissions(
+            home.join("lock"),
+            std::os::unix::fs::PermissionsExt::from_mode(0o555),
+        )
+        .unwrap();
+        s.restore(&id);
+        assert!(s.dialog.is_none());
+        assert!(runner.calls().is_empty());
+        assert!(s.notice.is_some());
+        unlock(&home);
     }
 
     #[test]
@@ -1229,6 +1965,7 @@ mod tests {
             lines: Vec::new(),
             copied: false,
             slots: vec![slot],
+            restore: None,
         }));
         let s = finish_within_five_seconds(s);
         assert!(s.holding.list().unwrap().is_empty());

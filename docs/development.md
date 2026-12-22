@@ -55,6 +55,21 @@ Rules the front end must keep:
   Dock Quit cannot be cancelled, so `RunEvent::Exit` blocks until no job runs
   (`quit::finish`); nothing there may use `println!`.
 
+## Manual test: the password step (milestone 8)
+
+The real `osascript` prompt, a cancelled prompt and a session with no GUI are tested only with fakes. Before a release that changes `elevate.rs`, run this list on a Mac with a **throwaway app and a throwaway launch daemon** you install for it (an empty `.app` in `/Applications` and a plist in `/Library/LaunchDaemons` that runs `/bin/sleep 3600`, owned by root). Write the result next to each line.
+
+1. **Accept.** Mark the throwaway app, review, confirm with `y`, type the password. The app is gone from `/Applications` and is in ToBeDeleted. Expected: one prompt for everything.
+2. **Cancel.** Same, close the prompt. Expected: nothing moved, the "run it yourself" dialog shows the exact `sudo mv` and `chown` lines, `Esc` gives the slots back (`ToBeDeleted/items` has no empty folders).
+3. **No GUI session.** Run from `ssh` into the Mac. Expected: the prompt fails, the manual dialog appears, nothing moved.
+4. **Identity guard.** Mark the app, open the review, then in another terminal replace `/Applications/<app>` by a symlink to another folder (`mv` the app away, `ln -s`). Confirm and type the password. Expected: the symlink is left where it is, the result says "changed since the review, look again", the real app was not touched.
+5. **Daemon bootout, then move.** Load the daemon (`sudo launchctl bootstrap system /Library/LaunchDaemons/<plist>`), mark it, confirm. Expected: `launchctl print system/<label>` says it is not loaded, the plist is in ToBeDeleted, `pgrep -f "sleep 3600"` finds nothing.
+6. **Daemon still running.** Make the daemon ignore a stop (a plist with `KeepAlive` and a program that traps `TERM` is enough), mark it, confirm. Expected: the file stays and the result says "still running after launchctl bootout".
+7. **Restore of a daemon.** Restore the item from ToBeDeleted (`r`). Expected: a question that says it asks for the password, `y`, the prompt, then `ls -l /Library/LaunchDaemons/<plist>` shows `root wheel` and `launchctl bootstrap` loads it again. Also check the same on an old build: the restore fails with a permission error (this confirms the gap the feature closes).
+8. **Cancelled restore.** Restore again and close the prompt. Expected: the manual dialog with `sudo mv` and `chown <uid>:<gid>`; run them by hand, press `r`, the entry leaves ToBeDeleted.
+9. **`port uninstall`.** With MacPorts installed, install a small port with an app bundle, mark its app in Uninstall, confirm. Expected: one prompt, the review row said "asks for your password; cannot be cancelled once started", the app folder is gone and `port installed` no longer lists it.
+10. **Receipt moved out and back** (added with the receipts, milestone 8 Task 19): install a throwaway `.pkg`, move its receipt out through the prompt, `pkgutil --pkgs` must not list it; restore it, `pkgutil --pkgs` must list it again.
+
 ## Design documents
 
 - Design: [`superpowers/specs/2026-11-06-maccleanup-design.md`](superpowers/specs/2026-11-06-maccleanup-design.md)
@@ -112,3 +127,15 @@ git push <remote> vX.Y.Z
 - **After `publish`**: the version is used for good. For a bad release, bump to the next patch version and run the steps again; `cargo yank --version X.Y.Z` hides the bad one from new installs.
 - **`release` failed after `publish`**: re-run only that job from the Actions page.
 - A tag with a hyphen (`v0.11.0-rc.1`) is published as a pre-release; give it its own changelog section.
+
+## Installer receipts (`catalog/receipts.rs`)
+
+Receipts are read with `pkgutil --pkgs-plist`, `--pkg-info-plist <id>` and `--files <id>` through the `CommandRunner` (never `--file-info`, never `--forget`). `tests/fixtures/pkgutil/` holds small hand-made outputs in the real shapes: note that `install-location` is relative to the volume (`Applications`, or empty for `/`). To compare with this Mac: `pkgutil --pkg-info-plist <id>` and `pkgutil --files <id>` (read-only).
+
+## App groups from the signature (`catalog/entitlements.rs`)
+
+The Uninstall page reads `com.apple.security.application-groups` from each app's code signature **in process** with the `security-framework` crate (`SecStaticCode::from_path`) and one hand-written declaration of `SecCodeCopySigningInformation` (the crate has no call for signing information) with the `kSecCSSigningInformation` flag. No subprocess, no password; `codesign` was the fallback and is not needed.
+
+Spike, 2026-12-21, on this Mac: a sandboxed Mac App Store app, a hardened one, an ad-hoc signed one, an unsigned bundle, a damaged one (empty `Info.plist`) and a missing path. Each gave a list, no entitlements, or an error code: no crash, no hang. The first read of a large app (Android Studio, Bing Wallpaper) took about 0.8 to 1.1 s while the system warmed its cache; later reads took 10 to 20 ms. The call cannot be interrupted, so it runs on the discovery thread only.
+
+Manual check on a real Mac: `cargo test --lib entitlements -- --ignored` reads Apple's Notes and expects `group.com.apple.notes`.

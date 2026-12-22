@@ -3,12 +3,12 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use super::appfiles::{AppPart, parts_of, wrappers};
+use super::appfiles::{AppPart, Tier, parts_of, wrappers};
 use super::appmgr::{ManagedApp, Managers, detect};
 use super::apppolicy::is_apple_id;
 use super::apps::{AppBundle, build_index_with, running_executables};
 use super::command::CommandRunner;
-use super::leftovers::{LeftoversState, find_leftovers_with};
+use super::leftovers::{LeftoversState, find_leftovers_with_receipts};
 use crate::bg::Work;
 
 /// One installed app and the places that belong to it.
@@ -37,6 +37,99 @@ pub fn default_roots(home: &Path) -> Vec<PathBuf> {
     ]
 }
 
+pub const USR_LOCAL_LABEL: &str = "Installed outside the usual folders (/usr/local)";
+pub const USR_LOCAL_WARN: &str =
+    "Put in /usr/local by this app's installer; other software may use it too";
+
+/// The places an app's installer receipts add (launch items, helpers, the
+/// shared folders the installer wrote into). The receipt's own `.plist` and
+/// `.bom` are not offered yet: they are root's, behind the system folder rule.
+fn receipt_parts(
+    a: &AppBundle,
+    set: &super::receipts::ReceiptSet,
+    lib: &Path,
+    have: &[AppPart],
+) -> Vec<AppPart> {
+    use super::receipts::{Places, parts_for_app};
+    let mut ids: BTreeSet<String> = std::iter::once(a.id.clone()).collect();
+    let child = format!("{}.", a.id);
+    ids.extend(
+        super::apps::nested_bundles(&a.path)
+            .into_iter()
+            .map(|(id, _)| id)
+            .filter(|id| id.starts_with(&child)),
+    );
+    let places = Places {
+        lib,
+        applications: Path::new("/Applications"),
+        receipts_dir: Path::new("/private/var/db/receipts"),
+    };
+    let Some(found) = parts_for_app(a, &ids, set, places) else {
+        return Vec::new();
+    };
+    let part = |path: PathBuf, label: &str, kept: bool, warn: Option<&str>| AppPart {
+        path,
+        label: label.to_string(),
+        shared_vendor: false,
+        outside_home: true,
+        temp: false,
+        locked: None,
+        tier: if kept { Tier::Likely } else { Tier::Certain },
+        warn: warn.map(str::to_string),
+    };
+    let mut out = Vec::new();
+    // `/Library`'s parent is `/`: the same place in a sandbox.
+    let usr_local = lib
+        .parent()
+        .map_or_else(|| PathBuf::from("/usr/local"), |p| p.join("usr/local"));
+    // Files the installer put in /usr/local, kept and warned about.
+    let (own, others): (
+        Vec<&super::receipts::Receipt>,
+        Vec<&super::receipts::Receipt>,
+    ) = set.receipts.iter().partition(|r| {
+        !r.is_apple()
+            && (ids.iter().any(|i| i.eq_ignore_ascii_case(&r.id))
+                || r.app_bundles().contains(&a.path))
+    });
+    if set.ok {
+        for r in own {
+            for p in super::receipts::usr_local_parts(r, &others, &usr_local) {
+                if !have.iter().any(|x| x.path == p) && !out.iter().any(|x: &AppPart| x.path == p) {
+                    out.push(part(p, USR_LOCAL_LABEL, true, Some(USR_LOCAL_WARN)));
+                }
+            }
+        }
+    }
+    for p in found.strict {
+        if !have.iter().any(|x| x.path == p) {
+            out.push(part(p, "Installer items", false, None));
+        }
+    }
+    for p in found.other {
+        if !have.iter().any(|x| x.path == p) && p != a.path {
+            out.push(part(
+                p,
+                "Other files this installer put down",
+                true,
+                Some("Put down by this app's installer; other software may use it too"),
+            ));
+        }
+    }
+    // The receipt's two files, moved together or not at all; never
+    // `pkgutil --forget`, so a restore brings it back exactly.
+    for p in found.receipt_files {
+        if !have.iter().any(|x| x.path == p) {
+            out.push(part(
+                p,
+                "Installer receipt",
+                false,
+                Some("macOS forgets this package was installed; both files go together, and a restore from To Be Deleted brings it back"),
+            ));
+        }
+    }
+    out
+}
+
 /// Read the apps, their folders and the leftovers. Slow (it asks Spotlight and
 /// walks `/Applications`): call it on a thread.
 pub fn discover_apps(
@@ -44,10 +137,17 @@ pub fn discover_apps(
     lib: &Path,
     roots: &[PathBuf],
     managers: &Managers,
+    temp_roots: &[super::tempfiles::TempRoot],
     runner: &dyn CommandRunner,
     work: &Work,
 ) -> AppsInput {
-    let index = build_index_with(roots, runner, work);
+    let mut index = build_index_with(roots, runner, work);
+    // Installer receipts, read once for every app (`pkgutil`, a few calls).
+    // They also name apps the scan did not find (another folder, Spotlight off).
+    work.begin("reading installer receipts (pkgutil)", 0);
+    let receipts = super::receipts::read_receipts(runner, None);
+    let from_receipts = super::receipts::bundles_for_index(&receipts, &index.apps);
+    index.apps.extend(from_receipts);
     work.begin("checking which programs are running", 0);
     let running = running_executables(runner);
     let absorbed: BTreeSet<PathBuf> = index
@@ -64,22 +164,43 @@ pub fn discover_apps(
         .filter(|a| !is_apple_id(&a.id) || a.path.starts_with("/Applications"))
         .collect();
     let total = listed.len();
-    let installed: Vec<AppGroup> = listed
-        .into_iter()
-        .enumerate()
-        .map(|(i, a)| {
-            work.stage(i, total, &format!("finding the folders of {}", a.name));
-            AppGroup {
-                parts: parts_of(a, &index.apps, home, lib),
-                managed: detect(a, home, managers, runner),
-                app: a.clone(),
-            }
-        })
-        .collect();
+    // The per-user temporary folders, read once for every app (one `lsof`).
+    // SAFETY: getuid has no preconditions.
+    let temp = super::tempfiles::discover_temp(temp_roots, runner, unsafe { libc::getuid() });
+    // One app's folders are independent of the next one's: look at them on
+    // the walk pool, in parallel. The order of `listed` is kept.
+    use rayon::prelude::*;
+    work.begin("finding the folders of the apps", total);
+    let installed: Vec<AppGroup> = crate::bg::walk_pool().install(|| {
+        listed
+            .into_par_iter()
+            .map(|a| {
+                let mut parts = parts_of(a, &index.apps, home, lib);
+                let alone = !super::appfiles::shares_id(a, &index.apps);
+                if !is_apple_id(&a.id) && alone {
+                    parts.extend(receipt_parts(a, &receipts, lib, &parts));
+                }
+                if !is_apple_id(&a.id) && alone && super::apps::plain_component(&a.id) {
+                    for p in super::appfiles::temp_parts(&a.id, &temp) {
+                        if !parts.iter().any(|x| x.path == p.path) {
+                            parts.push(p);
+                        }
+                    }
+                }
+                let group = AppGroup {
+                    parts,
+                    managed: detect(a, home, managers, runner),
+                    app: a.clone(),
+                };
+                work.step();
+                group
+            })
+            .collect()
+    });
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
-    let leftovers = find_leftovers_with(&index, home, lib, &running, now, work);
+    let leftovers = find_leftovers_with_receipts(&index, home, lib, &running, now, work, &receipts);
     AppsInput {
         installed,
         leftovers,
@@ -90,7 +211,155 @@ pub fn discover_apps(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog::command::SystemRunner;
+    use crate::catalog::command::{FakeRunner, SystemRunner};
+
+    fn info_plist(id: &str, volume: &Path, loc: &str) -> String {
+        format!(
+            r#"<?xml version="1.0"?><plist version="1.0"><dict><key>install-location</key><string>{loc}</string><key>install-time</key><integer>1</integer><key>pkg-version</key><string>1</string><key>pkgid</key><string>{id}</string><key>volume</key><string>{}</string></dict></plist>"#,
+            volume.display()
+        )
+    }
+
+    #[test]
+    fn many_apps_are_looked_up_in_parallel_in_their_own_order() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        let (home, lib, apps) = (root.join("home"), root.join("Library"), root.join("Apps"));
+        std::fs::create_dir_all(home.join("Library")).unwrap();
+        for i in 0..40 {
+            let c = apps.join(format!("App{i:02}.app/Contents"));
+            std::fs::create_dir_all(&c).unwrap();
+            std::fs::write(
+                c.join("Info.plist"),
+                format!(
+                    r#"<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.many.app{i:02}</string><key>CFBundleName</key><string>App{i:02}</string></dict></plist>"#
+                ),
+            )
+            .unwrap();
+            let cache = home.join(format!("Library/Caches/com.many.app{i:02}"));
+            std::fs::create_dir_all(&cache).unwrap();
+        }
+        let work = Work::new();
+        let input = discover_apps(
+            &home,
+            &lib,
+            &[apps],
+            &Managers::system(),
+            &[],
+            &FakeRunner::new(&[]),
+            &work,
+        );
+        let ids: Vec<&str> = input.installed.iter().map(|g| g.app.id.as_str()).collect();
+        assert_eq!(ids.len(), 40, "{ids:?}");
+        let mut sorted = ids.clone();
+        sorted.sort_unstable();
+        assert_eq!(ids, sorted, "the order of the index is kept");
+        // Each app got its own cache folder, none another's.
+        for g in &input.installed {
+            let cache = g.parts.iter().find(|p| p.label == "Caches").unwrap();
+            assert!(cache.path.ends_with(&g.app.id), "{:?}", cache.path);
+        }
+    }
+
+    #[test]
+    fn an_app_outside_the_scan_roots_is_listed_from_its_receipt() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        let (home, lib) = (root.join("home"), root.join("Library"));
+        std::fs::create_dir_all(home.join("Library")).unwrap();
+        let elsewhere = root.join("Other/Applications");
+        let contents = elsewhere.join("Kratos.app/Contents");
+        std::fs::create_dir_all(&contents).unwrap();
+        std::fs::write(contents.join("Info.plist"), r#"<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.foo.kratos</string><key>CFBundleName</key><string>Kratos</string></dict></plist>"#).unwrap();
+        let list = r#"<?xml version="1.0"?><plist version="1.0"><array><string>com.foo.kratos.pkg</string></array></plist>"#;
+        let runner = FakeRunner::new(&[]).answering(&[
+            ("--pkgs-plist", list),
+            (
+                "--pkg-info-plist com.foo.kratos.pkg",
+                &info_plist("com.foo.kratos.pkg", &root, "Other/Applications"),
+            ),
+            (
+                "--files com.foo.kratos.pkg",
+                "Kratos.app\nKratos.app/Contents/Info.plist\n",
+            ),
+        ]);
+        // The scan roots do not include `Other/Applications`.
+        let input = discover_apps(
+            &home,
+            &lib,
+            &[root.join("Applications")],
+            &Managers::system(),
+            &[],
+            &runner,
+            &Work::new(),
+        );
+        assert!(input.installed.iter().any(|g| g.app.id == "com.foo.kratos"));
+    }
+
+    #[test]
+    fn an_apps_receipt_adds_its_launch_items_and_a_kept_shared_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        let (home, lib, apps) = (
+            root.join("home"),
+            root.join("Library"),
+            root.join("Applications"),
+        );
+        std::fs::create_dir_all(home.join("Library")).unwrap();
+        let contents = apps.join("Kratos.app/Contents");
+        std::fs::create_dir_all(contents.join("MacOS")).unwrap();
+        std::fs::write(contents.join("Info.plist"), r#"<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.foo.kratos</string><key>CFBundleName</key><string>Kratos</string><key>CFBundleExecutable</key><string>Kratos</string></dict></plist>"#).unwrap();
+        std::fs::create_dir_all(root.join("usr/local/mysql-8.0/bin")).unwrap();
+        std::fs::write(root.join("usr/local/mysql-8.0/bin/mysqld"), b"x").unwrap();
+        for f in [
+            "LaunchDaemons/com.foo.kratos-helper.plist",
+            "Application Support/KratosCo/x",
+        ] {
+            std::fs::create_dir_all(lib.join(f).parent().unwrap()).unwrap();
+            std::fs::write(lib.join(f), b"x").unwrap();
+        }
+        let list = r#"<?xml version="1.0"?><plist version="1.0"><array><string>com.foo.kratos.pkg</string></array></plist>"#;
+        let runner = FakeRunner::new(&[]).answering(&[
+            ("--pkgs-plist", list),
+            ("--pkg-info-plist com.foo.kratos.pkg", &info_plist("com.foo.kratos.pkg", &root, "")),
+            ("--files com.foo.kratos.pkg", "Applications/Kratos.app\nusr/local/mysql-8.0/bin/mysqld\nLibrary/LaunchDaemons/com.foo.kratos-helper.plist\nLibrary/Application Support/KratosCo/x\n"),
+        ]);
+        let input = discover_apps(
+            &home,
+            &lib,
+            &[apps],
+            &Managers::system(),
+            &[],
+            &runner,
+            &Work::new(),
+        );
+        let g = input
+            .installed
+            .iter()
+            .find(|g| g.app.id == "com.foo.kratos")
+            .unwrap();
+        let by = |l: &str| g.parts.iter().find(|p| p.label == l);
+        let item = by("Installer items").expect("launch item");
+        assert!(
+            item.path.ends_with("com.foo.kratos-helper.plist") && item.outside_home && !item.kept()
+        );
+        // The earlier "kept" parts are Likely; a strict receipt item is Certain.
+        assert_eq!(item.tier, Tier::Certain);
+        let usr = by(USR_LOCAL_LABEL).expect("/usr/local folder");
+        assert_eq!(usr.tier, Tier::Likely);
+        assert!(
+            usr.path.ends_with("usr/local/mysql-8.0")
+                && usr.kept()
+                && usr.warn.is_some()
+                && usr.outside_home
+        );
+        let other = by("Other files this installer put down").expect("shared folder");
+        assert!(
+            other.path.ends_with("Application Support/KratosCo")
+                && other.kept()
+                && other.warn.is_some()
+        );
+    }
 
     /// Read-only report on this machine: `cargo test real_machine_report --
     /// --ignored --nocapture`. Prints what the Uninstall and Leftovers pages
@@ -104,6 +373,7 @@ mod tests {
             Path::new("/Library"),
             &default_roots(&home),
             &Managers::system(),
+            &[],
             &SystemRunner,
             &Work::new(),
         );

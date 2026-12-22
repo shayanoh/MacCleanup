@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::bg::Work;
+use crate::catalog::appfiles::Tier;
 use crate::catalog::appsdata::AppsInput;
 use crate::catalog::leftovers::LeftoversState;
 use crate::catalog::resolve::Places;
@@ -167,6 +168,9 @@ pub struct TRow {
     /// A final product (a built program) that bulk marks leave alone: it is
     /// deleted only when the user marks that row itself.
     pub kept: bool,
+    /// How sure we are the row belongs to its app (Uninstall); `Certain`
+    /// everywhere else. Anything else is also `kept` and shows its word.
+    pub tier: Tier,
     /// Why the row cannot be marked now (an Apple app, a running app).
     pub locked: Option<String>,
     /// Bundles of the other installed apps that use this folder too; it can
@@ -431,7 +435,10 @@ struct PartSpec {
     /// Skipped by bulk marks: outside home (but not the app itself), or a
     /// vendor folder other apps use.
     bulk_skip: bool,
+    tier: Tier,
     shared_with: Vec<PathBuf>,
+    /// This one place is in use (a temporary entry a program has open).
+    lock: Option<String>,
     /// Removed with a package manager's command instead of a move.
     command: Option<(String, crate::catalog::CommandSpec)>,
 }
@@ -481,6 +488,12 @@ fn add_app_groups(
         } else {
             None
         };
+        let shares_id = apps.installed.iter().any(|o| {
+            o.app.path != g.app.path
+                && o.app.id.eq_ignore_ascii_case(&g.app.id)
+                && !g.app.id.is_empty()
+        });
+        let steam = crate::catalog::appfiles::steam_shortcut(&g.app);
         let vendor = vendor_of(&g.app.id);
         let partners: Vec<PathBuf> = apps
             .installed
@@ -491,7 +504,11 @@ fn add_app_groups(
         specs.push(GroupSpec {
             section: SectionKind::Apps,
             title: g.app.name.clone(),
-            subtitle: g.app.version.clone(),
+            // Several copies of one app: each says its version and its folder.
+            subtitle: match (shares_id, g.app.path.parent()) {
+                (true, Some(dir)) => format!("{} · {}", g.app.version, dir.display()),
+                _ => g.app.version.clone(),
+            },
             last_used: g.app.last_used,
             lock,
             running,
@@ -503,8 +520,20 @@ fn add_app_groups(
                 .map(|p| PartSpec {
                     path: p.path.clone(),
                     label: p.label.clone(),
-                    why: p.label.clone(),
-                    bulk_skip: (p.outside_home && p.label != "app") || p.shared_vendor,
+                    why: match &p.warn {
+                        Some(w) => w.clone(),
+                        None if steam.is_some() && p.label == "app" && p.path == g.app.path => {
+                            "Steam shortcut: the game's files are Steam's, only this shortcut is removed".to_string()
+                        }
+                        None if shares_id && p.label == "app" => {
+                            "another install shares this id: only this bundle is removed"
+                                .to_string()
+                        }
+                        None => p.label.clone(),
+                    },
+                    bulk_skip: (p.outside_home && p.label != "app") || p.shared_vendor || p.kept(),
+                    lock: p.locked.clone(),
+                    tier: p.tier,
                     shared_with: if p.shared_vendor {
                         partners.clone()
                     } else {
@@ -538,8 +567,13 @@ fn add_app_groups(
                         .map(|p| PartSpec {
                             path: p.path.clone(),
                             label: p.label.clone(),
-                            why: g.reason.clone(),
-                            bulk_skip: p.outside_home,
+                            why: match &g.note {
+                                Some(n) => format!("{}; {n}", g.reason),
+                                None => g.reason.clone(),
+                            },
+                            bulk_skip: p.outside_home || g.note.is_some(),
+                            tier: p.tier,
+                            lock: None,
                             shared_with: Vec::new(),
                             command: None,
                         })
@@ -613,8 +647,9 @@ fn add_app_groups(
                 safety: src.policy.classify(&p.path),
                 regen: format!("{} of {}", p.label, spec.title),
                 note: Some(p.why),
-                kept: p.bulk_skip || spec.lock.is_some(),
-                locked: spec.lock.clone(),
+                kept: p.bulk_skip || spec.lock.is_some() || p.lock.is_some(),
+                tier: p.tier,
+                locked: spec.lock.clone().or(p.lock),
                 shared_with: p.shared_with,
             });
         }
@@ -729,6 +764,7 @@ fn add_temp_groups(
             regen: format!("recreated by the program that needs it ({})", e.root_label),
             note: e.hand_only.map(str::to_string),
             kept: recent || e.hand_only.is_some() || e.locked.is_some(),
+            tier: Tier::Certain,
             locked: e.locked.clone(),
             shared_with: Vec::new(),
             kind: RowKind::Folder,
@@ -1098,6 +1134,7 @@ impl Targets {
                 regen: c.regen,
                 note: c.note,
                 kept: c.kept,
+                tier: Tier::Certain,
                 locked: None,
                 shared_with: Vec::new(),
             };
@@ -2189,6 +2226,10 @@ mod tests {
             label: label.to_string(),
             shared_vendor: false,
             outside_home: false,
+            temp: false,
+            locked: None,
+            tier: Tier::Certain,
+            warn: None,
         }
     }
 
@@ -2204,6 +2245,132 @@ mod tests {
             leftovers: LeftoversState::Ready(Vec::new()),
             running: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_steam_shortcut_says_the_games_files_are_steams() {
+        let s = sandbox(|h| {
+            write(&h.join("Applications/Portal.app/Contents/MacOS/Portal"), 10);
+        });
+        std::fs::write(
+            s.home.join("Applications/Portal.app/Contents/MacOS/Portal"),
+            b"#!/bin/sh\nopen steam://run/620\n",
+        )
+        .unwrap();
+        let a = bundle(
+            &s.home.join("Applications/Portal.app"),
+            "com.valve.portal",
+            "Portal",
+            5,
+        );
+        let t = with_apps(
+            &s,
+            AppsInput {
+                installed: vec![AppGroup {
+                    managed: None,
+                    parts: vec![part(a.path.clone(), "app")],
+                    app: a,
+                }],
+                ..no_apps()
+            },
+        );
+        let g = t
+            .groups
+            .iter()
+            .find(|g| g.section == SectionKind::Apps)
+            .unwrap();
+        assert!(
+            g.rows[0]
+                .note
+                .as_deref()
+                .unwrap_or("")
+                .contains("Steam shortcut")
+        );
+    }
+
+    #[test]
+    fn details_say_another_install_shares_this_id() {
+        let s = sandbox(|h| {
+            write(&h.join("Applications/Foo.app/Contents/x"), 100);
+            write(&h.join("Other/Foo.app/Contents/x"), 100);
+        });
+        let a = bundle(
+            &s.home.join("Applications/Foo.app"),
+            "com.foo.app",
+            "Foo",
+            5,
+        );
+        let b = bundle(&s.home.join("Other/Foo.app"), "com.foo.app", "Foo", 5);
+        let t = with_apps(
+            &s,
+            AppsInput {
+                installed: vec![
+                    AppGroup {
+                        managed: None,
+                        parts: vec![part(a.path.clone(), "app")],
+                        app: a,
+                    },
+                    AppGroup {
+                        managed: None,
+                        parts: vec![part(b.path.clone(), "app")],
+                        app: b,
+                    },
+                ],
+                ..no_apps()
+            },
+        );
+        for g in t.groups.iter().filter(|g| g.section == SectionKind::Apps) {
+            assert!(
+                g.rows.iter().all(|r| r
+                    .note
+                    .as_deref()
+                    .unwrap_or("")
+                    .contains("another install shares this id")),
+                "{:?}",
+                g.rows.iter().map(|r| &r.note).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn copies_of_one_app_are_told_apart_by_version_and_folder() {
+        let s = sandbox(|h| {
+            write(&h.join("Applications/Foo.app/Contents/x"), 100);
+            write(&h.join("Other/Foo.app/Contents/x"), 100);
+            write(&h.join("Applications/Solo.app/Contents/x"), 100);
+        });
+        let mk = |p: &str, id: &str, n: &str| {
+            let b = bundle(&s.home.join(p), id, n, 5);
+            AppGroup {
+                managed: None,
+                parts: vec![part(b.path.clone(), "app")],
+                app: b,
+            }
+        };
+        let t = with_apps(
+            &s,
+            AppsInput {
+                installed: vec![
+                    mk("Applications/Foo.app", "com.foo.app", "Foo"),
+                    mk("Other/Foo.app", "com.foo.app", "Foo"),
+                    mk("Applications/Solo.app", "com.solo.app", "Solo"),
+                ],
+                ..no_apps()
+            },
+        );
+        let subs: Vec<(String, String)> = t
+            .groups
+            .iter()
+            .filter(|g| g.section == SectionKind::Apps)
+            .map(|g| (g.title.clone(), g.subtitle.clone()))
+            .collect();
+        let dir = |p: &str| format!("1.0 · {}", s.home.join(p).display());
+        assert!(
+            subs.contains(&("Foo".into(), dir("Applications"))),
+            "{subs:?}"
+        );
+        assert!(subs.contains(&("Foo".into(), dir("Other"))), "{subs:?}");
+        assert!(subs.contains(&("Solo".into(), "1.0".into())), "{subs:?}");
     }
 
     #[test]
@@ -2264,6 +2431,7 @@ mod tests {
                     id: "com.gone.app".into(),
                     parts: vec![part(s.home.join("Library/Caches/com.gone.app"), "Caches")],
                     reason: "no app with id com.gone.app is installed".into(),
+                    note: None,
                 }]),
                 ..no_apps()
             },
@@ -2279,6 +2447,35 @@ mod tests {
             t.lines(&crate::filter::parse(""), Page::Leftovers)
                 .contains(&Line::Section(SectionKind::Leftovers))
         );
+    }
+
+    #[test]
+    fn a_shared_sdk_leftover_is_kept_with_its_reason_and_still_markable_by_hand() {
+        let s = sandbox(|h| write(&h.join("Library/Caches/com.crashlytics.data/c"), 10));
+        let t = with_apps(
+            &s,
+            AppsInput {
+                leftovers: LeftoversState::Ready(vec![LeftoverGroup {
+                    id: "com.crashlytics.data".into(),
+                    parts: vec![part(
+                        s.home.join("Library/Caches/com.crashlytics.data"),
+                        "Caches",
+                    )],
+                    reason: "no app with id com.crashlytics.data is installed".into(),
+                    note: Some(crate::catalog::sdkids::SHARED_SDK_NOTE.into()),
+                }]),
+                ..no_apps()
+            },
+        );
+        let g = t
+            .groups
+            .iter()
+            .find(|g| g.section == SectionKind::Leftovers)
+            .unwrap();
+        let r = &g.rows[0];
+        assert!(r.kept, "bulk marks skip it");
+        assert!(r.locked.is_none(), "one by one still works");
+        assert!(r.note.as_deref().unwrap().contains("shared SDK data"));
     }
 
     #[test]

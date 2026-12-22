@@ -43,6 +43,11 @@ pub struct Session {
     pub(crate) changes: Vec<Change>,
     pub(crate) held: Vec<HeldItem>,
     pub(crate) job: Option<DeleteJob>,
+    /// A restore waiting on the password prompt.
+    pub(crate) restore_job: Option<(
+        RestoreTarget,
+        std::thread::JoinHandle<Result<(), crate::elevate::ElevateError>>,
+    )>,
     /// Items outside home that the last job could not move, and their sizes.
     pub(crate) job_failed: Vec<PathBuf>,
     pub(crate) job_usage: std::collections::HashMap<PathBuf, Usage>,
@@ -59,6 +64,9 @@ pub struct Session {
     pub(crate) pending_commands: Vec<(String, CommandSpec)>,
     pub(crate) cmd_outcomes: Vec<CommandOutcome>,
     pub(crate) last_moves: (Usage, Usage, usize),
+    /// "`~/.zshrc` still mentions `<path>`" for what the last moves removed;
+    /// the finish step shows and clears it.
+    pub(crate) config_hints: Vec<String>,
     /// Cleanups waiting to be reflected in the scan, one at a time.
     pub(crate) refresh_queue: std::collections::VecDeque<Refresh>,
     /// The screen a front end last showed.
@@ -179,8 +187,10 @@ impl Session {
             cmd_ctl: None,
             pending_meta: Vec::new(),
             pending_commands: Vec::new(),
+            restore_job: None,
             cmd_outcomes: Vec::new(),
             last_moves: (Usage::default(), Usage::default(), 0),
+            config_hints: Vec::new(),
             refresh_queue: std::collections::VecDeque::new(),
             screen_shown: Screen::Home,
             list_sort: SortBy::Disk,
