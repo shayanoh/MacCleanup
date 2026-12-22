@@ -67,6 +67,7 @@ fn len(ctx: Ctx) -> usize {
         "time_machine" => super::timemachine::len(ctx),
         "docker" => super::docker::len(ctx),
         "browse" => super::browse::len(ctx),
+        "tobedeleted" => read(ctx.snap, 0, |s| s.held.items.len()),
         // the folders, then the reminders under them
         "home" => read(ctx.snap, 0, |s| {
             s.home
@@ -372,8 +373,15 @@ fn bind_modal(ctx: Ctx, keystroke: &'static str, f: impl Fn() + 'static) {
 fn held_id(ctx: Ctx) -> Option<String> {
     let at = ctx.cursor.get_untracked();
     read(ctx.snap, None, |s| {
+        let at = held_line(at, s.held.items.len())?;
         s.held.items.get(at).map(|i| i.id.clone())
     })
+}
+
+/// The line the keyboard is on among `n` held items: a cursor left over from
+/// another page, or past the end after a restore, lands on the last one.
+pub(super) fn held_line(cursor: usize, n: usize) -> Option<usize> {
+    n.checked_sub(1).map(|last| cursor.min(last))
 }
 
 /// The row the keyboard is on, as the session names it.
@@ -656,6 +664,17 @@ pub fn bind_all(ctx: Ctx) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_held_cursor_stays_on_a_real_item() {
+        assert_eq!(super::held_line(0, 0), None);
+        assert_eq!(super::held_line(3, 5), Some(3));
+        assert_eq!(
+            super::held_line(9, 5),
+            Some(4),
+            "past the end: the last one"
+        );
+    }
+
     #[test]
     fn the_filter_key_works_on_every_page_that_draws_a_filter_box() {
         for s in [

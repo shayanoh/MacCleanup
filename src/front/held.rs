@@ -78,7 +78,9 @@ pub fn held(ctx: Ctx) -> View {
             .border_t(px(1.0))
             .border_t_color(ctx.c(|p| p.line_soft))
             .bg(move || {
-                if !ctx.menu_focus.get() && ctx.cursor.get() == at.index() {
+                if !ctx.menu_focus.get()
+                    && super::keys::held_line(ctx.cursor.get(), count()) == Some(at.index())
+                {
                     ctx.c(|p| p.hover)()
                 } else {
                     tint(0, 0)
