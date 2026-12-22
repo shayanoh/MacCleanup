@@ -26,6 +26,10 @@ How MacCleanup keeps you from deleting something you need.
 
 `lsregister -u`, `defaults import com.apple.dock -` (stdin: the Dock domain read just before, minus the tiles of removed bundles) and `killall Dock` run as the user, never elevated, are listed in the review before `y`, and run only for a bundle that no longer exists when they start. A failure is one line and never blocks the rest.
 
+## The extra targets
+
+The rows outside your usual folders (old browser versions) are offered only by exact path, never through a password step, and asked again by `lsof` before the move. One exception reaches into a protected tree: an installer the Installers list found inside iCloud Drive's Downloads can be marked (that file only). It is kept out of bulk marks and the review says it leaves all your devices.
+
 ## The rule catalog
 
 Homebrew's cask data and Kudu's cache rules are compiled into the program (never downloaded). They only *name* candidates. A path is used only if it is under `~/Library`, `~/.config`, `~/.cache`, `~/.local/share`, a home dot-folder of 5 characters or more, or one of eight `/Library` folders; has no `..`; has a `*` only in its last part after 5 literal characters; exists; and is not reached through a linked folder. `~/.ssh`, `~/.gnupg`, `~/.aws` and `~/.kube` are never taken, nor anything in the `~/Library` trees `Accounts`, `Calendars`, `CloudStorage`, `Keychains`, `Mail`, `Messages`, `Mobile Documents` and `Safari`. Protected paths, the review and soft delete apply as always.

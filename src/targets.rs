@@ -28,6 +28,7 @@ pub enum SectionKind {
     Installers,
     DeviceSupport,
     AgentVersions,
+    AiModels,
     NodeVersions,
     NodeGlobals,
     PackageManagers,
@@ -81,6 +82,7 @@ impl SectionKind {
             SectionKind::Installers => "INSTALLERS",
             SectionKind::DeviceSupport => "XCODE DEVICE SUPPORT",
             SectionKind::AgentVersions => "OLD AGENT VERSIONS",
+            SectionKind::AiModels => "LOCAL AI MODELS",
             SectionKind::NodeVersions => "NODE VERSIONS",
             SectionKind::NodeGlobals => "NODE GLOBAL PACKAGES",
             SectionKind::PnpmGlobals => "PNPM GLOBAL PACKAGES",
@@ -107,6 +109,7 @@ impl SectionKind {
             SectionKind::Installers => "installers",
             SectionKind::DeviceSupport => "device_support",
             SectionKind::AgentVersions => "agent_versions",
+            SectionKind::AiModels => "ai_models",
             SectionKind::NodeVersions => "node_versions",
             SectionKind::NodeGlobals => "node_globals",
             SectionKind::PnpmGlobals => "pnpm_globals",
@@ -126,12 +129,13 @@ impl SectionKind {
     }
 
     /// Sections in the order they are listed.
-    pub const ALL: [SectionKind; 20] = [
+    pub const ALL: [SectionKind; 21] = [
         SectionKind::Projects,
         SectionKind::Tools,
         SectionKind::Installers,
         SectionKind::DeviceSupport,
         SectionKind::AgentVersions,
+        SectionKind::AiModels,
         SectionKind::NodeVersions,
         SectionKind::NodeGlobals,
         SectionKind::PnpmGlobals,

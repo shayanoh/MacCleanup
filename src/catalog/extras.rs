@@ -4,9 +4,12 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use super::command::{CommandRunner, CommandSpec};
 use super::openfiles::read_open_files;
+use super::resolve::{Places, resolve_in};
+use super::runtimes::safe_name;
 use super::tempfiles::{CHECK_FAILED, in_use_text};
 use crate::safety::ICLOUD_DOWNLOADS;
 use crate::scan::file_space;
@@ -68,6 +71,8 @@ pub struct ExtraCtx<'a> {
     /// Executables of running processes.
     pub running: &'a [PathBuf],
     pub runner: &'a dyn CommandRunner,
+    /// Where programs are looked for.
+    pub(crate) places: &'a Places,
     /// Unix seconds.
     pub now: i64,
 }
@@ -78,6 +83,11 @@ pub fn discover_extras(ctx: &ExtraCtx) -> Vec<Extra> {
     out.extend(device_support(ctx));
     out.extend(agent_versions(ctx));
     out.extend(installers(ctx));
+    out.extend(ai_models(ctx));
+    out.extend(firmware(ctx));
+    out.extend(vm_caches(ctx));
+    out.extend(clipboard_cache(ctx));
+    out.extend(device_backups(ctx));
     out
 }
 
@@ -230,8 +240,8 @@ fn zip_holds_app(runner: &dyn CommandRunner, zip: &Path) -> bool {
     let Some(zip) = zip.to_str() else {
         return false;
     };
-    let spec = CommandSpec::new("/usr/bin/unzip", &["-Z1", zip])
-        .with_timeout(std::time::Duration::from_secs(10));
+    let spec =
+        CommandSpec::new("/usr/bin/unzip", &["-Z1", zip]).with_timeout(Duration::from_secs(10));
     runner.query(&spec).is_some_and(|listing| {
         listing.lines().any(|line| match line.split_once('/') {
             Some((top, _)) => top.ends_with(".app") || top.ends_with(".pkg"),
@@ -286,16 +296,8 @@ pub fn installers(ctx: &ExtraCtx) -> Vec<Extra> {
             out.push(e);
         }
     }
-    if !out.is_empty() {
-        let dirs: Vec<PathBuf> = places.iter().map(|(_, d, _)| d.clone()).collect();
-        let open = read_open_files(ctx.runner, &dirs);
-        for e in &mut out {
-            e.lock = match &open {
-                Some(o) => o.holder_of(&e.path).map(|who| in_use_text(&who)),
-                None => Some(CHECK_FAILED.to_string()),
-            };
-        }
-    }
+    let dirs: Vec<PathBuf> = places.iter().map(|(_, d, _)| d.clone()).collect();
+    lock_open(ctx, &mut out, &dirs);
     out
 }
 
@@ -400,6 +402,281 @@ pub fn agent_versions(ctx: &ExtraCtx) -> Vec<Extra> {
     out
 }
 
+/// A measured folder or file row.
+fn found(section: SectionKind, group: &str, name: String, path: PathBuf, regen: &str) -> Extra {
+    let mut e = Extra::new(section, group, name, path, regen);
+    e.measured = Some(measure(&e.path));
+    e
+}
+
+/// What is directly in `dir`, links and hidden entries left out, by name.
+fn entries(dir: &Path) -> Vec<(String, PathBuf)> {
+    let mut out: Vec<(String, PathBuf)> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| !t.is_symlink()))
+        .filter_map(|e| Some((e.file_name().into_string().ok()?, e.path())))
+        .filter(|(name, _)| !name.starts_with('.'))
+        .collect();
+    out.sort();
+    out
+}
+
+/// Lock the rows whose file a program has open (all of them if unknown).
+fn lock_open(ctx: &ExtraCtx, out: &mut [Extra], dirs: &[PathBuf]) {
+    if out.is_empty() {
+        return;
+    }
+    let open = read_open_files(ctx.runner, dirs);
+    for e in out {
+        e.lock = match &open {
+            Some(o) => o.holder_of(&e.path).map(|who| in_use_text(&who)),
+            None => Some(CHECK_FAILED.to_string()),
+        };
+    }
+}
+
+/// `4.7 GB` as `ollama list` writes it (decimal units).
+fn listed_size(number: &str, unit: &str) -> Option<u64> {
+    let scale: f64 = match unit {
+        "B" => 1.0,
+        "KB" => 1e3,
+        "MB" => 1e6,
+        "GB" => 1e9,
+        "TB" => 1e12,
+        _ => return None,
+    };
+    let n: f64 = number.parse().ok()?;
+    (n >= 0.0).then_some((n * scale) as u64)
+}
+
+/// Ollama's models share blobs, so only `ollama rm` may remove one.
+fn ollama_models(ctx: &ExtraCtx) -> Vec<Extra> {
+    let Some(program) = resolve_in(ctx.home, "ollama", ctx.places)
+        .into_iter()
+        .next()
+        .and_then(|p| p.to_str().map(str::to_string))
+    else {
+        return Vec::new();
+    };
+    let list = CommandSpec::new(&program, &["list"]).with_timeout(Duration::from_secs(10));
+    let Some(text) = ctx.runner.query(&list) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for line in text.lines().skip(1) {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let [name, _id, number, unit, ..] = words[..] else {
+            continue;
+        };
+        // `model:tag`: one colon beyond what a package name may hold.
+        if !safe_name(&name.replacen(':', "/", 1)) {
+            continue;
+        }
+        let Some(size) = listed_size(number, unit) else {
+            continue;
+        };
+        let mut e = Extra::new(
+            SectionKind::AiModels,
+            "Ollama",
+            name.to_string(),
+            ctx.home.join(".ollama/models").join(name),
+            "ollama pull downloads it again",
+        );
+        e.note = Some("models can share data, so less may be freed".into());
+        e.command = Some((
+            format!("ollama:{name}"),
+            CommandSpec::new(&program, &["rm", name]),
+        ));
+        e.measured = Some(Measured {
+            size,
+            disk: size,
+            frees: size,
+            mtime: 0,
+        });
+        out.push(e);
+    }
+    out
+}
+
+/// Downloaded models, one row each.
+pub fn ai_models(ctx: &ExtraCtx) -> Vec<Extra> {
+    let row = |group: &str, name: String, path: PathBuf| {
+        found(
+            SectionKind::AiModels,
+            group,
+            name,
+            path,
+            "downloaded again by name",
+        )
+    };
+    let mut out = Vec::new();
+    for (folder, path) in folders(&ctx.home.join(".cache/huggingface/hub")) {
+        let repo = ["models--", "datasets--", "spaces--"]
+            .iter()
+            .find_map(|prefix| folder.strip_prefix(prefix));
+        if let Some(repo) = repo {
+            out.push(row("Hugging Face", repo.replace("--", "/"), path));
+        }
+    }
+    let studio_runs = process_is(ctx, &["LM Studio"]);
+    for (publisher, dir) in folders(&ctx.home.join(".lmstudio/models")) {
+        for (model, path) in folders(&dir) {
+            let mut e = row("LM Studio", format!("{publisher}/{model}"), path);
+            e.lock = studio_runs.then(|| in_use_text("LM Studio"));
+            out.push(e);
+        }
+    }
+    for (name, path) in entries(&ctx.home.join(".cache/whisper")) {
+        if name.ends_with(".pt") {
+            out.push(row("Whisper", name, path));
+        }
+    }
+    out.extend(ollama_models(ctx));
+    out
+}
+
+fn ipsw_files(dir: &Path, depth: usize, out: &mut Vec<(String, PathBuf)>) {
+    for (name, path) in entries(dir) {
+        if path.is_dir() {
+            if depth > 0 {
+                ipsw_files(&path, depth - 1, out);
+            }
+        } else if name.to_ascii_lowercase().ends_with(".ipsw") {
+            out.push((name, path));
+        }
+    }
+}
+
+/// Device firmware downloaded to update or restore a phone or a TV.
+pub fn firmware(ctx: &ExtraCtx) -> Vec<Extra> {
+    let itunes = ctx.home.join("Library/iTunes");
+    let mut dirs: Vec<PathBuf> = ["iPhone", "iPad", "iPod", "Apple TV"]
+        .iter()
+        .map(|d| itunes.join(format!("{d} Software Updates")))
+        .collect();
+    dirs.extend(
+        folders(&ctx.home.join("Library/Group Containers"))
+            .into_iter()
+            .filter(|(name, _)| name.ends_with(".group.com.apple.configurator"))
+            .map(|(_, path)| path),
+    );
+    let mut files = Vec::new();
+    for dir in &dirs {
+        // Configurator nests its downloads a few folders down.
+        ipsw_files(dir, 6, &mut files);
+    }
+    let mut out: Vec<Extra> = files
+        .into_iter()
+        .map(|(name, path)| {
+            found(
+                SectionKind::Tools,
+                "Device firmware",
+                name,
+                path,
+                "downloaded again when needed",
+            )
+        })
+        .collect();
+    lock_open(ctx, &mut out, &dirs);
+    out
+}
+
+/// UTM's caches and Tart's image cache; never a virtual machine.
+pub fn vm_caches(ctx: &ExtraCtx) -> Vec<Extra> {
+    let mut out = Vec::new();
+    if !process_is(ctx, &["UTM", "QEMULauncher"]) {
+        let container = "Library/Containers/com.utmapp.UTM/Data";
+        for dir in [
+            "Library/Caches/com.utmapp.UTM".to_string(),
+            format!("{container}/Library/Caches"),
+            format!("{container}/tmp"),
+        ] {
+            for (name, path) in entries(&ctx.home.join(dir)) {
+                out.push(found(
+                    SectionKind::Tools,
+                    "UTM caches",
+                    name,
+                    path,
+                    "rebuilt by UTM",
+                ));
+            }
+        }
+    }
+    let tart = ctx.home.join(".tart/cache");
+    if !process_is(ctx, &["tart"]) && fs::symlink_metadata(&tart).is_ok_and(|m| m.is_dir()) {
+        out.push(found(
+            SectionKind::Tools,
+            "Tart",
+            "Tart image cache".into(),
+            tart,
+            "images are pulled again when needed",
+        ));
+    }
+    out
+}
+
+/// What Handoff copied between devices.
+pub fn clipboard_cache(ctx: &ExtraCtx) -> Vec<Extra> {
+    let dir = ctx.home.join(
+        "Library/Group Containers/group.com.apple.coreservices.useractivityd/shared-pasteboard",
+    );
+    entries(&dir)
+        .into_iter()
+        .map(|(name, path)| {
+            let mut e = found(
+                SectionKind::Tools,
+                "Handoff clipboard",
+                name,
+                path,
+                "filled again as you copy",
+            );
+            e.kept = true;
+            e.note = Some("can hold what you copied".into());
+            e
+        })
+        .collect()
+}
+
+/// `name · iOS version · date`, as far as the backup's `Info.plist` says.
+fn backup_label(dir: &Path) -> Option<String> {
+    let value = plist::Value::from_file(dir.join("Info.plist")).ok()?;
+    let dict = value.as_dictionary()?;
+    let mut label = vec![dict.get("Device Name")?.as_string()?.to_string()];
+    if let Some(version) = dict.get("Product Version").and_then(|v| v.as_string()) {
+        label.push(format!("iOS {version}"));
+    }
+    if let Some(date) = dict.get("Last Backup Date").and_then(|v| v.as_date()) {
+        let text = date.to_xml_format();
+        label.push(text.split('T').next().unwrap_or(&text).to_string());
+    }
+    Some(label.join(" · "))
+}
+
+/// Local iPhone and iPad backups.
+pub fn device_backups(ctx: &ExtraCtx) -> Vec<Extra> {
+    folders(
+        &ctx.home
+            .join("Library/Application Support/MobileSync/Backup"),
+    )
+    .into_iter()
+    .map(|(udid, path)| {
+        let name = backup_label(&path).unwrap_or(udid);
+        let mut e = found(
+            SectionKind::Tools,
+            "Device backups",
+            name,
+            path,
+            "not rebuilt: back the device up again",
+        );
+        e.kept = true;
+        e.warn = Some("may be the only backup of this device".into());
+        e
+    })
+    .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -443,6 +720,7 @@ mod tests {
             apps_dirs: std::slice::from_ref(&b.apps),
             running,
             runner: &runner,
+            places: &Places::only("".as_ref()),
             now: 4_000_000_000,
         })
     }
@@ -554,6 +832,7 @@ mod tests {
             apps_dirs: &[],
             running: &[],
             runner: &runner,
+            places: &Places::only("".as_ref()),
             now: 4_000_000_000,
         })
     }
@@ -603,6 +882,7 @@ mod tests {
             apps_dirs: &[],
             running: &[],
             runner: &runner,
+            places: &Places::only("".as_ref()),
             now,
         });
         assert!(rows[0].kept);
@@ -627,5 +907,168 @@ mod tests {
         write(&b.home.join(ICLOUD_DOWNLOADS).join("a.dmg"), b"x");
         let rows = downloads(&b, &[("lsof", "")]);
         assert!(rows[0].kept && rows[0].warn.as_deref().unwrap().contains("iCloud"));
+    }
+
+    fn with_runner(b: &Box_, running: &[PathBuf], answers: &[(&str, &str)]) -> Vec<Extra> {
+        let runner = FakeRunner::new(&[]).answering(answers);
+        let bin = b.home.join("bin");
+        discover_extras(&ExtraCtx {
+            home: &b.home,
+            apps_dirs: &[],
+            running,
+            runner: &runner,
+            places: &Places::only(bin.as_os_str()),
+            now: 4_000_000_000,
+        })
+    }
+
+    fn put(b: &Box_, files: &[&str]) {
+        for f in files {
+            write(&b.home.join(f), b"data");
+        }
+    }
+
+    fn program(b: &Box_, name: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let path = b.home.join("bin").join(name);
+        write(&path, b"#!/bin/sh\n");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn one_row_per_repo_model_and_file() {
+        let b = sandbox();
+        put(
+            &b,
+            &[
+                ".cache/huggingface/hub/models--Qwen--Q3/blobs/a",
+                ".cache/huggingface/hub/datasets--o--d/blobs/a",
+                ".cache/huggingface/hub/version.txt",
+                ".lmstudio/models/pub/model-a/w.gguf",
+                ".cache/whisper/medium.pt",
+                ".cache/whisper/readme.txt",
+            ],
+        );
+        let rows = with_runner(&b, &[], &[]);
+        assert_eq!(names(&rows), ["o/d", "Qwen/Q3", "pub/model-a", "medium.pt"]);
+        assert!(rows.iter().all(|e| e.section == SectionKind::AiModels));
+    }
+
+    const OLLAMA: &str = "NAME  ID  SIZE  MODIFIED\n\
+        llama3:latest  365c0bd3c000  4.7 GB  2 weeks ago\n\
+        hf.co/a/b:Q4   0123456789ab  512 MB  3 days ago\n\
+        -rf            0123456789ab  1 GB    now\n\
+        a;rm           0123456789ab  1 GB    now\n";
+
+    #[test]
+    fn ollama_rows_are_commands_with_listed_sizes_and_hostile_names_dropped() {
+        let b = sandbox();
+        program(&b, "ollama");
+        let rows = with_runner(&b, &[], &[("ollama list", OLLAMA)]);
+        assert_eq!(names(&rows), ["llama3:latest", "hf.co/a/b:Q4"]);
+        let (id, spec) = rows[0].command.clone().unwrap();
+        assert_eq!(id, "ollama:llama3:latest");
+        assert_eq!(spec.program, b.home.join("bin/ollama").to_str().unwrap());
+        assert_eq!(spec.args, ["rm", "llama3:latest"]);
+        assert_eq!(rows[0].measured.unwrap().disk, 4_700_000_000);
+        assert_eq!(rows[1].measured.unwrap().disk, 512_000_000);
+    }
+
+    #[test]
+    fn lm_studio_running_locks() {
+        let b = sandbox();
+        put(&b, &[".lmstudio/models/pub/m/w.gguf"]);
+        let exe = PathBuf::from("/Applications/LM Studio.app/Contents/MacOS/LM Studio");
+        assert!(with_runner(&b, &[exe], &[])[0].lock.is_some());
+        assert!(with_runner(&b, &[], &[])[0].lock.is_none());
+    }
+
+    #[test]
+    fn firmware_is_listed_and_locked_when_open() {
+        let b = sandbox();
+        assert!(with_runner(&b, &[], &[]).is_empty());
+        put(
+            &b,
+            &[
+                "Library/iTunes/iPhone Software Updates/a.ipsw",
+                "Library/iTunes/iPad Software Updates/b.txt",
+                "Library/Group Containers/T.group.com.apple.configurator/x/y/c.ipsw",
+            ],
+        );
+        let rows = with_runner(&b, &[], &[("lsof", "")]);
+        assert_eq!(names(&rows), ["a.ipsw", "c.ipsw"]);
+        assert!(rows.iter().all(|e| e.lock.is_none()));
+        assert!(with_runner(&b, &[], &[]).iter().all(|e| e.lock.is_some()));
+    }
+
+    #[test]
+    fn utm_and_tart_caches_but_never_tart_vms() {
+        let b = sandbox();
+        put(
+            &b,
+            &[
+                "Library/Caches/com.utmapp.UTM/img/a",
+                "Library/Containers/com.utmapp.UTM/Data/tmp/t/a",
+                ".tart/cache/OCIs/a",
+                ".tart/vms/mine/disk.img",
+            ],
+        );
+        let rows = with_runner(&b, &[], &[]);
+        assert_eq!(names(&rows), ["img", "t", "Tart image cache"]);
+        assert!(
+            rows.iter()
+                .all(|e| !e.path.starts_with(b.home.join(".tart/vms")))
+        );
+        let running = [
+            "/A/UTM.app/Contents/MacOS/UTM".into(),
+            "/usr/bin/tart".into(),
+        ];
+        assert!(with_runner(&b, &running, &[]).is_empty());
+    }
+
+    #[test]
+    fn the_clipboard_cache_is_kept() {
+        let b = sandbox();
+        put(
+            &b,
+            &[
+                "Library/Group Containers/group.com.apple.coreservices.useractivityd/shared-pasteboard/items/a",
+            ],
+        );
+        let rows = with_runner(&b, &[], &[]);
+        assert_eq!(names(&rows), ["items"]);
+        assert!(rows[0].kept);
+    }
+
+    fn backup(b: &Box_, plist: &str) -> Extra {
+        let dir = b
+            .home
+            .join("Library/Application Support/MobileSync/Backup/0000-ABC");
+        write(&dir.join("Info.plist"), plist.as_bytes());
+        with_runner(b, &[], &[]).remove(0)
+    }
+
+    #[test]
+    fn a_backup_is_labelled_kept_and_warned() {
+        let b = sandbox();
+        let row = backup(
+            &b,
+            "<plist version=\"1.0\"><dict>\
+             <key>Device Name</key><string>Sam's iPhone</string>\
+             <key>Product Version</key><string>18.1</string>\
+             <key>Last Backup Date</key><date>2025-03-04T10:00:00Z</date>\
+             </dict></plist>",
+        );
+        assert_eq!(row.name, "Sam's iPhone · iOS 18.1 · 2025-03-04");
+        assert!(row.kept);
+        assert!(row.warn.unwrap().contains("only backup"));
+    }
+
+    #[test]
+    fn an_unreadable_plist_still_warns() {
+        let b = sandbox();
+        let row = backup(&b, "not a plist");
+        assert_eq!(row.name, "0000-ABC");
+        assert!(row.kept && row.warn.is_some());
     }
 }

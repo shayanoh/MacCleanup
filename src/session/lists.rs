@@ -143,6 +143,7 @@ impl Session {
                 apps_dirs: &apps_dirs,
                 running: &running_executables(runner.as_ref()),
                 runner: runner.as_ref(),
+                places: &crate::catalog::resolve::Places::from_env(),
                 now: std::time::UNIX_EPOCH
                     .elapsed()
                     .map_or(0, |d| d.as_secs() as i64),
@@ -923,6 +924,43 @@ mod tests {
             "Enter never confirms"
         );
         assert!(s.dialog.is_some());
+    }
+
+    #[test]
+    fn a_device_backup_can_only_be_confirmed_with_y() {
+        use crate::session::types::Consent;
+        let (_d, home, mut s) =
+            session(&["Library/Application Support/MobileSync/Backup/0000-AB/Manifest.db"]);
+        s.runner = Arc::new(FakeRunner::new(&[]));
+        s.show(Screen::Targets);
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let group = loop {
+            s.poll();
+            let found = s
+                .targets
+                .groups
+                .iter()
+                .find(|g| g.title == "Device backups");
+            if let Some(g) = found {
+                break g.key();
+            }
+            assert!(std::time::Instant::now() < deadline, "no backup row");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let path = home.join("Library/Application Support/MobileSync/Backup/0000-AB");
+        let key = crate::targets::LineKey::Row {
+            group,
+            path: path.clone(),
+            command: None,
+        };
+        s.toggle_target(&key, Page::Caches);
+        assert!(s.marks.contains_key(&path), "it can be marked by hand");
+        s.open_review();
+        let Some(Dialog::Review(r)) = &s.dialog else {
+            panic!("no review");
+        };
+        assert!(r.needs_y());
+        assert!(!s.confirm(s.dialog_id, Consent::DefaultKey));
     }
 
     #[test]
