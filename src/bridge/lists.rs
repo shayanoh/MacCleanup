@@ -338,7 +338,7 @@ impl Bridge {
         } else if u.checked {
             "(everything that could be checked is up to date)"
         } else {
-            "press u to check for updates"
+            "press u or Check for updates"
         }
         .into()
     }

@@ -394,6 +394,14 @@ fn top_bar(ctx: Ctx) -> View {
             send(Command::Rescan { all: true })
         }))
         .child(when(
+            move || on_updates(ctx),
+            move || {
+                btn(ctx, "Check for updates", false, || {
+                    send(Command::CheckUpdates)
+                })
+            },
+        ))
+        .child(when(
             move || screen(ctx) == "duplicates",
             move || {
                 btn(ctx, "Search everything", false, || {

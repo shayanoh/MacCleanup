@@ -1,6 +1,11 @@
 //! One step of everything that runs in the background.
 
+use std::time::{Duration, Instant};
+
 use super::*;
+
+/// How long a notice stays on screen.
+const NOTICE: Duration = Duration::from_secs(5);
 
 impl Session {
     /// Call every 50 ms. Takes in finished work and says what changed, in the
@@ -20,6 +25,7 @@ impl Session {
         self.poll_apps();
         self.poll_temp();
         self.process_refresh();
+        self.expire_notice();
         self.poll_home();
         if self.poll_targets() {
             self.changes.push(Change::List);
@@ -54,5 +60,22 @@ impl Session {
             }
         }
         self.take_changes()
+    }
+
+    /// A notice stays for [`NOTICE`], then makes room again.
+    fn expire_notice(&mut self) {
+        let Some(text) = &self.notice else {
+            self.notice_shown = None;
+            return;
+        };
+        match &self.notice_shown {
+            Some((shown, since)) if shown == text => {
+                if since.elapsed() >= NOTICE {
+                    self.notice = None;
+                    self.notice_shown = None;
+                }
+            }
+            _ => self.notice_shown = Some((text.clone(), Instant::now())),
+        }
     }
 }

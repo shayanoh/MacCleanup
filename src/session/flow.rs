@@ -353,7 +353,13 @@ impl Session {
     /// leaves the tree at once; what changed is scanned again (one folder at a
     /// time, since a scan is running while it happens).
     pub(crate) fn process_refresh(&mut self) {
-        if self.refresh_queue.is_empty() || !self.scanner.is_idle() {
+        // Not under a running job or an open dialog: a scan would slow the job
+        // and make the finish screen stutter.
+        let busy = self.job.is_some()
+            || self.cmd_job.is_some()
+            || self.restore_job.is_some()
+            || self.dialog.is_some();
+        if busy || self.refresh_queue.is_empty() || !self.scanner.is_idle() {
             return;
         }
         let mut changed = false;
@@ -1389,13 +1395,17 @@ mod tests {
         s.open_review();
         assert!(s.confirm(s.dialog_id, Consent::Explicit));
         let gone = home.join("work");
+        poll_until(&mut s, "the finish screen", |s, changes| {
+            matches!(s.dialog, Some(Dialog::Notice(_)))
+                && changes.iter().any(|c| matches!(c, Change::Held))
+        });
+        assert!(s.marks.is_empty());
+        s.dialog = None; // closed: now the tree catches up
         poll_until(&mut s, "the folder leaving the tree", |_, changes| {
             changes
                 .iter()
                 .any(|c| matches!(c, Change::Gone(p) if *p == gone))
-                && changes.iter().any(|c| matches!(c, Change::Held))
         });
-        assert!(s.marks.is_empty());
     }
 
     #[test]

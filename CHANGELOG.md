@@ -56,6 +56,9 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Fixed
 
+- After a delete, folders are no longer rescanned while commands run or the result is on screen; the scan starts when you close it.
+- A message in the window now goes away after five seconds.
+- The Updates tab has a **Check for updates** button.
 - Show in Explorer (from any list page) now selects the item and scrolls to it, also in folders with more than 500 entries.
 - The list pages no longer walk the folders outside the scanned one (apps, their files, temporary files) again for every update of the list, during a scan or after switching pages. They are read again after `r`, a rescan, or a removal that touched them.
 

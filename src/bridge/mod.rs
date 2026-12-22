@@ -780,6 +780,7 @@ impl Bridge {
         }
         // Like the terminal app: an old notice goes away with the next act.
         self.session.notice = None;
+        self.session.notice_shown = None; // the same words again get 5 s again
         if let Command::Confirm { dialog } = command {
             let id = self.dialog_named(dialog)?;
             // Docker would refuse part of it: do not even ask.

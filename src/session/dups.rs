@@ -411,6 +411,10 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(120);
         while s.dups.groups[0].files.len() == 3 {
             assert!(Instant::now() < deadline, "the group never shrank");
+            // the tree is only updated once the result box is closed
+            if matches!(s.dialog, Some(Dialog::Finish(_) | Dialog::Notice(_))) {
+                s.dialog = None;
+            }
             s.poll();
             std::thread::sleep(Duration::from_millis(5));
         }

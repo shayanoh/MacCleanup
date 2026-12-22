@@ -524,6 +524,43 @@ mod tests {
     }
 
     #[test]
+    fn nothing_is_rescanned_until_the_finish_screen_is_gone() {
+        let (_dir, _home, mut s) = session(&["a/b.txt"]);
+        let gone = std::path::PathBuf::from("/nowhere/Applications/Foo.app");
+        s.refresh_queue.push_back(Refresh::Gone(gone));
+        s.after_delete(
+            crate::jobs::DeleteMode::SoftThenEmpty,
+            Usage::default(),
+            Usage::default(),
+            0,
+            0,
+        );
+        assert!(matches!(s.dialog, Some(Dialog::Finish(_))));
+        s.process_refresh();
+        assert_eq!(s.refresh_queue.len(), 1, "waits for the finish screen");
+        s.dialog = None;
+        s.process_refresh();
+        assert!(s.refresh_queue.is_empty());
+    }
+
+    #[test]
+    fn a_notice_goes_away_after_five_seconds() {
+        let (_dir, _home, mut s) = session(&["a.txt"]);
+        s.notice = Some("something happened".into());
+        s.poll();
+        assert!(s.notice.is_some());
+        // as if it had been on screen that long
+        let long_ago = std::time::Instant::now() - std::time::Duration::from_secs(6);
+        s.notice_shown.as_mut().expect("timed").1 = long_ago;
+        s.poll();
+        assert_eq!(s.notice, None);
+        // a new one gets its own five seconds
+        s.notice = Some("another".into());
+        s.poll();
+        assert_eq!(s.notice.as_deref(), Some("another"));
+    }
+
+    #[test]
     fn what_leaves_from_outside_the_scan_puts_the_list_out_of_date() {
         let (_dir, _home, mut s) = session(&["a.txt"]);
         s.runner = Arc::new(FakeRunner::new(&[]));

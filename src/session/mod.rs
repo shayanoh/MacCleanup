@@ -140,6 +140,8 @@ pub struct Session {
     pub(crate) holding: Arc<Holding>,
     pub(crate) tick: u64,
     pub(crate) notice: Option<String>,
+    /// The notice on screen and since when (it goes after `NOTICE_SECS`).
+    pub(crate) notice_shown: Option<(String, std::time::Instant)>,
     /// The id of the dialog last opened.
     pub(crate) dialog_id: DialogId,
     /// The view reported that this dialog's last command was on screen.
@@ -258,6 +260,7 @@ impl Session {
             home: HomeState::default(),
             tick: 0,
             notice: None,
+            notice_shown: None,
             should_quit: false,
             dialog: None,
             dialog_id: DialogId::default(),
