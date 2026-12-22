@@ -17,6 +17,7 @@ use super::leftovers::{
     LeftoverGroup, MIN_IDLE_DAYS, id_of, newest_mtime, plist_program, program_gone,
 };
 use super::receipts::ReceiptSet;
+use super::tools::{Mode, ToolEntry};
 
 const CASKS: &str = include_str!("../../data/catalog/casks.jsonl");
 
@@ -53,6 +54,103 @@ fn lines<T: serde::de::DeserializeOwned>(text: &str) -> Vec<T> {
 pub fn casks() -> &'static [Cask] {
     static CACHE: OnceLock<Vec<Cask>> = OnceLock::new();
     CACHE.get_or_init(|| lines(CASKS))
+}
+
+const KUDU: &str = include_str!("../../data/catalog/kudu-darwin.jsonl");
+
+/// One of Kudu's cache rules.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct KuduRule {
+    pub id: String,
+    #[serde(rename = "n")]
+    pub name: String,
+    #[serde(rename = "p")]
+    pub paths: Vec<String>,
+}
+
+pub fn kudu() -> &'static [KuduRule] {
+    static CACHE: OnceLock<Vec<KuduRule>> = OnceLock::new();
+    CACHE.get_or_init(|| lines(KUDU))
+}
+
+/// The one glob in the middle of a path: a Chromium browser's extra profiles.
+const PROFILES: &str = "/Profile */";
+
+fn expand_kudu(pattern: &str, roots: &Roots) -> Vec<PathBuf> {
+    let Some((base, rest)) = pattern.split_once(PROFILES) else {
+        return expand(pattern, roots);
+    };
+    let Some(base_dir) = base.strip_prefix("~/") else {
+        return Vec::new();
+    };
+    let Ok(rd) = fs::read_dir(roots.home.join(base_dir)) else {
+        return Vec::new();
+    };
+    let mut profiles: Vec<String> = rd
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n.starts_with("Profile ") && !n.contains('*'))
+        .collect();
+    profiles.sort();
+    profiles
+        .iter()
+        .flat_map(|p| expand(&format!("{base}/{p}/{rest}"), roots))
+        .collect()
+}
+
+/// Kudu names some things we treat more carefully elsewhere, or not at all:
+/// Apple's caches, Xcode's device symbols and device firmware.
+fn left_to_others(path: &Path) -> bool {
+    path.components().any(|c| {
+        let c = c.as_os_str().to_string_lossy();
+        c.starts_with("com.apple.")
+            || c.ends_with("DeviceSupport")
+            || c.ends_with("Software Updates")
+    })
+}
+
+fn kudu_entries_from(rules: &[KuduRule], home: &Path, have: &[ToolEntry]) -> Vec<ToolEntry> {
+    // Kudu's rules name home folders only; `lib` is never asked for.
+    let roots = Roots {
+        home,
+        lib: Path::new("/Library"),
+    };
+    let mut out: Vec<ToolEntry> = Vec::new();
+    for rule in rules {
+        for path in rule
+            .paths
+            .iter()
+            .filter(|p| p.starts_with("~/"))
+            .flat_map(|p| expand_kudu(p, &roots))
+        {
+            let covered = have
+                .iter()
+                .chain(&out)
+                .any(|e| path.starts_with(&e.path) || e.path.starts_with(&path));
+            if covered || left_to_others(&path) {
+                continue;
+            }
+            let rel = path
+                .strip_prefix(home)
+                .map_or_else(|_| String::new(), |r| r.display().to_string());
+            let label: Vec<&str> = rel.rsplit('/').take(2).collect();
+            out.push(ToolEntry {
+                id: format!("kudu:{}:{rel}", rule.id),
+                tool: rule.name.clone(),
+                label: label.into_iter().rev().collect::<Vec<_>>().join("/"),
+                path,
+                regen: "downloaded or rebuilt by the app when it needs it".to_string(),
+                mode: Mode::Folder,
+                note: Some("named by Kudu's cleanup rules".to_string()),
+            });
+        }
+    }
+    out
+}
+
+/// Application cache folders Kudu's rules name that no tool entry covers.
+pub fn kudu_entries(home: &Path, have: &[ToolEntry]) -> Vec<ToolEntry> {
+    kudu_entries_from(kudu(), home, have)
 }
 
 /// Where `~` and `/Library` point (a sandbox in tests).
@@ -960,5 +1058,95 @@ mod match_tests {
         ];
         let idx = index(&[("/Applications/Here.app", "com.here")]);
         assert!(leftovers(&e, &c, &idx, LATER).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod kudu_tests {
+    use super::*;
+    use crate::catalog::tools::{Mode, ToolEntry};
+
+    fn home(dirs: &[&str]) -> (tempfile::TempDir, PathBuf) {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path().canonicalize().unwrap();
+        for p in dirs {
+            fs::create_dir_all(home.join(p)).unwrap();
+        }
+        (d, home)
+    }
+
+    fn rule(id: &str, p: &[&str]) -> KuduRule {
+        KuduRule {
+            id: id.into(),
+            name: id.to_uppercase(),
+            paths: p.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn lists_existing_folders_and_expands_chromium_profiles() {
+        let (_d, home) = home(&[
+            "Library/Application Support/Google/Chrome/Default/Cache",
+            "Library/Application Support/Google/Chrome/Profile 2/Cache",
+            "Library/Application Support/Google/Chrome/Guest/Cache",
+        ]);
+        let rules = [rule(
+            "chrome",
+            &[
+                "~/Library/Application Support/Google/Chrome/Default/Cache",
+                "~/Library/Application Support/Google/Chrome/Profile */Cache",
+                "~/Library/Application Support/Google/Chrome/ShaderCache",
+            ],
+        )];
+        let got = kudu_entries_from(&rules, &home, &[]);
+        let paths: Vec<_> = got
+            .iter()
+            .map(|e| e.path.strip_prefix(&home).unwrap().display().to_string())
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                "Library/Application Support/Google/Chrome/Default/Cache",
+                "Library/Application Support/Google/Chrome/Profile 2/Cache",
+            ]
+        );
+        assert!(
+            got.iter()
+                .all(|e| e.tool == "CHROME" && e.mode == Mode::Folder)
+        );
+    }
+
+    #[test]
+    fn skips_covered_apple_device_support_and_firmware_folders() {
+        let (_d, home) = home(&[
+            "Library/Caches/pip/http",
+            "Library/Caches/com.apple.nsurlsessiond",
+            "Library/Developer/Xcode/iOS DeviceSupport",
+            "Library/iTunes/iPhone Software Updates",
+        ]);
+        let rules = [rule(
+            "x",
+            &[
+                "~/Library/Caches/pip",
+                "~/Library/Caches/com.apple.nsurlsessiond",
+                "~/Library/Developer/Xcode/iOS DeviceSupport",
+                "~/Library/iTunes/iPhone Software Updates",
+            ],
+        )];
+        let have = [ToolEntry {
+            id: "pip".into(),
+            tool: "pip".into(),
+            label: "http".into(),
+            path: home.join("Library/Caches/pip/http"),
+            regen: String::new(),
+            mode: Mode::Folder,
+            note: None,
+        }];
+        assert!(kudu_entries_from(&rules, &home, &have).is_empty());
+    }
+
+    #[test]
+    fn the_shipped_rules_parse() {
+        assert!(kudu().len() > 50);
     }
 }

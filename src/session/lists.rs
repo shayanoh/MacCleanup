@@ -131,7 +131,9 @@ impl Session {
         let work = Arc::clone(&self.tools_work);
         work.begin("looking for installed tools", 0);
         std::thread::spawn(move || {
-            let tools = discover_tools(&home, runner.as_ref(), &work);
+            let mut tools = discover_tools(&home, runner.as_ref(), &work);
+            let extra_caches = crate::catalog::rules::kudu_entries(&home, &tools);
+            tools.extend(extra_caches);
             let extra = discover_slow(&home, runner.as_ref(), &Places::from_env());
             let _ = tx.send((tools, extra));
         });
