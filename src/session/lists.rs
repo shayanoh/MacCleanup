@@ -775,7 +775,9 @@ mod tests {
     }
 
     fn wait_apps(s: &mut Session) {
-        for _ in 0..4000 {
+        // Generous: see `bridge::lists::tests::WAIT`.
+        let start = std::time::Instant::now();
+        while start.elapsed() < Duration::from_secs(120) {
             s.poll();
             if !s.apps_looking() && !s.targets_building() {
                 return;

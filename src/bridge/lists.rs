@@ -750,8 +750,13 @@ mod tests {
     use crate::targets::{Group, RowKind, SectionKind, TRow};
     use crate::testutil::session;
 
+    /// Generous: the whole suite shares the walk pool, and a CI runner is slow
+    /// (an app lookup that takes 0.1 s alone took 14 s beside the other tests).
+    pub(crate) const WAIT: Duration = Duration::from_secs(120);
+
     pub(crate) fn settle(b: &mut Bridge) {
-        for _ in 0..4000 {
+        let start = std::time::Instant::now();
+        while start.elapsed() < WAIT {
             b.snapshot();
             let s = &b.session;
             if !s.tools_looking() && !s.targets_building() && !s.dups.searching() {
@@ -1211,12 +1216,11 @@ mod tests {
             page: PageName::Uninstall,
         })
         .unwrap();
-        for _ in 0..4000 {
+        // Synced too: a list built mid-scan may not have the app yet.
+        let start = std::time::Instant::now();
+        while b.session.apps_looking() || !b.session.targets_synced {
+            assert!(start.elapsed() < WAIT, "the app list did not arrive");
             b.snapshot();
-            // Synced too: a list built mid-scan may not have the app yet.
-            if !b.session.apps_looking() && b.session.targets_synced {
-                break;
-            }
             std::thread::sleep(Duration::from_millis(5));
         }
         settle(&mut b);
