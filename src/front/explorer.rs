@@ -1179,12 +1179,16 @@ fn reveal_at<'a>(
     (seq != done).then(|| keys.position(|k| k == key)).flatten()
 }
 
-/// Selects the row another page asked for and scrolls it into view, once.
-pub fn reveal(ctx: Ctx, focus: (&str, u64), done: &mut u64) {
-    let at = ctx
-        .rows
-        .with(|r| reveal_at(r.iter().map(|r| &r.key), focus, *done));
-    if at.is_none() {
+/// Selects the line another page asked for and scrolls it into view, once.
+/// `keys` are the shown lines' keys, `go` moves the cursor to one.
+pub fn reveal(
+    ctx: Ctx,
+    focus: (&str, u64),
+    done: &mut u64,
+    keys: fn(Ctx) -> Vec<String>,
+    go: fn(Ctx, usize),
+) {
+    if reveal_at(keys(ctx).iter(), focus, *done).is_none() {
         return;
     }
     *done = focus.1;
@@ -1192,8 +1196,8 @@ pub fn reveal(ctx: Ctx, focus: (&str, u64), done: &mut u64) {
     ctx.menu_focus.set(false);
     // the list was only just mounted: a scroll asked now would be ignored
     set_timeout(Duration::from_millis(60), move || {
-        if let Some(at) = ctx.rows.with(|r| r.iter().position(|r| r.key == key)) {
-            super::keys::go_to(ctx, at);
+        if let Some(at) = keys(ctx).iter().position(|k| *k == key) {
+            go(ctx, at);
         }
     });
 }

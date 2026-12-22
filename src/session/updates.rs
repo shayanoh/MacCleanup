@@ -221,6 +221,23 @@ impl Session {
             }
             return;
         };
+        self.spawn_open(target);
+    }
+
+    /// Can the app of a listed row be started?
+    pub fn has_app(&self, path: &Path) -> bool {
+        path.extension().is_some_and(|e| e == "app")
+            && self.updates.rows.iter().any(|r| r.path == path)
+    }
+
+    /// The row's app itself, whatever its source (`o` opens a store page).
+    pub fn open_app(&mut self, path: &Path) {
+        if self.has_app(path) {
+            self.spawn_open(path.to_string_lossy().into_owned());
+        }
+    }
+
+    fn spawn_open(&mut self, target: String) {
         // `open` can take seconds for a cold app: not on this thread.
         let (tx, rx) = mpsc::channel();
         self.updates.open_failed = Some(rx);

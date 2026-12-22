@@ -56,6 +56,14 @@ fn id_of(line: &LineView) -> &str {
     }
 }
 
+/// The ids of the lines shown, in order.
+pub fn line_ids(ctx: Ctx) -> Vec<String> {
+    (0..len(ctx))
+        .filter_map(|i| line_at(ctx, i))
+        .map(|l| id_of(&l).to_owned())
+        .collect()
+}
+
 /// Puts the cursor on line `to`, selects it and asks for its details.
 pub fn go_to(ctx: Ctx, to: usize) {
     let n = len(ctx);
@@ -190,9 +198,13 @@ pub fn fold_cursor(ctx: Ctx, open: bool) {
                 go_to(ctx, at + 1);
             }
         }
-        Some(LineView::Row { can_show, id, .. }) => {
+        Some(LineView::Row {
+            can_show, id, app, ..
+        }) => {
             if open {
-                if can_show {
+                if app {
+                    send(Command::ShowInUninstall { id });
+                } else if can_show {
                     send(Command::ShowInExplorer { id });
                 }
             } else if let Some(group) = group_above(ctx, at) {
@@ -208,6 +220,7 @@ pub fn enter_cursor(ctx: Ctx) {
     let at = ctx.cursor.get_untracked();
     match line_at(ctx, at) {
         Some(LineView::Group { id, open, .. }) => send(Command::SetFold { id, open: !open }),
+        Some(LineView::Row { id, app: true, .. }) => send(Command::ShowInUninstall { id }),
         Some(LineView::Row {
             id, can_show: true, ..
         }) => send(Command::ShowInExplorer { id }),
@@ -1128,6 +1141,22 @@ fn name_cell(
                         )
                         .truncate(),
                     )
+                    .child(when(
+                        move || line.with(|l| matches!(l, Some(LineView::Row { app: true, .. }))),
+                        move || {
+                            view()
+                                .flex_shrink(0.0)
+                                .focusable(false)
+                                .on_press(move || {
+                                    if let Some(LineView::Row { id, .. }) = line.get_untracked() {
+                                        ctx.menu_focus.set(false);
+                                        ctx.cursor.set(at.index());
+                                        send(Command::OpenApp { id });
+                                    }
+                                })
+                                .child(txt(ctx, || "[Open app]".to_owned(), 12.5, |p| p.accent))
+                        },
+                    ))
             },
         ))
 }
@@ -1349,6 +1378,26 @@ pub fn inspector(ctx: Ctx) -> View {
                     },
                 )),
         )
+        .child(when(
+            move || detail(ctx).is_some_and(|d| d.app),
+            move || {
+                btn(ctx, "Open app", false, move || {
+                    if let Some(d) = detail(ctx) {
+                        send(Command::OpenApp { id: d.id });
+                    }
+                })
+            },
+        ))
+        .child(when(
+            move || detail(ctx).is_some_and(|d| d.in_uninstall),
+            move || {
+                btn(ctx, "Show in Uninstall", false, move || {
+                    if let Some(d) = detail(ctx) {
+                        send(Command::ShowInUninstall { id: d.id });
+                    }
+                })
+            },
+        ))
         .child(btn(ctx, "Show in Explorer", false, move || {
             if let Some(d) = detail(ctx) {
                 send(Command::ShowInExplorer { id: d.id });

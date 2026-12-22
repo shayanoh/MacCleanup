@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
@@ -64,6 +65,8 @@ pub struct ListView {
     pub empty: Option<String>,
     /// The inspected row, while it is among the lines.
     pub detail: Option<DetailView>,
+    /// A line another part of the page asked to have selected.
+    pub focus: Option<Focus>,
     /// The groups among the lines, for the graph.
     pub graph: Vec<GraphGroupView>,
 }
@@ -105,6 +108,9 @@ pub struct DetailView {
     /// Other folders that also hold this data.
     pub holders: Vec<HolderView>,
     pub can_relate: bool,
+    /// An update row's app can be started, and is on the Apps tab.
+    pub app: bool,
+    pub in_uninstall: bool,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -179,6 +185,8 @@ pub enum LineView {
         /// or who holds it (`in use by Safari`).
         locked: Option<String>,
         kept: bool,
+        /// An update row whose app can be started.
+        app: bool,
         /// How sure we are the row is the app's (`likely`, `by name`); none for
         /// a certain one. Worded here, so both front ends say the same.
         tier: Option<&'static str>,
@@ -302,6 +310,7 @@ impl Bridge {
             more,
             empty,
             detail,
+            focus: self.list_focus.clone(),
             graph,
         })
     }
@@ -370,6 +379,7 @@ impl Bridge {
             self.tab = kind;
         } else {
             self.uninstall_tab = kind;
+            self.list_focus = None;
         }
         Ok(())
     }
@@ -441,7 +451,12 @@ impl Bridge {
                 files: s.scanner.stats().files,
             },
         };
+        let app =
+            self.session.targets.groups[group].section == SectionKind::Updates && s.has_app(&path);
+        let in_uninstall = app && self.app_line(&path).is_some();
         Some(DetailView {
+            app,
+            in_uninstall,
             id,
             name: clean_name(&r.name),
             path: clean_name(r.path.as_os_str()),
@@ -482,6 +497,51 @@ impl Bridge {
         }
         let key = self.resolve_line(id)?;
         self.session.mark_related(&key);
+        Ok(())
+    }
+
+    /// The app's path of a line of the Uninstall page.
+    pub(super) fn update_path(&mut self, id: &str) -> Result<PathBuf, CommandError> {
+        if self.page != PageName::Uninstall {
+            return Err(CommandError::WrongPage);
+        }
+        match self.resolve_line(id)? {
+            LineKey::Row { path, .. } => Ok(path),
+            _ => Err(CommandError::UnknownRow),
+        }
+    }
+
+    /// The key of the app's own row on the Apps tab.
+    fn app_line(&self, path: &Path) -> Option<LineKey> {
+        let group = self.session.targets.groups.iter().find(|g| {
+            g.section == SectionKind::Apps && g.rows.iter().any(|r| r.row.path == path)
+        })?;
+        Some(LineKey::Row {
+            group: group.key(),
+            path: path.to_path_buf(),
+            command: None,
+        })
+    }
+
+    pub(super) fn show_in_uninstall(&mut self, id: &str) -> Result<(), CommandError> {
+        let path = self.update_path(id)?;
+        let Some(key) = self.app_line(&path) else {
+            self.session.notice = Some("That app is not in the Uninstall list".into());
+            return Ok(());
+        };
+        let LineKey::Row { group, .. } = &key else {
+            return Ok(());
+        };
+        self.session.set_group_open(group, true);
+        self.uninstall_tab = SectionKind::Apps;
+        self.filter.clear();
+        self.focus_seq += 1;
+        self.list_focus = Some(Focus {
+            key: line_id(&key),
+            seq: self.focus_seq,
+        });
+        self.inspected = Some(key);
+        self.dirty = true;
         Ok(())
     }
 
@@ -609,6 +669,7 @@ impl Bridge {
         LineView::Row {
             id,
             can_show,
+            app: g.section == SectionKind::Updates && self.session.has_app(&r.path),
             name: clean_name(&r.name),
             hits: query.matches(&r.name.to_string_lossy()).unwrap_or_default(),
             safety: safety_name(t.safety),
@@ -1593,6 +1654,111 @@ mod tests {
         assert_eq!(snap.explorer.rows.len(), super::super::ROW_CAP);
         let key = snap.explorer.focus.expect("focus").key;
         assert!(snap.explorer.rows.iter().any(|r| r.key == key));
+    }
+
+    /// Uninstall with one app that has an update, on its Updates tab.
+    fn updates() -> (TempDir, Bridge, PathBuf) {
+        use crate::catalog::appsdata::{AppGroup, AppsInput};
+        use crate::updates::{Source, Status};
+        let (d, home, mut s) = session(&["Applications/Foo.app/Contents/x"]);
+        s.runner = Arc::new(FakeRunner::new(&[]));
+        let app = home.join("Applications/Foo.app");
+        s.apps_started = true; // the input below stands in for the discovery
+        s.apps_input = Some(Arc::new(AppsInput {
+            installed: vec![AppGroup {
+                app: crate::catalog::apps::AppBundle {
+                    path: app.clone(),
+                    id: "com.x.foo".into(),
+                    name: "Foo".into(),
+                    version: "1".into(),
+                    executable: app.join("Contents/MacOS/Foo"),
+                    owner: "u".into(),
+                    last_used: 0,
+                },
+                parts: vec![crate::catalog::appfiles::AppPart {
+                    path: app.clone(),
+                    label: "app".into(),
+                    shared_vendor: false,
+                    outside_home: false,
+                    temp: false,
+                    locked: None,
+                    tier: crate::catalog::appfiles::Tier::Certain,
+                    warn: None,
+                }],
+                managed: None,
+            }],
+            leftovers: crate::catalog::leftovers::LeftoversState::Ready(Vec::new()),
+            running: Vec::new(),
+        }));
+        s.updates.rows = Arc::new(vec![crate::session::UpdateRow {
+            path: app.clone(),
+            name: "Foo".into(),
+            from: "1".into(),
+            status: Status::Update {
+                newest: "2".into(),
+                source: Source::Sparkle { notes: None },
+            },
+            command: None,
+        }]);
+        let mut b = Bridge::new(s);
+        b.handle(Command::Show {
+            page: PageName::Uninstall,
+        })
+        .unwrap();
+        settle(&mut b);
+        b.handle(Command::SetTab {
+            tab: "updates".into(),
+        })
+        .unwrap();
+        (d, b, app)
+    }
+
+    fn update_row(v: &ListView) -> String {
+        v.lines
+            .iter()
+            .find_map(|l| match l {
+                LineView::Row { id, app: true, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .expect("an update row with an app")
+    }
+
+    #[test]
+    fn an_update_row_opens_its_app() {
+        let (_d, mut b, app) = updates();
+        let id = update_row(&view(&mut b));
+        b.handle(Command::OpenApp { id }).unwrap();
+        // the fake runner answers no query, so the notice names what was opened
+        let wanted = format!("Could not open {}", app.display());
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while b.session.notice.as_deref() != Some(wanted.as_str()) {
+            assert!(std::time::Instant::now() < end, "{:?}", b.session.notice);
+            b.session.poll();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn an_update_row_is_shown_in_uninstall_unfolded_and_past_the_filter() {
+        let (_d, mut b, _app) = updates();
+        let id = update_row(&view(&mut b));
+        b.handle(Command::Inspect {
+            id: Some(id.clone()),
+        })
+        .unwrap();
+        assert!(view(&mut b).detail.expect("detail").in_uninstall);
+        b.handle(Command::SetFilter { text: "Foo".into() }).unwrap();
+        b.handle(Command::ShowInUninstall { id }).unwrap();
+        let v = view(&mut b);
+        assert_eq!(v.tab, Some("apps"));
+        assert_eq!(v.filter, "");
+        let focus = v.focus.expect("focus");
+        let row = v
+            .lines
+            .iter()
+            .find(|l| matches!(l, LineView::Row { id, .. } if *id == focus.key));
+        assert!(row.is_some(), "the app's row is listed and open");
+        assert_eq!(v.detail.expect("detail").id, focus.key);
     }
 
     #[test]

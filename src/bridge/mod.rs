@@ -146,6 +146,14 @@ pub enum Command {
     MarkRelated {
         id: String,
     },
+    /// Start the app of an update row.
+    OpenApp {
+        id: String,
+    },
+    /// Go to an update row's app on the Apps tab.
+    ShowInUninstall {
+        id: String,
+    },
     /// Open the Explorer where a list row's folder is.
     ShowInExplorer {
         id: String,
@@ -356,6 +364,8 @@ pub struct Bridge {
     back: Option<PageName>,
     /// The folder and row the Explorer was asked to select.
     focus: Option<(PathBuf, Focus)>,
+    /// The list line asked for, until the page or its part changes.
+    list_focus: Option<Focus>,
     focus_seq: u64,
     /// Full Disk Access is off, so some folders cannot be read.
     fda_missing: bool,
@@ -406,6 +416,7 @@ impl Bridge {
             places: HashMap::new(),
             back: None,
             focus: None,
+            list_focus: None,
             focus_seq: 0,
             fda_missing: false,
             line_table: HashMap::new(),
@@ -591,6 +602,7 @@ impl Bridge {
             self.snap_table.clear();
             self.docker.forget_ids();
             self.back = None;
+            self.list_focus = None;
         }
         self.page = page;
         self.dirty = true;
@@ -1003,6 +1015,12 @@ impl Bridge {
                 self.session.open_update(&path);
                 Ok(())
             }
+            Command::OpenApp { id } => {
+                let path = self.update_path(&id)?;
+                self.session.open_app(&path);
+                Ok(())
+            }
+            Command::ShowInUninstall { id } => self.show_in_uninstall(&id),
             Command::CancelDuplicates => {
                 self.session.cancel_duplicates();
                 Ok(())

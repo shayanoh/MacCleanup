@@ -13,6 +13,7 @@ Press `1` to `9`, or `0`, to open a page; `Tab` switches between the menu and th
 | `o` / `Esc` (Duplicates) | Keep the selected copy instead / stop a running search |
 | `,` / `.` (Uninstall) | Switch between the Apps and Updates tabs |
 | `u` / `o` (Uninstall, Updates tab) | Check for updates / open the App Store page or the app |
+| `Enter` / `l` (Uninstall, Updates tab) | Show the row's app on the Apps tab (also a button in the details pane) |
 | `d` | Review marked items, then delete |
 | `t` | Cycle graph type: treemap, hidden, bars |
 | `[` / `]` | Grow / shrink the graph panel |

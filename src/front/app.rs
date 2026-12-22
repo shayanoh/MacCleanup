@@ -594,6 +594,7 @@ pub fn App() -> impl IntoElement {
         }
         let on_explorer = next.screen == "explorer";
         let focus = next.explorer.focus.clone().filter(|_| on_explorer);
+        let line = next.list.as_ref().and_then(|l| l.focus.clone());
         let path_changed = was_explorer && on_explorer && old_path != next.explorer.path;
         // The session drops its filter when the folder changes; the box shows the same.
         if old_path != next.explorer.path && ctx.filter.with(|f| !f.is_empty()) {
@@ -644,7 +645,19 @@ pub fn App() -> impl IntoElement {
             }
         }
         if let Some(f) = focus {
-            revealed.with(|done| super::explorer::reveal(ctx, (&f.key, f.seq), done));
+            revealed.with(|done| {
+                let keys = |ctx: Ctx| ctx.rows.with(|r| r.iter().map(|r| r.key.clone()).collect());
+                super::explorer::reveal(ctx, (&f.key, f.seq), done, keys, super::keys::go_to);
+            });
+        }
+        if let Some(f) = line {
+            revealed.with(|done| {
+                let (keys, go) = (super::list::line_ids, super::list::go_to);
+                if *done != f.seq {
+                    ctx.filter.set(String::new()); // the bridge dropped it
+                }
+                super::explorer::reveal(ctx, (&f.key, f.seq), done, keys, go);
+            });
         }
     });
 
