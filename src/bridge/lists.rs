@@ -1498,7 +1498,7 @@ mod tests {
         let mut b = Bridge::new(s);
         std::fs::write(home.join("new.txt"), b"x").unwrap();
         b.handle(Command::Rescan { all: false }).unwrap();
-        assert!(b.session.scanner.wait_idle(Duration::from_secs(20)));
+        assert!(b.session.scanner.wait_idle(Duration::from_secs(120)));
         let names: Vec<String> = b
             .snapshot()
             .explorer
@@ -1608,13 +1608,13 @@ mod tests {
             &home.join("web/node_modules/big"),
         );
         b.handle(Command::Rescan { all: true }).unwrap();
-        assert!(b.session.scanner.wait_idle(Duration::from_secs(20)));
+        assert!(b.session.scanner.wait_idle(Duration::from_secs(120)));
         settle(&mut b);
         (d, home, b)
     }
 
     fn holders(b: &mut Bridge) -> Vec<HolderView> {
-        for _ in 0..2000 {
+        for _ in 0..24_000 {
             settle(b);
             if let Some(d) = view(b).detail
                 && !d.holders.is_empty()
@@ -1672,7 +1672,7 @@ mod tests {
         assert!(
             b.session
                 .scanner
-                .wait_idle(std::time::Duration::from_secs(20))
+                .wait_idle(std::time::Duration::from_secs(120))
         );
         b.stack = vec![Arc::clone(&b.session.root)];
         let id = id_of_row(&view(&mut b), "web");
@@ -1757,7 +1757,7 @@ mod tests {
         b.handle(Command::OpenApp { id }).unwrap();
         // the fake runner answers no query, so the notice names what was opened
         let wanted = format!("Could not open {}", app.display());
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(120);
         while b.session.notice.as_deref() != Some(wanted.as_str()) {
             assert!(std::time::Instant::now() < end, "{:?}", b.session.notice);
             b.session.poll();

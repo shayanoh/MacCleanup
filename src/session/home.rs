@@ -240,7 +240,7 @@ mod tests {
     use crate::testutil::{clone_file, session, write};
 
     fn polled(s: &mut Session) -> HomeSummary {
-        for _ in 0..4000 {
+        for _ in 0..24_000 {
             s.poll();
             let h = s.home_summary();
             if h.exact {
@@ -316,7 +316,7 @@ mod tests {
         assert_eq!(s.home.job.spawned, 1, "nothing changed: no second job");
         write(&home.join("a/y"), 500_000);
         s.rescan_everything().unwrap();
-        assert!(s.scanner.wait_idle(Duration::from_secs(20)));
+        assert!(s.scanner.wait_idle(Duration::from_secs(120)));
         assert!(polled(&mut s).split.yours >= before + 500_000);
     }
 

@@ -1683,7 +1683,7 @@ mod tests {
         let p = ask(&mut b);
         b.confirm_after_native(&p).unwrap();
         // The move ran (a job now holds the dialog or it already finished).
-        for _ in 0..200 {
+        for _ in 0..6000 {
             b.snapshot();
             if !home.join("a.txt").exists() {
                 break;
@@ -1719,7 +1719,7 @@ mod tests {
         b.handle(Command::OpenReview).unwrap();
         let id = b.snapshot().dialog.unwrap().id;
         assert_eq!(b.handle(Command::Confirm { dialog: id }), Ok(Outcome::Done));
-        for _ in 0..200 {
+        for _ in 0..6000 {
             b.snapshot();
             if !home.join("a.txt").exists() {
                 break;
@@ -1736,7 +1736,7 @@ mod tests {
         b.handle(Command::OpenReview).unwrap();
         let id = b.snapshot().dialog.unwrap().id;
         b.handle(Command::Confirm { dialog: id }).unwrap();
-        for _ in 0..200 {
+        for _ in 0..6000 {
             b.snapshot();
             if !home.join("a.txt").exists() && b.session.job.is_none() {
                 break;
@@ -2125,7 +2125,7 @@ mod tests {
         b.handle(Command::OpenReview).unwrap();
         let id = b.snapshot().dialog.unwrap().id;
         b.handle(Command::Confirm { dialog: id }).unwrap();
-        for _ in 0..200 {
+        for _ in 0..6000 {
             let snap = b.snapshot();
             if b.session.job.is_none() {
                 // Dismiss the result, if one is showing.

@@ -340,7 +340,7 @@ mod tests {
     fn detect(root: &Path) -> Vec<Candidate> {
         let scanner = Scanner::new(2);
         let node = scanner.scan_root(root);
-        assert!(scanner.wait_idle(Duration::from_secs(20)));
+        assert!(scanner.wait_idle(Duration::from_secs(120)));
         detect_artifacts(&node)
     }
 

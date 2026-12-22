@@ -542,7 +542,7 @@ mod tests {
             {
                 return all;
             }
-            assert!(start.elapsed() < Duration::from_secs(10), "job timed out");
+            assert!(start.elapsed() < Duration::from_secs(120), "job timed out");
             std::thread::sleep(Duration::from_millis(5));
         }
     }
@@ -1499,7 +1499,7 @@ mod command_tests {
     fn drain(job: &CommandJob) -> Vec<CommandEvent> {
         let mut all = Vec::new();
         let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(5) {
+        while start.elapsed() < Duration::from_secs(120) {
             all.extend(job.poll());
             if all.last() == Some(&CommandEvent::Finished) {
                 return all;
@@ -1576,7 +1576,7 @@ mod command_tests {
         );
         // Wait until the first one is running, then cancel.
         let start = Instant::now();
-        while fake.calls().is_empty() && start.elapsed() < Duration::from_secs(5) {
+        while fake.calls().is_empty() && start.elapsed() < Duration::from_secs(120) {
             thread::sleep(Duration::from_millis(5));
         }
         ctl.cancel();

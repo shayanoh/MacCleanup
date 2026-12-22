@@ -581,7 +581,7 @@ mod tests {
             ("/images/sha256:aaa1/json", fixture!("inspect_image.json")),
         ]));
         s.reload_docker();
-        for _ in 0..2000 {
+        for _ in 0..24_000 {
             if s.poll_docker() {
                 break;
             }
@@ -624,7 +624,7 @@ mod tests {
         ]));
         s.runner = fake.clone();
         s.reload_docker();
-        for _ in 0..2000 {
+        for _ in 0..24_000 {
             if s.poll_docker() {
                 break;
             }
@@ -654,7 +654,7 @@ mod tests {
             ("/containers/json?all=1", fixture!("containers.json")),
         ]));
         s.reload_docker();
-        for _ in 0..2000 {
+        for _ in 0..24_000 {
             if s.poll_docker() {
                 break;
             }

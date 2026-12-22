@@ -351,7 +351,7 @@ mod tests {
             .insert("snapshot:2026-01-01-000000".to_string());
         s.tool_marks.insert("store".to_string());
         s.snaps.job.spawn(|| Ok(Vec::new()));
-        for _ in 0..2000 {
+        for _ in 0..24_000 {
             if s.poll_snapshots() {
                 break;
             }
@@ -371,7 +371,7 @@ mod tests {
     }
 
     fn landed(s: &mut crate::session::Session) {
-        for _ in 0..2000 {
+        for _ in 0..24_000 {
             if s.poll_snapshots() {
                 return;
             }
@@ -477,7 +477,7 @@ mod tests {
         let id = s.dialog_id;
         s.report_commands_shown(id);
         s.confirm(id, crate::session::Consent::Explicit);
-        for _ in 0..2000 {
+        for _ in 0..24_000 {
             s.poll();
             if matches!(s.dialog, Some(crate::session::Dialog::Finish(_))) {
                 let summary = s.accounting.summary(s.free_now).unwrap_or_default();

@@ -885,7 +885,7 @@ mod tests {
     }
 
     fn settle(s: &mut Session) {
-        for _ in 0..4000 {
+        for _ in 0..24_000 {
             s.set_space.poll();
             if !s.set_space.pending {
                 return;

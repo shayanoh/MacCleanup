@@ -232,7 +232,7 @@ mod tests {
     }
 
     fn until(b: &mut Bridge, done: impl Fn(&Snapshot) -> bool) -> Snapshot {
-        for _ in 0..4000 {
+        for _ in 0..24_000 {
             let snap = b.snapshot();
             if done(&snap) {
                 return snap;

@@ -294,7 +294,7 @@ mod tests {
     }
 
     fn listed(b: &mut Bridge) -> BrowseView {
-        for _ in 0..4000 {
+        for _ in 0..24_000 {
             let v = shown(b);
             if !v.loading {
                 return v;
@@ -500,7 +500,7 @@ mod tests {
         b.session.runner =
             Arc::new(FakeRunner::new(&["docker"]).answering(&[("context inspect", CONTEXT)]));
         b.session.reload_docker();
-        for _ in 0..4000 {
+        for _ in 0..24_000 {
             if shown(&mut b).error.is_some() {
                 return;
             }

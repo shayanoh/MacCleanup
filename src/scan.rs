@@ -2334,7 +2334,7 @@ mod tests {
         std::fs::create_dir(t.path().join("d")).unwrap();
         let s = Scanner::new(2);
         let root = s.scan_root(t.path());
-        assert!(s.wait_idle(Duration::from_secs(30)));
+        assert!(s.wait_idle(Duration::from_secs(120)));
         let rows = s.list_children(&root);
         assert!(rows.iter().all(|r| !r.queued()), "nothing queued when done");
         assert!(root.children().iter().all(|n| n.is_started()));

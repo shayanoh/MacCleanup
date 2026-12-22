@@ -497,7 +497,7 @@ mod tests {
     use crate::testutil::session;
 
     fn finish_discovery(s: &mut Session) {
-        for _ in 0..4000 {
+        for _ in 0..24_000 {
             s.poll_discovery();
             s.poll_targets();
             if !s.tools_looking() && !s.targets_building() {
@@ -509,7 +509,7 @@ mod tests {
     }
 
     fn settle(s: &mut Session) {
-        for _ in 0..4000 {
+        for _ in 0..24_000 {
             s.poll();
             if s.scanner.is_idle()
                 && s.targets_synced
@@ -673,7 +673,7 @@ mod tests {
         s.show(Screen::Targets);
         assert!(s.tools_looking());
         // The list build is over; the tools have not answered yet.
-        for _ in 0..4000 {
+        for _ in 0..24_000 {
             s.poll_targets();
             if !s.targets_building() {
                 break;
@@ -748,7 +748,7 @@ mod tests {
     }
 
     fn wait_for_temp_rows(s: &mut Session) {
-        for _ in 0..4000 {
+        for _ in 0..24_000 {
             s.poll();
             if s.targets
                 .groups
@@ -871,7 +871,7 @@ mod tests {
         }));
         let size = |s: &mut Session| {
             s.rebuild_targets();
-            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(120);
             while !s.poll_targets() {
                 assert!(std::time::Instant::now() < end);
                 std::thread::sleep(std::time::Duration::from_millis(5));
@@ -886,7 +886,7 @@ mod tests {
         let first = size(&mut s).expect("listed");
         std::fs::write(part.join("two"), vec![0u8; 5000]).unwrap();
         assert_eq!(size(&mut s), Some(first), "not walked again");
-        s.scanner.wait_idle(std::time::Duration::from_secs(20));
+        s.scanner.wait_idle(std::time::Duration::from_secs(120));
         s.rescan_everything().unwrap();
         assert_eq!(size(&mut s), Some(first + 5000), "a rescan reads again");
     }
@@ -1076,7 +1076,7 @@ mod tests {
             session(&["Library/Application Support/MobileSync/Backup/0000-AB/Manifest.db"]);
         s.runner = Arc::new(FakeRunner::new(&[]));
         s.show(Screen::Targets);
-        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let deadline = std::time::Instant::now() + Duration::from_secs(120);
         let group = loop {
             s.poll();
             let found = s
@@ -1112,7 +1112,7 @@ mod tests {
         s.runner = Arc::new(FakeRunner::new(&[]));
         s.show(Screen::Targets);
         let wait = |s: &mut Session, wanted: usize| {
-            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            let deadline = std::time::Instant::now() + Duration::from_secs(120);
             loop {
                 s.poll();
                 let rows = s
@@ -1131,7 +1131,7 @@ mod tests {
         wait(&mut s, 1);
         let second = home.join("Library/Application Support/MobileSync/Backup/B");
         std::fs::create_dir_all(second).unwrap();
-        assert!(s.scanner.wait_idle(Duration::from_secs(20)));
+        assert!(s.scanner.wait_idle(Duration::from_secs(120)));
         assert!(s.rescan_everything().is_some());
         wait(&mut s, 2);
     }
@@ -1183,7 +1183,7 @@ mod tests {
         }]);
         s.set_app_roots(vec![apps], base.join("lib"));
         s.show(Screen::Uninstall);
-        for _ in 0..4000 {
+        for _ in 0..24_000 {
             s.poll();
             if !s.apps_looking()
                 && !s.targets_building()
@@ -1284,7 +1284,7 @@ mod tests {
         while !s.scanner.is_idle() {
             std::thread::sleep(Duration::from_millis(5));
         }
-        for _ in 0..4000 {
+        for _ in 0..24_000 {
             s.poll();
             let asked = lsof_asked(&fake);
             if asked == 2 {

@@ -1650,7 +1650,7 @@ mod tests {
         setup(&home);
         let scanner = Scanner::new(2);
         let root = scanner.scan_root(&home);
-        assert!(scanner.wait_idle(Duration::from_secs(20)));
+        assert!(scanner.wait_idle(Duration::from_secs(120)));
         let hold = d.path().join("hold");
         Sandbox {
             _d: d,

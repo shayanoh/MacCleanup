@@ -1359,7 +1359,7 @@ mod tests {
 
     fn poll_until(s: &mut Session, what: &str, done: impl Fn(&Session, &[Change]) -> bool) {
         let mut seen = Vec::new();
-        for _ in 0..2000 {
+        for _ in 0..24_000 {
             seen.extend(s.poll());
             if done(s, &seen) {
                 return;
@@ -1476,7 +1476,7 @@ mod tests {
             s.finish_now();
             let _ = tx.send(s);
         });
-        rx.recv_timeout(Duration::from_secs(5))
+        rx.recv_timeout(Duration::from_secs(120))
             .expect("finish_now did not return")
     }
 

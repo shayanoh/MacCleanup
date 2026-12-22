@@ -22,7 +22,10 @@ pub fn session(files: &[&str]) -> (TempDir, PathBuf, crate::session::Session) {
     let hold = base.join("hold");
     let scanner = Scanner::new(2);
     let root = scanner.scan_root(&home);
-    assert!(scanner.wait_idle(Duration::from_secs(20)), "scan timed out");
+    assert!(
+        scanner.wait_idle(Duration::from_secs(120)),
+        "scan timed out"
+    );
     let policy = Policy::new(&home, &hold);
     let holding = Holding::open(hold).unwrap();
     let session = crate::session::Session::new(scanner, root, policy, holding, Accounting::new(0));

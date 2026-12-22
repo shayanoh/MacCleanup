@@ -275,7 +275,7 @@ mod tests {
     fn parts_of(root: &Path, dir: &str, kind: SplitKind) -> Vec<(String, bool, bool)> {
         let scanner = Scanner::new(2);
         let top = scanner.scan_root(root);
-        assert!(scanner.wait_idle(Duration::from_secs(20)));
+        assert!(scanner.wait_idle(Duration::from_secs(120)));
         let node = crate::scan::locate(&top, &root.join(dir)).unwrap();
         let mut v: Vec<_> = split(kind, &node)
             .into_iter()

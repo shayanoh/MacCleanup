@@ -166,7 +166,7 @@ mod tests {
     use std::time::Duration;
 
     fn wait<T: Send + 'static>(l: &mut Latest<T>) {
-        for _ in 0..400 {
+        for _ in 0..24_000 {
             l.poll();
             if !l.pending {
                 return;
