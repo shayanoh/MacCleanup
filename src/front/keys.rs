@@ -88,7 +88,7 @@ fn len(ctx: Ctx) -> usize {
 }
 
 /// Puts the cursor on line `to` (clamped) and shows it in the list and on the map.
-fn go_to(ctx: Ctx, to: usize) {
+pub fn go_to(ctx: Ctx, to: usize) {
     let n = len(ctx);
     if n == 0 {
         return;

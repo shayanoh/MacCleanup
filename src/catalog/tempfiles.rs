@@ -5,16 +5,13 @@
 //! listed, so nothing here ever needs a password. Open files are asked once
 //! with `lsof` (`catalog/openfiles.rs`); a failed check locks everything.
 
-use std::collections::HashMap;
 use std::ffi::c_int;
 use std::fs::Metadata;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 
 use super::command::CommandRunner;
 use super::openfiles::read_open_files;
-use crate::scan::Row;
 
 /// An entry changed within this many seconds counts as being written: bulk
 /// marks leave it alone.
@@ -53,18 +50,11 @@ pub struct TempEntry {
 #[derive(Clone, Default)]
 pub struct TempInput {
     pub entries: Vec<TempEntry>,
-    /// Sizes measured by the first list build, kept until the folders are
-    /// read again (`r`): a list build runs every half second during a scan
-    /// and must not walk thousands of entries each time.
-    pub measured: Arc<Mutex<HashMap<PathBuf, Row>>>,
 }
 
 impl TempInput {
     pub fn new(entries: Vec<TempEntry>) -> TempInput {
-        TempInput {
-            entries,
-            measured: Arc::default(),
-        }
+        TempInput { entries }
     }
 }
 

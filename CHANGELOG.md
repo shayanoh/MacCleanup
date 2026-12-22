@@ -52,6 +52,11 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 - Uninstall and Leftovers find UUID-named containers through the id in their metadata plist.
 - Uninstall lists an app's per-user temporary and cache entries (named by its id), locked while a program has them open.
 
+### Fixed
+
+- Show in Explorer (from any list page) now selects the item and scrolls to it, also in folders with more than 500 entries.
+- The list pages no longer walk the folders outside the scanned one (apps, their files, temporary files) again for every update of the list, during a scan or after switching pages. They are read again after `r`, a rescan, or a removal that touched them.
+
 ### Changed
 
 - Restoring something that needed your password to remove (a launch daemon, a root-owned app) now asks for the password again and puts it back owned by its old owner, instead of failing with a permission error. A cancelled prompt shows the exact `sudo` commands.

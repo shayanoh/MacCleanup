@@ -559,6 +559,7 @@ pub fn App() -> impl IntoElement {
     });
     let last_layout = stored(Instant::now());
     let layout_due = stored(false);
+    let revealed = stored(0u64);
     set_interval(Duration::from_millis(50), move || {
         super::quit::beat();
         // The session agreed to quit (nothing running, nothing held, or the
@@ -592,6 +593,7 @@ pub fn App() -> impl IntoElement {
             });
         }
         let on_explorer = next.screen == "explorer";
+        let focus = next.explorer.focus.clone().filter(|_| on_explorer);
         let path_changed = was_explorer && on_explorer && old_path != next.explorer.path;
         // The session drops its filter when the folder changes; the box shows the same.
         if old_path != next.explorer.path && ctx.filter.with(|f| !f.is_empty()) {
@@ -640,6 +642,9 @@ pub fn App() -> impl IntoElement {
                 // equal boxes notify nobody, so a quiet snapshot redraws nothing
                 super::explorer::relayout(ctx, None);
             }
+        }
+        if let Some(f) = focus {
+            revealed.with(|done| super::explorer::reveal(ctx, (&f.key, f.seq), done));
         }
     });
 

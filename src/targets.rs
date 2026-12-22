@@ -2,9 +2,9 @@
 //! caches grouped by tool, each as a [`Row`] with the same numbers the
 //! Explorer shows.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::bg::Work;
 use crate::catalog::appfiles::Tier;
@@ -441,7 +441,12 @@ fn walk_row(path: &Path, name: String) -> Option<Row> {
 
 /// A row for a place of an app: from the scan tree when it is in it,
 /// otherwise by walking it.
-fn place_row(root: &Arc<Node>, path: &Path, name: String) -> Option<Row> {
+/// Sizes of the places outside the scan tree. Walking them is slow and the list
+/// is built again often (twice a second during a scan), so what was walked is
+/// kept until the session says it changed.
+pub type Walked = Arc<Mutex<HashMap<PathBuf, Row>>>;
+
+fn place_row(walked: &Walked, root: &Arc<Node>, path: &Path, name: String) -> Option<Row> {
     match locate(root, path) {
         Some(node) => Some(Row {
             name: name.into(),
@@ -456,7 +461,23 @@ fn place_row(root: &Arc<Node>, path: &Path, name: String) -> Option<Row> {
             space: None,
             frees: None,
         }),
-        None => walk_row(path, name),
+        None => {
+            let lock = || walked.lock().unwrap_or_else(|p| p.into_inner());
+            let kept = lock().get(path).cloned();
+            match kept {
+                // moved away: it leaves the list
+                Some(row) if path.symlink_metadata().is_ok() => Some(Row {
+                    name: name.into(),
+                    ..row
+                }),
+                Some(_) => None,
+                None => {
+                    let row = walk_row(path, name)?;
+                    lock().insert(path.to_path_buf(), row.clone());
+                    Some(row)
+                }
+            }
+        }
     }
 }
 
@@ -633,7 +654,7 @@ fn add_app_groups(
                     .path
                     .file_name()
                     .map_or_else(|| p.label.clone(), |n| n.to_string_lossy().into_owned());
-                let row = place_row(&src.root, &p.path, name);
+                let row = place_row(&src.walked, &src.root, &p.path, name);
                 work.step();
                 row
             })
@@ -729,28 +750,7 @@ fn add_temp_groups(
                     .path
                     .file_name()
                     .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-                let cached = temp
-                    .measured
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .get(&e.path)
-                    .cloned();
-                // What was measured stays until `r` reads again, but an
-                // entry that is gone (moved away) leaves the list.
-                let row = match cached {
-                    Some(row) if e.path.symlink_metadata().is_ok() => Some(row),
-                    Some(_) => None,
-                    None => {
-                        let row = place_row(&src.root, &e.path, name);
-                        if let Some(r) = row.as_ref().filter(|r| r.node.is_none()) {
-                            temp.measured
-                                .lock()
-                                .unwrap_or_else(|p| p.into_inner())
-                                .insert(e.path.clone(), r.clone());
-                        }
-                        row
-                    }
-                };
+                let row = place_row(&src.walked, &src.root, &e.path, name);
                 work.step();
                 row
             })
@@ -1100,7 +1100,7 @@ fn add_extra_groups(groups: &mut Vec<Group>, extras: &[Extra], src: &BuildSource
                 mtime: m.mtime,
             }),
             Some(_) => None,
-            None => place_row(&src.root, &e.path, e.name.clone()),
+            None => place_row(&src.walked, &src.root, &e.path, e.name.clone()),
         };
         let Some(row) = row else { continue };
         let key = (e.section, e.group.as_str());
@@ -1209,6 +1209,7 @@ pub struct BuildSource {
     pub dups: Arc<Vec<DupGroup>>,
     pub dups_root: Option<PathBuf>,
     pub updates: Arc<Vec<UpdateRow>>,
+    pub walked: Walked,
 }
 
 impl Targets {
@@ -1229,6 +1230,7 @@ impl Targets {
             dups,
             dups_root,
             updates,
+            walked: _,
         } = src;
         let (home, scan_idle) = (home.as_path(), *scan_idle);
         work.stage(0, 3, "listing tool caches");
@@ -1673,6 +1675,7 @@ mod tests {
 
     fn source(s: &Sandbox, entries: &[ToolEntry], closed: HashSet<String>) -> BuildSource {
         BuildSource {
+            walked: Default::default(),
             root: Arc::clone(&s.root),
             home: s.home.clone(),
             view: s.scanner.view(),
@@ -1818,9 +1821,11 @@ mod tests {
             a.clone(),
             Temp,
         )]));
+        let walked = Walked::default(); // the session keeps it between builds
         let build = |input: &Arc<crate::catalog::tempfiles::TempInput>| {
             let mut src = source(&s, &[], HashSet::new());
             src.temp = Some(Arc::clone(input));
+            src.walked = Arc::clone(&walked);
             Targets::build(&src, &Work::new())
         };
         let first = build(&input);
@@ -3050,6 +3055,7 @@ mod stress {
             note: None,
         }];
         let src = BuildSource {
+            walked: Default::default(),
             root: Arc::clone(&root),
             home: home.clone(),
             view: scanner.view(),
@@ -3100,6 +3106,7 @@ mod stress {
             let scan = t.elapsed();
             let policy = Policy::new(&home, &home.join("ToBeDeleted-test-nonexistent"));
             let src = BuildSource {
+                walked: Default::default(),
                 root: Arc::clone(&node),
                 home: home.clone(),
                 view: scanner.view(),

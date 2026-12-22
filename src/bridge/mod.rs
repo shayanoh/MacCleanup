@@ -493,6 +493,16 @@ impl Bridge {
             || matches!(self.page, PageName::Home | PageName::TimeMachine);
         if !no_folder {
             self.refresh_rows();
+            // A row another page asked for is sent even from beyond the cap.
+            if let Some(focus) = &focus
+                && let Some(at) = self
+                    .rows
+                    .iter()
+                    .skip(ROW_CAP)
+                    .position(|r| snapshot::row_key(&r.path) == focus.key)
+            {
+                self.rows.swap(ROW_CAP - 1, ROW_CAP + at);
+            }
         }
         let rows: &[Row] = if no_folder { &[] } else { &self.rows };
         let table: Vec<PathBuf> = rows.iter().take(ROW_CAP).map(|r| r.path.clone()).collect();

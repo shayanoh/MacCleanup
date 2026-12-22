@@ -124,6 +124,7 @@ pub struct Session {
     pub(crate) targets_stale: bool,
     /// What the list build and the tool lookup are doing (for progress bars).
     pub(crate) build_work: Arc<Work>,
+    pub(crate) walked: crate::targets::Walked,
     pub(crate) tools_work: Arc<Work>,
     /// What the Docker VM disk file took on the Mac before Docker commands ran.
     pub(crate) docker_vm_before: Option<u64>,
@@ -238,6 +239,7 @@ impl Session {
             scan_epoch: 0,
             targets_stale: false,
             build_work: Work::new(),
+            walked: Default::default(),
             tools_work: Work::new(),
             snaps: SnapState::new(),
             dock: crate::docker::state::DockerState::new(),

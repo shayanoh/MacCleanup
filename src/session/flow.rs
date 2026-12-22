@@ -41,6 +41,8 @@ impl Session {
         let path = self.root.path.clone();
         let root = self.scanner.rescan_all(&path)?;
         self.root = Arc::clone(&root);
+        // A new map, not a cleared one: a running build still writes the old.
+        self.walked = Default::default();
         self.list_is_out_of_date();
         // "Quit that program, then press r": the open files are asked again.
         self.temp_started = false;
@@ -364,6 +366,7 @@ impl Session {
                     changed = true;
                 }
                 Refresh::Changed(p) => {
+                    self.forget_walked(&p);
                     if std::fs::symlink_metadata(&p).is_err() {
                         changed |= self.forget_path(&p);
                         continue;
@@ -394,8 +397,20 @@ impl Session {
 
     /// A path that is gone: leave the tree. A file is not in the tree, so its
     /// folder is counted again instead.
+    /// Sizes kept for `path`, what is in it and what holds it are no longer true.
+    fn forget_walked(&mut self, path: &Path) {
+        let mut kept = self
+            .walked
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        kept.retain(|k, _| !k.starts_with(path) && !path.starts_with(k));
+        self.walked = Arc::new(std::sync::Mutex::new(kept));
+    }
+
     pub(crate) fn forget_path(&mut self, path: &Path) -> bool {
         self.forget_duplicates(path);
+        self.forget_walked(path);
         if let Some(node) = locate(&self.root, path) {
             if node.path == self.root.path {
                 return false;

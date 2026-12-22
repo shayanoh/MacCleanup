@@ -1574,6 +1574,28 @@ mod tests {
     }
 
     #[test]
+    fn a_row_past_the_cap_is_still_sent_when_it_was_asked_for() {
+        let (_d, home, mut b) = caches();
+        // more, and bigger, neighbours than the Explorer sends
+        for i in 0..=super::super::ROW_CAP {
+            std::fs::write(home.join(format!("web/big{i:04}")), vec![0u8; 64 * 1024]).unwrap();
+        }
+        b.session.rescan_everything().unwrap();
+        assert!(
+            b.session
+                .scanner
+                .wait_idle(std::time::Duration::from_secs(20))
+        );
+        b.stack = vec![Arc::clone(&b.session.root)];
+        let id = id_of_row(&view(&mut b), "web");
+        b.handle(Command::ShowInExplorer { id }).unwrap();
+        let snap = b.snapshot();
+        assert_eq!(snap.explorer.rows.len(), super::super::ROW_CAP);
+        let key = snap.explorer.focus.expect("focus").key;
+        assert!(snap.explorer.rows.iter().any(|r| r.key == key));
+    }
+
+    #[test]
     fn show_in_explorer_opens_the_parent_and_names_the_row() {
         let (_d, home, mut b) = caches();
         let id = id_of_row(&view(&mut b), "web");

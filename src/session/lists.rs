@@ -418,6 +418,7 @@ impl Session {
             dups: Arc::new(self.dups.groups.clone()),
             dups_root: self.dups.root.clone(),
             updates: Arc::clone(&self.updates.rows),
+            walked: Arc::clone(&self.walked),
         };
         let work = Arc::clone(&self.build_work);
         work.begin("starting", 3);
@@ -812,6 +813,43 @@ mod tests {
             parts,
             managed: None,
         }
+    }
+
+    #[test]
+    fn a_folder_outside_the_scan_is_walked_once_until_a_rescan() {
+        let (dir, home, mut s) = session(&["a.txt"]);
+        let part = dir.path().canonicalize().unwrap().join("outside");
+        std::fs::create_dir_all(&part).unwrap();
+        std::fs::write(part.join("one"), vec![0u8; 1000]).unwrap();
+        s.apps_started = true; // the input below stands in for the discovery
+        s.apps_input = Some(std::sync::Arc::new(crate::catalog::appsdata::AppsInput {
+            installed: vec![group_of(
+                home.join("Applications/Foo.app"),
+                std::slice::from_ref(&part),
+            )],
+            leftovers: crate::catalog::leftovers::LeftoversState::Ready(Vec::new()),
+            running: Vec::new(),
+        }));
+        let size = |s: &mut Session| {
+            s.rebuild_targets();
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !s.poll_targets() {
+                assert!(std::time::Instant::now() < end);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            s.targets
+                .groups
+                .iter()
+                .flat_map(|g| &g.rows)
+                .find(|r| r.row.path == part)
+                .map(|r| r.row.size)
+        };
+        let first = size(&mut s).expect("listed");
+        std::fs::write(part.join("two"), vec![0u8; 5000]).unwrap();
+        assert_eq!(size(&mut s), Some(first), "not walked again");
+        s.scanner.wait_idle(std::time::Duration::from_secs(20));
+        s.rescan_everything().unwrap();
+        assert_eq!(size(&mut s), Some(first + 5000), "a rescan reads again");
     }
 
     #[test]

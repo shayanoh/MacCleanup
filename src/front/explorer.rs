@@ -3,6 +3,8 @@
 //! Marks, the tray, the review and the details pane come next; until then
 //! this page only looks and navigates, it never deletes.
 
+use std::time::Duration;
+
 use nsh_core::prelude::*;
 
 use super::icons::{Icon, icon};
@@ -1166,9 +1168,49 @@ fn tile_view(ctx: Ctx, t: ReadSignal<Tile>) -> View {
     }
 }
 
+/// The row to put the cursor on for a reveal another page asked for: its
+/// index, the first time the row is listed.
+fn reveal_at<'a>(
+    keys: impl Iterator<Item = &'a String>,
+    (key, seq): (&str, u64),
+    done: u64,
+) -> Option<usize> {
+    let mut keys = keys;
+    (seq != done).then(|| keys.position(|k| k == key)).flatten()
+}
+
+/// Selects the row another page asked for and scrolls it into view, once.
+pub fn reveal(ctx: Ctx, focus: (&str, u64), done: &mut u64) {
+    let at = ctx
+        .rows
+        .with(|r| reveal_at(r.iter().map(|r| &r.key), focus, *done));
+    if at.is_none() {
+        return;
+    }
+    *done = focus.1;
+    let key = focus.0.to_owned();
+    ctx.menu_focus.set(false);
+    // the list was only just mounted: a scroll asked now would be ignored
+    set_timeout(Duration::from_millis(60), move || {
+        if let Some(at) = ctx.rows.with(|r| r.iter().position(|r| r.key == key)) {
+            super::keys::go_to(ctx, at);
+        }
+    });
+}
+
 #[cfg(test)]
 mod hatch_tests {
     use super::*;
+
+    #[test]
+    fn a_reveal_is_applied_once_and_only_when_the_row_is_there() {
+        let keys = ["a", "b", "c"].map(String::from);
+        let find = |key: &str, seq, done| reveal_at(keys.iter(), (key, seq), done);
+        assert_eq!(find("c", 1, 0), Some(2));
+        assert_eq!(find("c", 1, 1), None, "already applied");
+        assert_eq!(find("c", 2, 1), Some(2), "asked again");
+        assert_eq!(find("z", 3, 1), None, "not listed yet: try again later");
+    }
 
     #[test]
     fn a_marked_box_gets_stripes_and_an_unmarked_one_none() {
