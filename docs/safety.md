@@ -18,6 +18,10 @@ How MacCleanup keeps you from deleting something you need.
 - Temporary, per-user cache and log folders: only entries you own, in a folder you can write, are offered, never a root itself, a socket, a symlink or a folder holding a socket. An entry a program has open is locked (the row names the program) and is checked again just before it is moved; if the check cannot be made nothing is offered as free. Entries changed in the last 24 hours and Apple's own caches are never taken by a bulk mark.
 - The desktop app's page is not trusted: it can only name things by ids from the last picture the app sent it, never a path or a command, and it has no permission to open dialogs. Anything the terminal app asks `y` for is confirmed in a macOS alert opened by the app itself; no page content can answer it.
 
+## Installer receipts
+
+`/private/var/db/receipts` is the system's, with one exception: `<id>.plist` and `<id>.bom` of a non-Apple package whose id is plain (letters, digits, `.`, `-`, `_`) (`apppolicy::receipt_file_id`). `Policy` offers such a file only when a page listed that very path (a listed folder never stands for it); the two files are offered only together; the review refuses one without the other; a half-moved pair is reported as failed. The move is the usual `mv` record with its identity key and the restore is `put`; the app never runs `pkgutil --forget`.
+
 ## After-removal commands
 
 `lsregister -u`, `defaults import com.apple.dock -` (stdin: the Dock domain read just before, minus the tiles of removed bundles) and `killall Dock` run as the user, never elevated, are listed in the review before `y`, and run only for a bundle that no longer exists when they start. A failure is one line and never blocks the rest.

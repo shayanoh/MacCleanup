@@ -581,11 +581,16 @@ pub fn collect_parts(
                 push(&mut parts.other, entry);
             }
         }
-        for ext in ["plist", "bom"] {
-            push(
-                &mut parts.receipt_files,
-                places.receipts_dir.join(format!("{}.{ext}", r.id)),
-            );
+        // Both files or neither: a receipt with one of its two files is
+        // broken for `pkgutil`, so a lone file is never offered.
+        let pair: Vec<PathBuf> = ["plist", "bom"]
+            .iter()
+            .map(|ext| places.receipts_dir.join(format!("{}.{ext}", r.id)))
+            .collect();
+        if pair.iter().all(|p| std::fs::symlink_metadata(p).is_ok()) {
+            for p in pair {
+                push(&mut parts.receipt_files, p);
+            }
         }
     }
     parts.strict.sort();
@@ -1033,6 +1038,15 @@ mod tests {
         let app = app_at(&b.apps.join("Kratos.app"), "com.foo.kratos");
         b.touch(&b.rec.join("com.foo.kratos.plist"));
         let mine = b.receipt("com.foo.kratos", &[]);
+        let lone = parts_for_app(
+            &app,
+            &ids(&["com.foo.kratos"]),
+            &set(vec![mine.clone()], true),
+            b.places(),
+        )
+        .unwrap();
+        assert!(lone.receipt_files.is_empty(), "no .bom: no lone .plist");
+        b.touch(&b.rec.join("com.foo.kratos.bom"));
         let p = parts_for_app(
             &app,
             &ids(&["com.foo.kratos"]),
@@ -1042,8 +1056,11 @@ mod tests {
         .unwrap();
         assert_eq!(
             p.receipt_files,
-            [b.rec.join("com.foo.kratos.plist")],
-            "no .bom on disk, none offered"
+            [
+                b.rec.join("com.foo.kratos.plist"),
+                b.rec.join("com.foo.kratos.bom")
+            ],
+            "both files, as a pair"
         );
     }
 

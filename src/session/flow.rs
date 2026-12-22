@@ -132,7 +132,8 @@ impl Session {
             (false, Some(j)) => (j.base, true),
             _ => (Space::default(), false),
         };
-        let problems = self.docker_problems();
+        let mut problems = self.docker_problems();
+        problems.extend(self.receipt_pair_problems());
         self.open_dialog(Dialog::Review(Review {
             items,
             commands,
@@ -710,6 +711,27 @@ impl Session {
             .chain(self.snap_review_commands())
             .chain(self.after_removal_commands())
             .collect()
+    }
+
+    /// An installer receipt is two files; with only one marked, `pkgutil` would
+    /// find a broken receipt. The review explains and runs nothing.
+    pub(crate) fn receipt_pair_problems(&self) -> Vec<String> {
+        use crate::catalog::apppolicy::{RECEIPTS_DIR, receipt_file_id};
+        let mut out = Vec::new();
+        for path in self.marks.keys() {
+            let Some(id) = receipt_file_id(path) else {
+                continue;
+            };
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            let other = if ext == "plist" { "bom" } else { "plist" };
+            let sibling = Path::new(RECEIPTS_DIR).join(format!("{id}.{other}"));
+            if !self.marks.contains_key(&sibling) {
+                out.push(format!(
+                    "The installer receipt of {id} is two files: mark both ({id}.{other} is not marked)"
+                ));
+            }
+        }
+        out
     }
 
     /// The marked app bundles (a folder ending `.app`).
@@ -1525,6 +1547,19 @@ mod tests {
             super::daemon_stop_line(&plist, Path::new("/elsewhere")),
             None
         );
+    }
+
+    #[test]
+    fn one_receipt_file_marked_without_its_pair_blocks_the_review() {
+        use crate::catalog::apppolicy::RECEIPTS_DIR;
+        let (_dir, _home, mut s) = session(&["a.txt"]);
+        let dir = Path::new(RECEIPTS_DIR);
+        s.insert_mark(dir.join("dev.x.pkg.plist"), Usage::default());
+        let p = s.receipt_pair_problems();
+        assert_eq!(p.len(), 1, "{p:?}");
+        assert!(p[0].contains("dev.x.pkg.bom"), "{p:?}");
+        s.insert_mark(dir.join("dev.x.pkg.bom"), Usage::default());
+        assert!(s.receipt_pair_problems().is_empty());
     }
 
     #[test]

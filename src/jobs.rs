@@ -234,6 +234,22 @@ struct Extras<'a> {
     expected: &'a HashMap<PathBuf, String>,
 }
 
+/// The moved receipt files whose other half did not move.
+fn half_receipts(held: &[(String, PathBuf)]) -> Vec<PathBuf> {
+    held.iter()
+        .filter_map(|(_, path)| {
+            let id = crate::catalog::apppolicy::receipt_file_id(path)?;
+            let other = if path.extension().is_some_and(|e| e == "plist") {
+                "bom"
+            } else {
+                "plist"
+            };
+            let sibling = path.with_file_name(format!("{id}.{other}"));
+            (!held.iter().any(|(_, p)| *p == sibling)).then(|| path.clone())
+        })
+        .collect()
+}
+
 fn run_move(
     holding: &Holding,
     policy: &Policy,
@@ -388,6 +404,17 @@ fn run_move(
             done += 1;
             tally.progress(done, moved, Phase::Moving, &path);
         }
+        // A receipt is two files: when only one of them landed, `pkgutil`
+        // would find a broken receipt. Say so (the file is in To Be Deleted:
+        // restoring it puts the pair back together).
+        for path in half_receipts(&held) {
+            failures += 1;
+            let _ = tx.send(DeleteEvent::Failed {
+                path,
+                error: "only one of the receipt's two files moved: restore it from To Be Deleted"
+                    .to_string(),
+            });
+        }
         // The filesystem decides whether a MacPorts removal worked.
         for r in runs {
             if std::fs::symlink_metadata(&r.bundle).is_ok() {
@@ -523,6 +550,25 @@ mod tests {
 
     use crate::elevate::{ElevateError, FakeElevator};
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_receipt_with_only_one_moved_file_is_reported() {
+        let dir = std::path::Path::new(crate::catalog::apppolicy::RECEIPTS_DIR);
+        let id = |s: &str| s.to_string();
+        let plist = dir.join("dev.x.pkg.plist");
+        let bom = dir.join("dev.x.pkg.bom");
+        let other = dir.join("dev.y.pkg.plist");
+        assert!(half_receipts(&[(id("1"), plist.clone()), (id("2"), bom.clone())]).is_empty());
+        let lone = half_receipts(&[(id("1"), plist.clone())]);
+        assert_eq!(lone.len(), 1);
+        assert_eq!(lone[0], plist);
+        assert_eq!(
+            half_receipts(&[(id("1"), plist), (id("2"), bom), (id("3"), other.clone())]),
+            [other]
+        );
+        // Anything that is not a receipt file is never a "half".
+        assert!(half_receipts(&[(id("1"), PathBuf::from("/Applications/X.app"))]).is_empty());
+    }
 
     /// The owner's test 4: the folder the review listed was swapped for a
     /// link between the review and the `y`.

@@ -187,8 +187,16 @@ impl Policy {
     /// for a non-Apple app?
     fn found_for_an_app(&self, path: &Path) -> bool {
         let allowed = self.allowed.lock().unwrap_or_else(|e| e.into_inner());
+        Self::listed(&allowed, path) && !crate::catalog::apppolicy::is_apple_path(path)
+    }
+
+    /// Is `path` one of the found paths, or inside one? A receipt file must
+    /// itself be listed: no folder above it may stand for it.
+    fn listed(allowed: &[PathBuf], path: &Path) -> bool {
+        if crate::catalog::apppolicy::receipt_file_id(path).is_some() {
+            return allowed.iter().any(|a| a == path);
+        }
         allowed.iter().any(|a| path.starts_with(a))
-            && !crate::catalog::apppolicy::is_apple_path(path)
     }
 
     /// Replace the set of outside-home paths this feature found. Apple's and
@@ -256,9 +264,7 @@ impl Policy {
             // app is offered (and what is inside it), never Apple's or the
             // system's.
             let allowed = self.allowed.lock().unwrap_or_else(|e| e.into_inner());
-            if allowed.iter().any(|a| path.starts_with(a))
-                && !crate::catalog::apppolicy::is_apple_path(path)
-            {
+            if Self::listed(&allowed, path) && !crate::catalog::apppolicy::is_apple_path(path) {
                 return Safety::Caution;
             }
             return Safety::Protected;
@@ -423,6 +429,29 @@ mod tests {
             holding,
             policy,
         }
+    }
+
+    #[test]
+    fn a_receipt_pair_is_offered_only_when_listed_and_nothing_else_in_its_folder() {
+        let s = sandbox();
+        let f = |n: &str| PathBuf::from(format!("/private/var/db/receipts/{n}"));
+        for n in ["dev.x.pkg.plist", "dev.x.pkg.bom", "com.apple.pkg.A.plist"] {
+            assert_eq!(s.policy.classify(&f(n)), Safety::Protected, "unlisted {n}");
+        }
+        // Even a listed Apple receipt (a bug elsewhere) stays protected.
+        s.policy.allow_outside(vec![
+            f("dev.x.pkg.plist"),
+            f("dev.x.pkg.bom"),
+            f("com.apple.pkg.A.plist"),
+            PathBuf::from("/private/var/db/receipts"),
+        ]);
+        assert_eq!(s.policy.classify(&f("dev.x.pkg.plist")), Safety::Caution);
+        assert_eq!(s.policy.classify(&f("dev.x.pkg.bom")), Safety::Caution);
+        assert_eq!(
+            s.policy.classify(&f("com.apple.pkg.A.plist")),
+            Safety::Protected
+        );
+        assert_eq!(s.policy.classify(&f("dev.y.pkg.plist")), Safety::Protected);
     }
 
     #[test]

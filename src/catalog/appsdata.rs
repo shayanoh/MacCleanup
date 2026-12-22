@@ -115,6 +115,18 @@ fn receipt_parts(
             ));
         }
     }
+    // The receipt's two files, moved together or not at all; never
+    // `pkgutil --forget`, so a restore brings it back exactly.
+    for p in found.receipt_files {
+        if !have.iter().any(|x| x.path == p) {
+            out.push(part(
+                p,
+                "Installer receipt",
+                false,
+                Some("macOS forgets this package was installed; both files go together, and a restore from To Be Deleted brings it back"),
+            ));
+        }
+    }
     out
 }
 
