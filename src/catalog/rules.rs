@@ -14,7 +14,7 @@ use super::apppolicy::is_apple_id;
 use super::apps::{AppBundle, InstalledIndex, plain_component, squash, vendor_of};
 use super::appsdata::AppGroup;
 use super::leftovers::{
-    LeftoverGroup, MIN_IDLE_DAYS, id_of, newest_mtime, plist_program, program_gone,
+    LeftoverGroup, MIN_IDLE_DAYS, id_of, plist_program, program_gone, touched_since,
 };
 use super::receipts::ReceiptSet;
 use super::sdkids::{
@@ -669,6 +669,7 @@ pub fn add_catalog_leftovers(
         let parts: Vec<AppPart> = cask_paths(cask, roots)
             .into_iter()
             .filter(|p| per_app(p) && !overlaps(p, &taken) && !still_used(p, index))
+            .filter(|p| !index.claims(p))
             .map(|p| catalog_part(p, &cask.token, roots))
             .collect();
         let ids: Vec<String> = cask
@@ -687,7 +688,7 @@ pub fn add_catalog_leftovers(
             continue;
         }
         if parts.is_empty()
-            || newest_mtime(&parts) >= idle_before
+            || touched_since(&parts, idle_before)
             || running
                 .iter()
                 .any(|r| parts.iter().any(|p| r.starts_with(&p.path)))

@@ -34,6 +34,11 @@ pub struct InstalledIndex {
     /// `Info.plist` could not be read: their ids are unknown, so data that
     /// might be theirs is never called a leftover.
     pub unreadable: Vec<String>,
+    /// Ids of resource bundles (`.bundle`) inside apps: an id above one of
+    /// them belongs to an installed app.
+    pub resource_ids: BTreeSet<String>,
+    /// Group names (lowercase) the signatures of installed apps declare.
+    pub groups: BTreeSet<String>,
 }
 
 /// The first two dot-separated parts of an id, lowercased (`com.autodesk`).
@@ -67,6 +72,28 @@ impl InstalledIndex {
                 || id.starts_with(&format!("{k}."))
                 || shared_parts(&k, &id) >= 3
         })
+    }
+
+    /// Is there a resource bundle inside an installed app whose id is under
+    /// `id` (`com.x.office` above `com.x.office.PaywallResources`)?
+    pub fn has_resources_under(&self, id: &str) -> bool {
+        let prefix = format!("{}.", id.to_ascii_lowercase());
+        self.resource_ids
+            .iter()
+            .any(|r| r.to_ascii_lowercase().starts_with(&prefix))
+    }
+
+    /// Does the signature of an installed app declare this group folder?
+    pub fn claims(&self, path: &Path) -> bool {
+        let in_group_place = path
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|d| d == "Group Containers" || d == "Application Scripts");
+        in_group_place
+            && path.file_name().is_some_and(|n| {
+                self.groups
+                    .contains(&n.to_string_lossy().to_ascii_lowercase())
+            })
     }
 
     /// Does any installed bundle share the vendor part (`com.autodesk`)?
@@ -171,14 +198,27 @@ pub fn read_bundle(path: &Path) -> Option<AppBundle> {
     })
 }
 
-/// Ids of bundles nested inside an app (`.app`, `.xpc`, `.appex`), a few
-/// levels deep under `Contents`. Symlinks are not followed.
-fn nested_ids(app: &Path, out: &mut BTreeSet<String>) {
-    out.extend(nested_bundles(app).into_iter().map(|(id, _)| id));
+/// The id and executable name of every `.app`, `.xpc` and `.appex` nested
+/// inside an app.
+pub fn nested_bundles(app: &Path) -> Vec<(String, String)> {
+    walk_bundles(app)
+        .into_iter()
+        .filter(|b| !b.resource)
+        .map(|b| (b.id, b.exe))
+        .collect()
 }
 
-/// The id and executable name of every bundle nested inside an app.
-pub fn nested_bundles(app: &Path) -> Vec<(String, String)> {
+pub(super) struct Nested {
+    pub path: PathBuf,
+    pub id: String,
+    pub exe: String,
+    /// A `.bundle`: resources, not a program.
+    pub resource: bool,
+}
+
+/// Every bundle nested inside an app, a few levels deep under `Contents`.
+/// Symlinks are not followed.
+pub(super) fn walk_bundles(app: &Path) -> Vec<Nested> {
     let mut out = Vec::new();
     let mut stack = vec![(app.join("Contents"), 0usize)];
     while let Some((dir, depth)) = stack.pop() {
@@ -193,13 +233,18 @@ pub fn nested_bundles(app: &Path) -> Vec<(String, String)> {
             let p = e.path();
             let is_bundle = p
                 .extension()
-                .is_some_and(|x| matches!(x.to_str(), Some("app" | "xpc" | "appex")));
+                .is_some_and(|x| matches!(x.to_str(), Some("app" | "xpc" | "appex" | "bundle")));
             if is_bundle
                 && let Some(info) = read_plist(&p)
                 && let Some(id) = plist_string(&info, "CFBundleIdentifier")
             {
                 let exe = plist_string(&info, "CFBundleExecutable").unwrap_or_default();
-                out.push((id, exe));
+                out.push(Nested {
+                    resource: p.extension().is_some_and(|x| x == "bundle"),
+                    path: p.clone(),
+                    id,
+                    exe,
+                });
             }
             if depth < 12 {
                 stack.push((p, depth + 1));
@@ -423,6 +468,7 @@ pub fn build_index_with(
         }
     }
     let mut nested = spotlight_nested;
+    let mut resource_ids = BTreeSet::new();
     // Reading inside every bundle is the slow part: all apps at once on the
     // walk pool, counting them off.
     let paths: Vec<&Path> = apps
@@ -437,18 +483,23 @@ pub fn build_index_with(
     );
     {
         use rayon::prelude::*;
-        let found: Vec<BTreeSet<String>> = crate::bg::walk_pool().install(|| {
+        let found: Vec<Vec<Nested>> = crate::bg::walk_pool().install(|| {
             paths
                 .par_iter()
                 .map(|p| {
-                    let mut ids = BTreeSet::new();
-                    nested_ids(p, &mut ids);
+                    let found = walk_bundles(p);
                     work.step();
-                    ids
+                    found
                 })
                 .collect()
         });
-        nested.extend(found.into_iter().flatten());
+        for b in found.into_iter().flatten() {
+            if b.resource {
+                resource_ids.insert(b.id);
+            } else {
+                nested.insert(b.id);
+            }
+        }
     }
     apps.sort_by_key(|a| a.name.to_lowercase());
     fill_last_used(&mut apps, runner, work);
@@ -457,6 +508,8 @@ pub fn build_index_with(
         nested_ids: nested,
         spotlight_ok,
         unreadable,
+        resource_ids,
+        ..Default::default()
     }
 }
 

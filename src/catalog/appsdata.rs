@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use super::appfiles::{AppPart, Tier, parts_of, wrappers};
 use super::appmgr::{ManagedApp, Managers, detect};
 use super::apppolicy::is_apple_id;
-use super::apps::{AppBundle, build_index_with, running_executables};
+use super::apps::{AppBundle, build_index_with, running_executables, squash, walk_bundles};
 use super::command::CommandRunner;
-use super::leftovers::{LeftoversState, find_leftovers_with_receipts};
+use super::leftovers::{LeftoverGroup, LeftoversState, find_leftovers_with_receipts};
 use super::rules::{Roots, add_catalog_leftovers, add_catalog_parts, casks};
 use crate::bg::Work;
 
@@ -149,6 +149,7 @@ pub fn discover_apps(
     let receipts = super::receipts::read_receipts(runner, None);
     let from_receipts = super::receipts::bundles_for_index(&receipts, &index.apps);
     index.apps.extend(from_receipts);
+    index.groups = declared_groups(&index.apps);
     work.begin("checking which programs are running", 0);
     let running = running_executables(runner);
     let absorbed: BTreeSet<PathBuf> = index
@@ -222,12 +223,70 @@ pub fn discover_apps(
             &managers.cask_tokens(),
             now,
         );
+        adopt_by_name(&mut installed, found);
     }
     AppsInput {
         installed,
         leftovers,
         running,
     }
+}
+
+/// The group names (lowercase) that installed apps and the programs inside
+/// them declare in their signatures.
+fn declared_groups(apps: &[AppBundle]) -> BTreeSet<String> {
+    use rayon::prelude::*;
+    crate::bg::walk_pool().install(|| {
+        apps.par_iter()
+            .flat_map_iter(|a| {
+                std::iter::once(a.path.clone())
+                    .chain(
+                        walk_bundles(&a.path)
+                            .into_iter()
+                            .filter(|b| !b.resource)
+                            .map(|b| b.path),
+                    )
+                    .filter_map(|p| super::entitlements::app_groups(&p))
+                    .flatten()
+                    .map(|g| g.to_ascii_lowercase())
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    })
+}
+
+/// Takes back from the leftovers what an installed app already lists, and what
+/// is named like one (`com.freecad.FreeCAD` for FreeCAD.app): the latter moves
+/// under that app as "by name", so no bulk mark takes it.
+fn adopt_by_name(installed: &mut [AppGroup], found: &mut Vec<LeftoverGroup>) {
+    let listed: BTreeSet<PathBuf> = installed
+        .iter()
+        .flat_map(|g| g.parts.iter().map(|p| p.path.clone()))
+        .collect();
+    for g in found.iter_mut() {
+        g.parts.retain(|p| !listed.contains(&p.path));
+    }
+    found.retain(|g| {
+        if g.parts.is_empty() {
+            return false;
+        }
+        let last = squash(g.id.rsplit('.').next().unwrap_or_default());
+        // Short names match too much; outside the home folder stays as it is.
+        if last.len() < 5 || g.parts.iter().any(|p| p.outside_home) {
+            return true;
+        }
+        let owner = installed.iter_mut().find(|a| {
+            let stem = a.app.path.file_stem().map(|s| s.to_string_lossy());
+            squash(&a.app.name) == last || stem.is_some_and(|s| squash(&s) == last)
+        });
+        let Some(owner) = owner else { return true };
+        owner.parts.extend(g.parts.iter().cloned().map(|mut p| {
+            p.tier = Tier::ByName;
+            p.label = format!("{}, matched by name", p.label);
+            p
+        }));
+        false
+    });
 }
 
 #[cfg(test)]
@@ -240,6 +299,53 @@ mod tests {
             r#"<?xml version="1.0"?><plist version="1.0"><dict><key>install-location</key><string>{loc}</string><key>install-time</key><integer>1</integer><key>pkg-version</key><string>1</string><key>pkgid</key><string>{id}</string><key>volume</key><string>{}</string></dict></plist>"#,
             volume.display()
         )
+    }
+
+    #[test]
+    fn a_leftover_named_like_an_installed_app_moves_to_it_by_name() {
+        let part = |path: &str, outside: bool| AppPart {
+            path: path.into(),
+            label: "Preferences".into(),
+            shared_vendor: false,
+            outside_home: outside,
+            temp: false,
+            locked: None,
+            tier: Tier::Certain,
+            warn: None,
+        };
+        let group = |id: &str, parts| LeftoverGroup {
+            id: id.into(),
+            parts,
+            reason: String::new(),
+            note: None,
+        };
+        let mut installed = vec![AppGroup {
+            app: AppBundle {
+                path: "/Applications/FreeCAD.app".into(),
+                id: "org.freecad.FreeCAD".into(),
+                name: "FreeCAD_1.1".into(),
+                version: String::new(),
+                executable: PathBuf::new(),
+                owner: "u".into(),
+                last_used: 0,
+            },
+            parts: Vec::new(),
+            managed: None,
+        }];
+        let mut found = vec![
+            group("com.freecad.FreeCAD", vec![part("/h/a", false)]),
+            group("com.other.freecad", vec![part("/Library/x", true)]),
+            group("com.freecad.FreeCADx", vec![part("/h/b", false)]),
+            group("com.listed.thing", vec![part("/h/listed", false)]),
+        ];
+        installed[0].parts.push(part("/h/listed", false));
+        adopt_by_name(&mut installed, &mut found);
+        assert_eq!(installed[0].parts.len(), 2);
+        assert_eq!(installed[0].parts[1].tier, Tier::ByName);
+        assert_eq!(installed[0].parts[1].label, "Preferences, matched by name");
+        // Outside the home folder, or another name: left alone.
+        let left: Vec<_> = found.iter().map(|g| g.id.as_str()).collect();
+        assert_eq!(left, ["com.other.freecad", "com.freecad.FreeCADx"]);
     }
 
     #[test]

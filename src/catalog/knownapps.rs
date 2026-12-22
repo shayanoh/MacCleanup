@@ -52,6 +52,12 @@ const TABLE: &[KnownApp] = &[
         folders: &[profile("Application Support/Code")],
     },
     KnownApp {
+        id: "DJI.Assistant",
+        folders: &[profile(
+            "Preferences/com.dji-dji-assistant-2-all.Accounts.plist",
+        )],
+    },
+    KnownApp {
         id: "com.spotify.client",
         folders: &[profile("Application Support/Spotify")],
     },
@@ -75,6 +81,16 @@ pub fn folders_for(app_id: &str) -> Vec<KnownFolder> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dji_assistant_has_its_oddly_named_file() {
+        let f = folders_for("DJI.Assistant");
+        assert_eq!(f.len(), 1);
+        assert!(
+            f[0].rel
+                .ends_with("com.dji-dji-assistant-2-all.Accounts.plist")
+        );
+    }
 
     #[test]
     fn anchored_match_found() {

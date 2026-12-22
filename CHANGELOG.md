@@ -56,6 +56,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Fixed
 
+- Leftovers no longer lists data of apps that are still installed: group folders an installed app declares, ids above a resource bundle of an app, DJI Assistant's account file, and anything with a recent file inside. Folders whose id ends in an installed app's name are now listed under that app in Uninstall as "by name".
 - After a delete, folders are no longer rescanned while commands run or the result is on screen; the scan starts when you close it.
 - A message in the window now goes away after five seconds.
 - The Updates tab has a **Check for updates** button.

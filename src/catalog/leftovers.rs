@@ -151,14 +151,33 @@ const LOOK_STEPS: usize = 12;
 pub const MIN_IDLE_DAYS: i64 = 30;
 
 /// Newest modification time (Unix seconds) among the top-level parts.
-pub(super) fn newest_mtime(parts: &[AppPart]) -> i64 {
+pub(super) fn touched_since(parts: &[AppPart], since: i64) -> bool {
     use std::os::unix::fs::MetadataExt;
-    parts
-        .iter()
-        .filter_map(|p| fs::symlink_metadata(&p.path).ok())
-        .map(|m| m.mtime())
-        .max()
-        .unwrap_or(0)
+    let recent = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.mtime() >= since);
+    // macOS and Finder rewrite these on their own; they say nothing about use.
+    let system = |n: &std::ffi::OsStr| {
+        n == ".DS_Store" || n == ".com.apple.containermanagerd.metadata.plist"
+    };
+    let mut stack: Vec<PathBuf> = parts.iter().map(|p| p.path.clone()).collect();
+    if stack.iter().any(|p| recent(p)) {
+        return true;
+    }
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            if system(&e.file_name()) {
+                continue;
+            }
+            let p = e.path();
+            if recent(&p) {
+                return true;
+            }
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                stack.push(p);
+            }
+        }
+    }
+    false
 }
 
 /// Fold `a.b.c.helper` groups into `a.b.c` when both are leftovers.
@@ -344,6 +363,7 @@ pub fn find_leftovers_with_receipts(
     let allowed = |id: &str| {
         !is_apple_id(id)
             && !index.has_id(id)
+            && !index.has_resources_under(id)
             && !(index.vendor_has_app(id) && !BIG_VENDORS.contains(&vendor_of(id).as_str()))
     };
     let hl = home.join("Library");
@@ -456,7 +476,10 @@ pub fn find_leftovers_with_receipts(
     }
     add_receipt_groups(&mut groups, index, home, lib, receipts);
     let idle_before = now - MIN_IDLE_DAYS * 86_400;
-    groups.retain(|_, g| newest_mtime(&g.parts) < idle_before);
+    for g in groups.values_mut() {
+        g.parts.retain(|p| !index.claims(&p.path));
+    }
+    groups.retain(|_, g| !g.parts.is_empty() && !touched_since(&g.parts, idle_before));
     // Nothing a running process executes from, and nothing that might belong
     // to an app whose Info.plist could not be read.
     groups.retain(|_, g| {
@@ -530,6 +553,7 @@ mod tests {
             nested_ids: nested.iter().map(|s| s.to_string()).collect(),
             spotlight_ok: ok,
             unreadable: Vec::new(),
+            ..Default::default()
         }
     }
 
@@ -552,6 +576,66 @@ mod tests {
         );
         fs::write(d.join(".com.apple.containermanagerd.metadata.plist"), text).unwrap();
         d
+    }
+
+    fn ids(g: Vec<LeftoverGroup>) -> Vec<String> {
+        g.into_iter().map(|g| g.id).collect()
+    }
+
+    #[test]
+    fn a_group_folder_an_installed_app_declares_is_not_a_leftover() {
+        let e = env();
+        let hl = e.home.join("Library");
+        mk(&hl.join("Group Containers/ABCDE12345.com.gone.shared"));
+        mk(&hl.join("Application Scripts/group.com.gone.shared"));
+        mk(&hl.join("Caches/com.gone.shared"));
+        let mut idx = index(&[], &[], true);
+        idx.groups = ["abcde12345.com.gone.shared", "group.com.gone.shared"]
+            .map(String::from)
+            .into();
+        let g = run(&e, &idx);
+        // Only the folder no signature names stays listed.
+        assert_eq!(g.len(), 1);
+        assert_eq!(g[0].parts.len(), 1);
+        assert_eq!(g[0].parts[0].path, hl.join("Caches/com.gone.shared"));
+    }
+
+    #[test]
+    fn an_id_above_a_resource_bundle_is_installed() {
+        let e = env();
+        mk(&e.home.join("Library/Caches/com.vendor.office"));
+        mk(&e.home.join("Library/Caches/com.vendor.offi"));
+        let mut idx = index(&[], &[], true);
+        idx.resource_ids = ["com.vendor.Office.PaywallResources".to_string()].into();
+        assert_eq!(ids(run(&e, &idx)), ["com.vendor.offi"]);
+    }
+
+    #[test]
+    fn a_recent_file_inside_keeps_a_group_out_but_system_metadata_does_not() {
+        let e = env();
+        let hl = e.home.join("Library/Caches");
+        let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() as i64;
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        let age = |p: &Path| {
+            fs::File::open(p).unwrap().set_modified(old).unwrap();
+        };
+        let used = hl.join("com.gone.used");
+        touch(&used.join("a/b/fresh"));
+        age(&used.join("a/b"));
+        age(&used.join("a"));
+        age(&used);
+        let dead = hl.join("com.gone.dead");
+        touch(&dead.join(".DS_Store"));
+        touch(&dead.join(".com.apple.containermanagerd.metadata.plist"));
+        age(&dead);
+        let g = ready(find_leftovers(
+            &index(&[], &[], true),
+            &e.home,
+            &e.lib,
+            &[],
+            now,
+        ));
+        assert_eq!(ids(g), ["com.gone.dead"]);
     }
 
     #[test]
