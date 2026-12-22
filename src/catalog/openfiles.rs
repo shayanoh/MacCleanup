@@ -64,6 +64,25 @@ pub fn read_open_files(runner: &dyn CommandRunner, under: &[PathBuf]) -> Option<
     runner.query(&spec).map(|text| parse_lsof(&text, under))
 }
 
+/// An image `lsof` can miss while mounted: its holder is another user's.
+pub fn is_disk_image(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("dmg") || e.eq_ignore_ascii_case("iso"))
+}
+
+/// The image files attached right now (`hdiutil info`); `None` = unknown.
+pub fn mounted_images(runner: &dyn CommandRunner) -> Option<Vec<PathBuf>> {
+    let spec = CommandSpec::new("/usr/bin/hdiutil", &["info"]).with_timeout(LSOF_TIMEOUT);
+    runner.query(&spec).map(|text| {
+        text.lines()
+            .filter_map(|line| {
+                let (key, value) = line.split_once(':')?;
+                (key.trim() == "image-path").then(|| PathBuf::from(value.trim()))
+            })
+            .collect()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

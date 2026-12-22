@@ -123,6 +123,7 @@ impl Session {
 
     /// Ask the installed tools where their caches are, once, on a thread.
     pub(crate) fn start_discovery(&mut self) {
+        self.start_extras_discovery();
         if self.tools_started {
             return;
         }
@@ -131,24 +132,13 @@ impl Session {
         let runner = Arc::clone(&self.runner);
         let home = self.policy.home().to_path_buf();
         let work = Arc::clone(&self.tools_work);
-        let apps_dirs = self.browser_dirs.clone();
         work.begin("looking for installed tools", 0);
         std::thread::spawn(move || {
             let mut tools = discover_tools(&home, runner.as_ref(), &work);
             let extra_caches = crate::catalog::rules::kudu_entries(&home, &tools);
             tools.extend(extra_caches);
             let extra = discover_slow(&home, runner.as_ref(), &Places::from_env());
-            let extras = discover_extras(&ExtraCtx {
-                home: &home,
-                apps_dirs: &apps_dirs,
-                running: &running_executables(runner.as_ref()),
-                runner: runner.as_ref(),
-                places: &crate::catalog::resolve::Places::from_env(),
-                now: std::time::UNIX_EPOCH
-                    .elapsed()
-                    .map_or(0, |d| d.as_secs() as i64),
-            });
-            let _ = tx.send((tools, extra, extras));
+            let _ = tx.send((tools, extra));
         });
         self.tools_rx = Some(rx);
     }
@@ -182,6 +172,49 @@ impl Session {
             ));
         });
         self.apps_rx = Some(rx);
+    }
+
+    /// Read the extra targets on their own thread: sizing models and backups
+    /// is slow and must not hold back the tools. Once, until `r` or a model
+    /// removal asks again.
+    pub(crate) fn start_extras_discovery(&mut self) {
+        if self.extras_started {
+            return;
+        }
+        self.extras_started = true;
+        let (tx, rx) = mpsc::channel();
+        let runner = Arc::clone(&self.runner);
+        let home = self.policy.home().to_path_buf();
+        let apps_dirs = self.browser_dirs.clone();
+        std::thread::spawn(move || {
+            let host = std::env::var("OLLAMA_HOST").ok();
+            let _ = tx.send(discover_extras(&ExtraCtx {
+                home: &home,
+                apps_dirs: &apps_dirs,
+                running: &running_executables(runner.as_ref()),
+                runner: runner.as_ref(),
+                places: &crate::catalog::resolve::Places::from_env(),
+                ollama_host: host.as_deref(),
+                now: std::time::UNIX_EPOCH
+                    .elapsed()
+                    .map_or(0, |d| d.as_secs() as i64),
+            }));
+        });
+        self.extras_rx = Some(rx);
+    }
+
+    pub(crate) fn poll_extras(&mut self) {
+        let Some(rx) = &self.extras_rx else { return };
+        match rx.try_recv() {
+            Ok(extras) => {
+                self.extras_rx = None;
+                self.extras = Arc::new(extras);
+                self.sync_temp_allowed();
+                self.list_is_out_of_date();
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => self.extras_rx = None,
+        }
     }
 
     /// The app folders searched for old browser versions.
@@ -254,7 +287,22 @@ impl Session {
             if mine.is_empty() {
                 return Vec::new();
             }
-            match read_open_files(runner.as_ref(), &mine) {
+            use crate::catalog::openfiles::{is_disk_image, mounted_images};
+            let images = mine
+                .iter()
+                .any(|p| is_disk_image(p))
+                .then(|| mounted_images(runner.as_ref()));
+            let mounted: Vec<(PathBuf, String)> = mine
+                .iter()
+                .filter(|p| is_disk_image(p))
+                .filter_map(|p| match images.as_ref().and_then(Option::as_ref) {
+                    Some(m) => m
+                        .contains(p)
+                        .then(|| (p.clone(), in_use_text("a mounted volume"))),
+                    None => Some((p.clone(), CHECK_FAILED.to_string())),
+                })
+                .collect();
+            let mut busy: Vec<(PathBuf, String)> = match read_open_files(runner.as_ref(), &mine) {
                 None => mine
                     .into_iter()
                     .map(|p| (p, CHECK_FAILED.to_string()))
@@ -263,7 +311,9 @@ impl Session {
                     .into_iter()
                     .filter_map(|p| open.holder_of(&p).map(|who| (p, in_use_text(&who))))
                     .collect(),
-            }
+            };
+            busy.extend(mounted);
+            busy
         })
     }
 
@@ -314,11 +364,9 @@ impl Session {
     pub(crate) fn poll_discovery(&mut self) {
         let Some(rx) = &self.tools_rx else { return };
         match rx.try_recv() {
-            Ok((entries, extra, extras)) => {
+            Ok((entries, extra)) => {
                 self.tool_entries = entries;
                 self.runtime_extra = extra;
-                self.extras = Arc::new(extras);
-                self.sync_temp_allowed();
                 self.tools_rx = None;
                 self.rebuild_targets();
             }
@@ -961,6 +1009,36 @@ mod tests {
         };
         assert!(r.needs_y());
         assert!(!s.confirm(s.dialog_id, Consent::DefaultKey));
+    }
+
+    #[test]
+    fn r_reads_the_extra_targets_again() {
+        let (_d, home, mut s) = session(&["Library/Application Support/MobileSync/Backup/A/x"]);
+        s.runner = Arc::new(FakeRunner::new(&[]));
+        s.show(Screen::Targets);
+        let wait = |s: &mut Session, wanted: usize| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            loop {
+                s.poll();
+                let rows = s
+                    .targets
+                    .groups
+                    .iter()
+                    .find(|g| g.title == "Device backups")
+                    .map_or(0, |g| g.rows.len());
+                if rows == wanted {
+                    return;
+                }
+                assert!(std::time::Instant::now() < deadline, "{rows} rows");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        wait(&mut s, 1);
+        let second = home.join("Library/Application Support/MobileSync/Backup/B");
+        std::fs::create_dir_all(second).unwrap();
+        assert!(s.scanner.wait_idle(Duration::from_secs(20)));
+        assert!(s.rescan_everything().is_some());
+        wait(&mut s, 2);
     }
 
     #[test]

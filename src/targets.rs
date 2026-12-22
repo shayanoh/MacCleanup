@@ -891,12 +891,6 @@ fn add_extra_groups(groups: &mut Vec<Group>, extras: &[Extra], src: &BuildSource
     let mut order: Vec<(SectionKind, &str)> = Vec::new();
     let mut body: std::collections::HashMap<(SectionKind, &str), Vec<TRow>> = Default::default();
     for e in extras {
-        if e.command
-            .as_ref()
-            .is_some_and(|(id, _)| src.ran.contains(id))
-        {
-            continue;
-        }
         let row = match e.measured {
             Some(m) if e.command.is_some() || e.path.symlink_metadata().is_ok() => Some(Row {
                 name: e.name.clone().into(),

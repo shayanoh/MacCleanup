@@ -155,6 +155,9 @@ impl Session {
                 };
                 if notes.refuse.is_some() || r.locked.is_some() {
                     refused += 1;
+                } else if r.kept {
+                    // Picked by hand only.
+                    continue;
                 } else if !matches!(self.mark_state(&r.row.path), MarkState::Covered(_))
                     && self.version_covering(id).is_none()
                 {
@@ -679,6 +682,56 @@ fn outermost(mut nodes: Vec<Arc<Node>>) -> Vec<Arc<Node>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_header_never_marks_a_kept_command() {
+        use crate::catalog::command::CommandSpec;
+        use crate::targets::{CommandNotes, Group, Page, RowKind, SectionKind, TRow};
+        let (_d, home, mut s) = crate::testutil::session(&["a"]);
+        let row = |id: &str, kept: bool| TRow {
+            row: crate::scan::Row {
+                name: id.into(),
+                path: home.join(id),
+                is_dir: false,
+                size: 1,
+                disk: 1,
+                files: 0,
+                scanning: false,
+                node: None,
+                space: None,
+                frees: Some(1),
+                mtime: 0,
+            },
+            kind: RowKind::Command {
+                id: id.into(),
+                spec: CommandSpec::new("x", &["rm"]),
+                notes: Box::new(CommandNotes {
+                    warn: None,
+                    refuse: None,
+                }),
+            },
+            safety: crate::safety::Safety::Caution,
+            regen: String::new(),
+            note: None,
+            kept,
+            tier: crate::catalog::appfiles::Tier::Certain,
+            locked: None,
+            shared_with: Vec::new(),
+        };
+        s.targets.groups = vec![Group {
+            title: "Ollama".into(),
+            label: "Ollama".into(),
+            subtitle: String::new(),
+            section: SectionKind::AiModels,
+            rows: vec![row("ollama:mine", true), row("cargo:x", false)],
+            open: true,
+            bundles: Vec::new(),
+            running: false,
+            apple: false,
+        }];
+        s.mark_bulk_commands(Page::Runtimes, |_, _| true);
+        assert_eq!(s.tool_marks.iter().collect::<Vec<_>>(), ["cargo:x"]);
+    }
+
     use super::*;
     use crate::safety::Safety;
     use crate::targets::{Group, RowKind};

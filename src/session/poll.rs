@@ -14,6 +14,7 @@ impl Session {
             self.refresh_free();
         }
         self.poll_discovery();
+        self.poll_extras();
         self.poll_apps();
         self.poll_temp();
         self.process_refresh();

@@ -53,6 +53,11 @@ impl Session {
         if matches!(self.screen_shown, Screen::Uninstall | Screen::Leftovers) {
             self.start_apps_discovery();
         }
+        // Locks, running programs and versions in use are read again.
+        self.extras_started = false;
+        if matches!(self.screen_shown, Screen::Targets | Screen::Runtimes) {
+            self.start_extras_discovery();
+        }
         Some(root)
     }
 
@@ -64,7 +69,7 @@ impl Session {
     }
 
     /// The scan the list was built from is being replaced.
-    fn list_is_out_of_date(&mut self) {
+    pub(crate) fn list_is_out_of_date(&mut self) {
         self.scan_epoch += 1;
         self.targets_synced = false;
     }
@@ -1175,7 +1180,9 @@ impl Session {
         self.cmd_ctl = None;
         let mut docker_ran = false;
         let mut snapshots_ran = false;
+        let mut models_ran = false;
         for (id, _) in std::mem::take(&mut self.pending_commands) {
+            models_ran |= id.starts_with("ollama:");
             self.ran_commands.insert(id.clone());
             docker_ran |= is_docker_id(&id);
             snapshots_ran |= is_snapshot_id(&id);
@@ -1184,6 +1191,11 @@ impl Session {
                 self.tool_marks.retain(|m| !is_snapshot_id(m));
             }
             self.tool_marks.remove(&id);
+        }
+        // Ask which models are left, whether or not the removal worked.
+        if models_ran {
+            self.extras_started = false;
+            self.start_extras_discovery();
         }
         // The folders the commands cleaned changed on disk: scan them again
         // (Docker's commands have no folder).

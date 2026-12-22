@@ -36,13 +36,8 @@ use crate::targets::Targets;
 use crate::usage::Usage;
 use crate::volume;
 
-/// What the discovery thread sends back: tool caches, slow runtime rows and
-/// the extra targets.
-pub(crate) type Discovered = (
-    Vec<ToolEntry>,
-    Vec<RuntimeEntry>,
-    Vec<crate::catalog::extras::Extra>,
-);
+/// What the discovery thread sends back: tool caches and slow runtime rows.
+pub(crate) type Discovered = (Vec<ToolEntry>, Vec<RuntimeEntry>);
 
 pub struct Session {
     /// `finish_now` is running: the app is on its way out.
@@ -89,6 +84,8 @@ pub struct Session {
     /// Where the extra targets look for browser apps. Empty until a front
     /// end sets it, so tests never read real folders.
     pub(crate) browser_dirs: Vec<std::path::PathBuf>,
+    pub(crate) extras_rx: Option<mpsc::Receiver<Vec<crate::catalog::extras::Extra>>>,
+    pub(crate) extras_started: bool,
     /// Ids of commands that ran this session (see `BuildSource::ran`).
     pub(crate) ran_commands: HashSet<String>,
     pub(crate) tools_started: bool,
@@ -212,6 +209,8 @@ impl Session {
             runtime_extra: Vec::new(),
             extras: Arc::default(),
             browser_dirs: Vec::new(),
+            extras_rx: None,
+            extras_started: false,
             ran_commands: HashSet::new(),
             tools_started: false,
             apps_input: None,

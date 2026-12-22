@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::command::{CommandRunner, CommandSpec};
-use super::openfiles::read_open_files;
+use super::openfiles::{is_disk_image, mounted_images, read_open_files};
 use super::resolve::{Places, resolve_in};
 use super::runtimes::safe_name;
 use super::tempfiles::{CHECK_FAILED, in_use_text};
@@ -73,6 +73,8 @@ pub struct ExtraCtx<'a> {
     pub runner: &'a dyn CommandRunner,
     /// Where programs are looked for.
     pub(crate) places: &'a Places,
+    /// `OLLAMA_HOST`, as the environment has it.
+    pub ollama_host: Option<&'a str>,
     /// Unix seconds.
     pub now: i64,
 }
@@ -174,9 +176,15 @@ pub fn old_browser_versions(ctx: &ExtraCtx) -> Vec<Extra> {
                 let Ok(current) = fs::canonicalize(versions.join("Current")) else {
                     continue;
                 };
+                // Only what is older: an update in progress has a newer one.
+                let newest = current.file_name().and_then(|n| n.to_str()).map(numbers);
                 for (version, old) in folders(&versions) {
                     let used = fs::canonicalize(&old).map_or(true, |o| o == current);
-                    if used || !browser_version(&version) || !writable(&versions) || !writable(&old)
+                    if used
+                        || !browser_version(&version)
+                        || newest.as_ref().is_none_or(|n| numbers(&version) >= *n)
+                        || !writable(&versions)
+                        || !writable(&old)
                     {
                         continue;
                     }
@@ -339,7 +347,11 @@ pub fn device_support(ctx: &ExtraCtx) -> Vec<Extra> {
             .filter_map(|(name, path)| Some((os_version(&name)?, name, path)))
             .collect();
         found.sort_by(|a, b| b.0.cmp(&a.0));
-        for (_, name, path) in found.into_iter().skip(DEVICE_KEPT) {
+        // Versions, not folders: each device model has its own folder.
+        let mut kept: Vec<Vec<u64>> = found.iter().map(|f| f.0.0.clone()).collect();
+        kept.dedup();
+        kept.truncate(DEVICE_KEPT);
+        for (_, name, path) in found.into_iter().filter(|f| !kept.contains(&f.0.0)) {
             let mut e = Extra::new(
                 SectionKind::DeviceSupport,
                 &format!("{platform} device support"),
@@ -347,7 +359,7 @@ pub fn device_support(ctx: &ExtraCtx) -> Vec<Extra> {
                 path,
                 "rebuilt when a device with that version connects",
             );
-            e.note = Some(format!("the newest {DEVICE_KEPT} are not listed"));
+            e.note = Some(format!("the newest {DEVICE_KEPT} versions are not listed"));
             e.measured = Some(measure(&e.path));
             out.push(e);
         }
@@ -429,11 +441,21 @@ fn lock_open(ctx: &ExtraCtx, out: &mut [Extra], dirs: &[PathBuf]) {
         return;
     }
     let open = read_open_files(ctx.runner, dirs);
+    let images = out
+        .iter()
+        .any(|e| is_disk_image(&e.path))
+        .then(|| mounted_images(ctx.runner));
     for e in out {
         e.lock = match &open {
             Some(o) => o.holder_of(&e.path).map(|who| in_use_text(&who)),
             None => Some(CHECK_FAILED.to_string()),
         };
+        if e.lock.is_none() && is_disk_image(&e.path) {
+            e.lock = match images.as_ref().and_then(Option::as_ref) {
+                Some(m) => m.contains(&e.path).then(|| in_use_text("a mounted volume")),
+                None => Some(CHECK_FAILED.to_string()),
+            };
+        }
     }
 }
 
@@ -451,8 +473,28 @@ fn listed_size(number: &str, unit: &str) -> Option<u64> {
     (n >= 0.0).then_some((n * scale) as u64)
 }
 
+/// The address of a server on this Mac; `None` if `OLLAMA_HOST` points at
+/// another machine, whose models are not ours to list or remove.
+fn local_host(var: Option<&str>) -> Option<String> {
+    let text = var.unwrap_or("").trim();
+    let text = text.strip_prefix("http://").unwrap_or(text);
+    let text = text.trim_end_matches('/');
+    let (host, port) = match text.rsplit_once(':') {
+        Some((host, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => {
+            (host, port)
+        }
+        _ => (text, "11434"),
+    };
+    matches!(host, "" | "127.0.0.1" | "localhost" | "0.0.0.0" | "[::1]")
+        .then(|| format!("127.0.0.1:{port}"))
+}
+
 /// Ollama's models share blobs, so only `ollama rm` may remove one.
 fn ollama_models(ctx: &ExtraCtx) -> Vec<Extra> {
+    // `ollama list` starts the server if none runs; only ask a running one.
+    let Some(host) = local_host(ctx.ollama_host).filter(|_| process_is(ctx, &["ollama"])) else {
+        return Vec::new();
+    };
     let Some(program) = resolve_in(ctx.home, "ollama", ctx.places)
         .into_iter()
         .next()
@@ -460,7 +502,9 @@ fn ollama_models(ctx: &ExtraCtx) -> Vec<Extra> {
     else {
         return Vec::new();
     };
-    let list = CommandSpec::new(&program, &["list"]).with_timeout(Duration::from_secs(10));
+    let list = CommandSpec::new(&program, &["list"])
+        .with_timeout(Duration::from_secs(10))
+        .with_env("OLLAMA_HOST", &host);
     let Some(text) = ctx.runner.query(&list) else {
         return Vec::new();
     };
@@ -482,12 +526,14 @@ fn ollama_models(ctx: &ExtraCtx) -> Vec<Extra> {
             "Ollama",
             name.to_string(),
             ctx.home.join(".ollama/models").join(name),
-            "ollama pull downloads it again",
+            "a registry model can be pulled again",
         );
         e.note = Some("models can share data, so less may be freed".into());
+        e.kept = true;
+        e.warn = Some("cannot be undone: a model you made yourself cannot be pulled again".into());
         e.command = Some((
             format!("ollama:{name}"),
-            CommandSpec::new(&program, &["rm", name]),
+            CommandSpec::new(&program, &["rm", name]).with_env("OLLAMA_HOST", &host),
         ));
         e.measured = Some(Measured {
             size,
@@ -525,6 +571,8 @@ pub fn ai_models(ctx: &ExtraCtx) -> Vec<Extra> {
         for (model, path) in folders(&dir) {
             let mut e = row("LM Studio", format!("{publisher}/{model}"), path);
             e.lock = studio_runs.then(|| in_use_text("LM Studio"));
+            // It can hold model files you put there yourself.
+            e.kept = true;
             out.push(e);
         }
     }
@@ -721,6 +769,7 @@ mod tests {
             running,
             runner: &runner,
             places: &Places::only("".as_ref()),
+            ollama_host: None,
             now: 4_000_000_000,
         })
     }
@@ -833,6 +882,7 @@ mod tests {
             running: &[],
             runner: &runner,
             places: &Places::only("".as_ref()),
+            ollama_host: None,
             now: 4_000_000_000,
         })
     }
@@ -852,7 +902,7 @@ mod tests {
             write(&b.home.join("Downloads").join(f), b"x");
         }
         write(&b.home.join(MAIL_DOWNLOADS).join("123/h.dmg"), b"x");
-        let rows = downloads(&b, &[("lsof", "")]);
+        let rows = downloads(&b, &[("lsof", ""), ("hdiutil", "")]);
         assert_eq!(
             names(&rows),
             ["a.dmg", "b.PKG", "c.iso", "d.xip", "e.mpkg", "h.dmg"]
@@ -883,6 +933,7 @@ mod tests {
             running: &[],
             runner: &runner,
             places: &Places::only("".as_ref()),
+            ollama_host: None,
             now,
         });
         assert!(rows[0].kept);
@@ -895,7 +946,7 @@ mod tests {
         write(&file, b"x");
         write(&b.home.join("Downloads/b.dmg"), b"x");
         let held = format!("p1\ncFinder\nn{}\n", file.display());
-        let rows = downloads(&b, &[("lsof", &held)]);
+        let rows = downloads(&b, &[("lsof", &held), ("hdiutil", "")]);
         assert!(rows[0].lock.is_some() && rows[1].lock.is_none());
         // The check failing locks everything.
         assert!(downloads(&b, &[]).iter().all(|e| e.lock.is_some()));
@@ -905,7 +956,7 @@ mod tests {
     fn icloud_is_kept_and_warned() {
         let b = sandbox();
         write(&b.home.join(ICLOUD_DOWNLOADS).join("a.dmg"), b"x");
-        let rows = downloads(&b, &[("lsof", "")]);
+        let rows = downloads(&b, &[("lsof", ""), ("hdiutil", "")]);
         assert!(rows[0].kept && rows[0].warn.as_deref().unwrap().contains("iCloud"));
     }
 
@@ -918,6 +969,7 @@ mod tests {
             running,
             runner: &runner,
             places: &Places::only(bin.as_os_str()),
+            ollama_host: None,
             now: 4_000_000_000,
         })
     }
@@ -964,7 +1016,14 @@ mod tests {
     fn ollama_rows_are_commands_with_listed_sizes_and_hostile_names_dropped() {
         let b = sandbox();
         program(&b, "ollama");
-        let rows = with_runner(&b, &[], &[("ollama list", OLLAMA)]);
+        let server = [PathBuf::from("/opt/homebrew/bin/ollama")];
+        let rows = with_runner(&b, &server, &[("ollama list", OLLAMA)]);
+        assert!(rows.iter().all(|e| e.kept && e.warn.is_some()));
+        assert_eq!(spec_env(&rows[0]), "127.0.0.1:11434");
+        assert!(
+            with_runner(&b, &[], &[("ollama list", OLLAMA)]).is_empty(),
+            "listing must not start the server"
+        );
         assert_eq!(names(&rows), ["llama3:latest", "hf.co/a/b:Q4"]);
         let (id, spec) = rows[0].command.clone().unwrap();
         assert_eq!(id, "ollama:llama3:latest");
@@ -1070,5 +1129,71 @@ mod tests {
         let row = backup(&b, "not a plist");
         assert_eq!(row.name, "0000-ABC");
         assert!(row.kept && row.warn.is_some());
+    }
+
+    fn spec_env(e: &Extra) -> String {
+        let (_, spec) = e.command.clone().unwrap();
+        spec.env
+            .iter()
+            .find(|(k, _)| k == "OLLAMA_HOST")
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn only_a_local_ollama_server_is_used() {
+        assert_eq!(local_host(None).as_deref(), Some("127.0.0.1:11434"));
+        assert_eq!(local_host(Some("")).as_deref(), Some("127.0.0.1:11434"));
+        assert_eq!(
+            local_host(Some("http://localhost:99")).as_deref(),
+            Some("127.0.0.1:99")
+        );
+        assert_eq!(
+            local_host(Some("0.0.0.0")).as_deref(),
+            Some("127.0.0.1:11434")
+        );
+        assert_eq!(local_host(Some("gpu-server")), None);
+        assert_eq!(local_host(Some("10.0.0.5:11434")), None);
+    }
+
+    #[test]
+    fn a_mounted_image_is_locked() {
+        let b = sandbox();
+        let file = b.home.join("Downloads/a.dmg");
+        write(&file, b"x");
+        let info = format!(
+            "framework       : 1\nimage-path      : {}\n",
+            file.display()
+        );
+        let rows = downloads(&b, &[("lsof", ""), ("hdiutil", &info)]);
+        assert!(rows[0].lock.is_some());
+        let unknown = downloads(&b, &[("lsof", "")]);
+        assert!(unknown[0].lock.is_some(), "a failed check locks images");
+    }
+
+    #[test]
+    fn every_device_on_a_kept_version_is_kept() {
+        let b = sandbox();
+        for name in [
+            "iPhone14,2 17.2 (1)",
+            "iPhone15,2 17.2 (1)",
+            "iPad8,1 17.2 (1)",
+            "iPhone15,2 17.1 (2)",
+            "iPhone15,2 16.0 (3)",
+        ] {
+            let dir = b.home.join("Library/Developer/Xcode/iOS DeviceSupport");
+            write(&dir.join(name).join("a"), b"x");
+        }
+        assert_eq!(
+            names(&run(&b, &[], device_support)),
+            ["iPhone15,2 16.0 (3)"]
+        );
+    }
+
+    #[test]
+    fn a_version_newer_than_current_is_not_old() {
+        let b = sandbox();
+        browser(&b, &["1.0.1", "1.0.2", "1.0.3"], "1.0.2");
+        assert_eq!(names(&run(&b, &[], old_browser_versions)), ["Chrome 1.0.1"]);
     }
 }
