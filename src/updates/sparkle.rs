@@ -26,6 +26,9 @@ pub fn sparkle(app: &AppBundle, macos: &str, f: &dyn Fetcher) -> Status {
     let Some((url, build)) = feed_of(app) else {
         return Status::NotChecked("it names no feed".into());
     };
+    if build.is_empty() {
+        return Status::NotChecked("it states no build number".into());
+    }
     if !url.starts_with("https://") {
         return Status::NotChecked("its feed is not HTTPS".into());
     }
@@ -39,7 +42,9 @@ pub fn sparkle(app: &AppBundle, macos: &str, f: &dyn Fetcher) -> Status {
     };
     let best = items
         .into_iter()
-        .filter(|i| i.full && !i.channel && !i.version.is_empty())
+        // A link alone is a release too, but not beside downloads or deltas.
+        .filter(|i| i.full || (i.link && !i.download && !i.deltas))
+        .filter(|i| !i.channel && !i.version.is_empty())
         .filter(|i| i.needs.is_empty() || !version_gt(&i.needs, macos))
         .reduce(|a, b| {
             if version_gt(&b.version, &a.version) {
@@ -72,8 +77,12 @@ struct Item {
     needs: String,
     notes: String,
     channel: bool,
-    /// Has a whole download or a link, not only deltas.
+    /// Has a whole download for a Mac.
     full: bool,
+    /// Has some download, for any system.
+    download: bool,
+    link: bool,
+    deltas: bool,
 }
 
 /// The items of a well-formed feed.
@@ -95,6 +104,9 @@ fn read_items(xml: &str) -> Option<Vec<Item>> {
                 }
                 if name == "sparkle:deltas" && !empty {
                     deltas += 1;
+                    if let Some(i) = item.as_mut() {
+                        i.deltas = true;
+                    }
                 }
                 if name == "enclosure"
                     && deltas == 0
@@ -127,7 +139,7 @@ fn read_items(xml: &str) -> Option<Vec<Item>> {
                         "sparkle:minimumSystemVersion" => i.needs = value,
                         "sparkle:releaseNotesLink" => i.notes = value,
                         "sparkle:channel" => i.channel = true,
-                        "link" => i.full = true,
+                        "link" => i.link = true,
                         _ => {}
                     }
                 }
@@ -143,18 +155,24 @@ fn read_items(xml: &str) -> Option<Vec<Item>> {
 
 /// The download of an item, which may carry the version numbers itself.
 fn read_enclosure(e: &BytesStart, item: &mut Item) -> Option<()> {
+    let (mut version, mut short, mut mac) = (None, None, true);
     for a in e.attributes() {
         let a = a.ok()?;
         let value = a.normalized_value(XmlVersion::Implicit1_0).ok()?;
         match a.key.as_ref() {
-            // A build for another system is not this item's download.
-            "sparkle:os" if !value.starts_with("mac") => return Some(()),
-            "sparkle:version" => item.version = value.into_owned(),
-            "sparkle:shortVersionString" => item.short = value.into_owned(),
+            "sparkle:os" => mac = value.starts_with("mac"),
+            "sparkle:version" => version = Some(value.into_owned()),
+            "sparkle:shortVersionString" => short = Some(value.into_owned()),
             _ => {}
         }
     }
-    item.full = true;
+    item.download = true;
+    // A build for another system says nothing about this one's version.
+    if mac {
+        item.full = true;
+        item.version = version.unwrap_or_else(|| std::mem::take(&mut item.version));
+        item.short = short.unwrap_or_else(|| std::mem::take(&mut item.short));
+    }
     Some(())
 }
 
@@ -242,5 +260,26 @@ mod tests {
                 "{body:?}"
             );
         }
+    }
+
+    fn feed(items: &str) -> Vec<u8> {
+        format!("<rss><channel>{items}</channel></rss>").into_bytes()
+    }
+
+    #[test]
+    fn other_systems_and_delta_only_items_are_not_offered() {
+        let old = r#"<item><enclosure url="u" sparkle:version="100"/></item>"#;
+        let windows_beside = r#"<item><enclosure url="m" sparkle:version="100"/><enclosure url="w" sparkle:os="windows" sparkle:version="900"/></item>"#;
+        let windows_with_link = r#"<item><link>https://x</link><enclosure url="w" sparkle:version="900" sparkle:os="windows"/></item>"#;
+        let deltas_with_link = r#"<item><link>https://x</link><sparkle:version>900</sparkle:version><sparkle:deltas><enclosure url="d"/></sparkle:deltas></item>"#;
+        for extra in [windows_beside, windows_with_link, deltas_with_link] {
+            let body = feed(&format!("{old}{extra}"));
+            assert_eq!(check("100", "15.6", &body), Status::Current, "{extra}");
+        }
+        // Without a build number there is nothing to compare with.
+        assert!(matches!(
+            check("", "15.6", &feed(old)),
+            Status::NotChecked(_)
+        ));
     }
 }

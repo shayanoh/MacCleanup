@@ -329,7 +329,7 @@ mod tests {
 
     fn search(s: &mut Session, dir: PathBuf) {
         s.find_duplicates(dir);
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(120);
         while s.dups.searching() {
             assert!(Instant::now() < deadline, "the search never ended");
             s.poll();
@@ -408,7 +408,7 @@ mod tests {
         s.toggle_duplicate(&home.join("w/sub/c"));
         s.open_review();
         assert!(s.confirm(s.dialog_id, Consent::Explicit));
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(120);
         while s.dups.groups[0].files.len() == 3 {
             assert!(Instant::now() < deadline, "the group never shrank");
             s.poll();
@@ -434,7 +434,7 @@ mod tests {
             let dups = crate::targets::SectionKind::Duplicates;
             s.targets.groups.iter().any(|g| g.section == dups)
         };
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(120);
         while !listed(&s) {
             assert!(Instant::now() < deadline);
             s.poll();

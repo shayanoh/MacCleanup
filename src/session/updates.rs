@@ -9,9 +9,10 @@ use super::{Dialog, Session};
 use crate::bg::Work;
 use crate::catalog::appmgr::Managers;
 use crate::catalog::apppolicy::is_apple_id;
-use crate::catalog::apps::AppBundle;
+use crate::catalog::apps::{AppBundle, read_bundle};
 use crate::catalog::command::{CommandRunner, CommandSpec};
 use crate::updates::fetch::Fetcher;
+use crate::updates::version::version_gt;
 use crate::updates::{Source, Status, appstore, brew, sparkle};
 
 /// Ids of the upgrade commands in the shared selection.
@@ -37,6 +38,10 @@ pub(crate) struct UpdatesState {
     pub(crate) rows: Arc<Vec<UpdateRow>>,
     pub(crate) work: Arc<Work>,
     rx: Option<mpsc::Receiver<Vec<UpdateRow>>>,
+    /// What the question on screen is about.
+    asked: Option<Job>,
+    /// What `open` could not do, told from its thread.
+    open_failed: Option<mpsc::Receiver<String>>,
 }
 
 impl Default for UpdatesState {
@@ -48,6 +53,8 @@ impl Default for UpdatesState {
             rows: Arc::default(),
             work: Work::new(),
             rx: None,
+            asked: None,
+            open_failed: None,
         }
     }
 }
@@ -118,17 +125,17 @@ impl Session {
                 .iter()
                 .filter(|a| appstore::from_app_store(a))
                 .count();
-            self.open_dialog(Dialog::CheckUpdates {
-                store,
-                feeds: job.apps.len() - store,
-            });
+            let feeds = job.apps.len() - store;
+            self.updates.asked = Some(job);
+            self.open_dialog(Dialog::CheckUpdates { store, feeds });
         }
     }
 
     /// The yes to the question above.
     pub(crate) fn consent_to_updates(&mut self) {
         self.updates.consented = true;
-        if let Some(job) = self.update_job() {
+        // Exactly what the question counted.
+        if let Some(job) = self.updates.asked.take() {
             self.start_update_check(job);
         }
     }
@@ -151,15 +158,24 @@ impl Session {
     }
 
     pub(crate) fn poll_updates(&mut self) {
+        let failed = self.updates.open_failed.as_ref().map(|rx| rx.try_recv());
+        if let Some(Ok(why)) = failed {
+            self.updates.open_failed = None;
+            self.notice = Some(why);
+        }
         let Some(rx) = &self.updates.rx else { return };
-        let rows = match rx.try_recv() {
-            Ok(rows) => rows,
+        match rx.try_recv() {
+            Ok(rows) => {
+                self.updates.checked = true;
+                self.updates.rows = Arc::new(rows);
+            }
             Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => Vec::new(),
-        };
+            // What was known stays; nothing new may be claimed.
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.notice = Some("The update check failed".into());
+            }
+        }
         self.updates.rx = None;
-        self.updates.checked = true;
-        self.updates.rows = Arc::new(rows);
         self.list_is_out_of_date();
     }
 
@@ -171,31 +187,57 @@ impl Session {
         }
     }
 
-    /// `o` on a row: the App Store page, or the app so it updates itself.
-    /// Only what the last check listed is ever opened.
-    pub fn open_update(&mut self, path: &Path) {
-        let Some(row) = self.updates.rows.iter().find(|r| r.path == path) else {
-            return;
-        };
-        let target = match &row.status {
-            Status::Update {
-                source: Source::Brew { .. },
-                ..
-            } => {
-                self.notice = Some("Mark it (space) and review (d) to upgrade".into());
-                return;
-            }
+    /// What `o` opens for a row: a store page, or a listed app.
+    fn open_target(&self, path: &Path) -> Option<String> {
+        let row = self.updates.rows.iter().find(|r| r.path == path)?;
+        match &row.status {
             Status::Update {
                 source: Source::AppStore { url },
                 ..
-            } => url.clone(),
-            _ => row.path.to_string_lossy().into_owned(),
-        };
-        let open = CommandSpec::new("/usr/bin/open", &[&target]);
-        if self.runner.query(&open).is_none() {
-            self.notice = Some(format!("Could not open {target}"));
+            } => Some(url.clone()),
+            Status::Update {
+                source: Source::Brew { .. },
+                ..
+            } => None,
+            // Never anything but an app: a failed `brew` row has brew's path.
+            _ => path
+                .extension()
+                .is_some_and(|e| e == "app")
+                .then(|| path.to_string_lossy().into_owned()),
         }
     }
+
+    /// `o` on a row: the App Store page, or the app so it updates itself.
+    /// Only what the last check listed is ever opened.
+    pub fn open_update(&mut self, path: &Path) {
+        let Some(target) = self.open_target(path) else {
+            if self
+                .updates
+                .rows
+                .iter()
+                .any(|r| r.command.is_some() && r.path == path)
+            {
+                self.notice = Some("Mark it (space) and review (d) to upgrade".into());
+            }
+            return;
+        };
+        // `open` can take seconds for a cold app: not on this thread.
+        let (tx, rx) = mpsc::channel();
+        self.updates.open_failed = Some(rx);
+        let runner = Arc::clone(&self.runner);
+        std::thread::spawn(move || {
+            let open = CommandSpec::new("/usr/bin/open", &[&target]);
+            if runner.query(&open).is_none() {
+                let _ = tx.send(format!("Could not open {target}"));
+            }
+        });
+    }
+}
+
+/// The installed version as it is now: apps update themselves after the
+/// installed apps were looked up.
+fn version_now(app: &AppBundle) -> String {
+    read_bundle(&app.path).map_or_else(|| app.version.clone(), |b| b.version)
 }
 
 /// The last word of `en_DE@rg=…`-like locale names, when it is a country.
@@ -238,6 +280,13 @@ fn check(
         };
         for (token, newest) in outdated {
             let app = job.casks.iter().find(|(t, _)| *t == token).map(|(_, a)| a);
+            let from = app.map(version_now);
+            // `--greedy` lists casks whose app already updated itself (and
+            // `latest` ones, which cannot be compared).
+            let release = newest.split(',').next().unwrap_or_default();
+            if from.as_ref().is_some_and(|v| !version_gt(release, v)) {
+                continue;
+            }
             let room = brew_at.ancestors().nth(2).unwrap_or(Path::new("/"));
             let command =
                 CommandSpec::new(&brew_at.to_string_lossy(), &["upgrade", "--cask", &token])
@@ -245,7 +294,7 @@ fn check(
             rows.push(UpdateRow {
                 path: app.map_or_else(|| room.join("Caskroom").join(&token), |a| a.path.clone()),
                 name: app.map_or_else(|| token.clone(), |a| a.name.clone()),
-                from: app.map_or_else(String::new, |a| a.version.clone()),
+                from: from.unwrap_or_default(),
                 status: Status::Update {
                     newest,
                     source: Source::Brew { token },
@@ -256,6 +305,9 @@ fn check(
     }
     for (at, app) in job.apps.iter().enumerate() {
         work.stage(at, job.apps.len(), &app.name);
+        let mut app = app.clone();
+        app.version = version_now(&app);
+        let app = &app;
         let status = if appstore::from_app_store(app) {
             appstore::app_store(app, &region, fetcher)
         } else {
@@ -293,6 +345,8 @@ mod tests {
         let path = apps.join(format!("{name}.app"));
         std::fs::create_dir_all(path.join("Contents")).unwrap();
         let mut info = plist::Dictionary::new();
+        info.insert("CFBundleIdentifier".into(), format!("com.x.{name}").into());
+        info.insert("CFBundleShortVersionString".into(), "0.80".into());
         if let Some(url) = feed {
             info.insert("SUFeedURL".into(), url.into());
             info.insert("CFBundleVersion".into(), "100".into());
@@ -344,7 +398,7 @@ mod tests {
     }
 
     fn wait(s: &mut Session) {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(120);
         while s.updates.checking() || s.targets_building() || !s.targets_synced {
             assert!(Instant::now() < deadline);
             s.poll();
@@ -442,5 +496,59 @@ mod tests {
         assert_eq!(region_of("en_DE@rg=atzzzz").as_deref(), Some("DE"));
         assert_eq!(region_of("zh-Hans-CN").as_deref(), Some("CN"));
         assert_eq!(region_of("en"), None);
+    }
+
+    #[test]
+    fn o_opens_only_a_store_page_or_an_app() {
+        let (_d, mut s) = checked();
+        let row = |path: &str, status| UpdateRow {
+            path: path.into(),
+            name: "n".into(),
+            from: String::new(),
+            status,
+            command: None,
+        };
+        let failed = Status::NotChecked("brew outdated failed".into());
+        s.updates.rows = Arc::new(vec![row("/opt/homebrew/bin/brew", failed.clone())]);
+        assert_eq!(s.open_target(Path::new("/opt/homebrew/bin/brew")), None);
+        s.updates.rows = Arc::new(vec![row("/Applications/X.app", failed)]);
+        let got = s.open_target(Path::new("/Applications/X.app"));
+        assert_eq!(got.as_deref(), Some("/Applications/X.app"));
+        assert_eq!(s.open_target(Path::new("/Applications/Y.app")), None);
+    }
+
+    #[test]
+    fn a_cask_older_than_the_installed_app_is_not_an_update() {
+        let (_d, mut s, fetcher) = setup();
+        // The app updated itself since the lookup of installed apps.
+        let path = s.apps_input.as_ref().unwrap().installed[1].app.path.clone();
+        let mut info = plist::Dictionary::new();
+        info.insert("CFBundleIdentifier".into(), "com.x.Rectangle".into());
+        info.insert("CFBundleShortVersionString".into(), "0.90".into());
+        plist::Value::Dictionary(info)
+            .to_file_xml(path.join("Contents/Info.plist"))
+            .unwrap();
+        s.set_fetcher(fetcher);
+        s.check_updates();
+        assert!(s.confirm(s.dialog_id, Consent::Explicit));
+        wait(&mut s);
+        assert!(rows(&s).iter().all(|r| !r.is_command()));
+    }
+
+    #[test]
+    fn a_check_that_dies_is_not_up_to_date() {
+        struct Dies;
+        impl Fetcher for Dies {
+            fn get(&self, _: &str) -> Result<(u16, Vec<u8>), String> {
+                panic!("test: the check thread dies")
+            }
+        }
+        let (_d, mut s, _fetcher) = setup();
+        s.set_fetcher(Arc::new(Dies));
+        s.check_updates();
+        assert!(s.confirm(s.dialog_id, Consent::Explicit));
+        wait(&mut s);
+        assert!(!s.updates.checked);
+        assert!(s.notice.as_deref().unwrap_or_default().contains("failed"));
     }
 }

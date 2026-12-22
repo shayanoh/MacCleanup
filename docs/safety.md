@@ -32,7 +32,7 @@ The rows outside your usual folders (old browser versions) are offered only by e
 
 ## The network
 
-The app uses the network in one place: the update check, only when you press `u` on the Updates tab, and only after a question that needs an explicit yes (once per run). It sends the bundle ids of your App Store apps and your country code to `itunes.apple.com`, and requests each app's own feed address. HTTPS only (redirects too), no cookies, no account, the `User-Agent` is `maccleanup`, answers over 4 MiB are dropped. `--offline` removes the ability altogether. `brew outdated` is Homebrew's own program; it is run with its auto-update off. The catalog is never downloaded.
+The app's own network requests are all in one place: the update check, only when you press `u` on the Updates tab, and only after a question that needs an explicit yes (once per run). It sends the bundle ids of your App Store apps and your country code to `itunes.apple.com`, and requests each app's own feed address. HTTPS only (redirects too), no cookies, no account, the `User-Agent` is `maccleanup`, answers over 4 MiB are dropped. `--offline` removes it altogether. Programs it runs can still use the network, and `--offline` does not stop them: `brew upgrade`, and Docker pulling `busybox:musl` when the helper image is built (volume browsing, the VM-disk trim). `brew outdated` is Homebrew's own program; it is run with its auto-update off. The catalog is never downloaded.
 
 ## The rule catalog
 

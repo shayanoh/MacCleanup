@@ -99,7 +99,7 @@ fn hints(ctx: Ctx) -> String {
                 "o open",
                 "space mark",
                 "/ filter",
-                "r rescan",
+                "R rescan all",
                 "s sort",
                 "tab menu",
                 "q quit",
