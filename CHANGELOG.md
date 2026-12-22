@@ -11,6 +11,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 - Leftovers lists the files of casks whose app is not installed.
 - Caches & Projects lists more application cache folders, from Kudu's rules (including each browser profile's caches).
 - Caches & Projects lists the old versions that Chromium-style browsers keep inside the app, while the app is not running.
+- Caches & Projects has an Installers part: disk images, packages and archived apps in Downloads, iCloud Drive Downloads and Mail Downloads. New ones are kept out of bulk marks, open ones are locked.
 - Runtimes lists Xcode device support older than the newest two per platform, and old versions of the claude, cursor-agent and copilot command-line agents.
 - Uninstall finds more of an app's files: crash and diagnostic reports (`~/Library/Logs/DiagnosticReports`, `/Library/Logs/DiagnosticReports`, `CrashReporter`), recent-documents lists, background-download and autosave folders, and the per-app folders of crash-reporting SDKs. Only exact ids and exact program names count.
 - Uninstall finds an app's plug-in bundles (preference panes, audio and Internet plug-ins, QuickLook, services, screen savers) by their own bundle id, never by file name.

@@ -81,6 +81,9 @@ const PROTECTED_LIBRARY_TREE: &[&str] = &[
     "Calendars",
 ];
 
+/// iCloud Drive's Downloads, under the home folder.
+pub const ICLOUD_DOWNLOADS: &str = "Library/Mobile Documents/com~apple~CloudDocs/Downloads";
+
 const PROTECTED_SECRET_DIRS: &[&str] = &[".ssh", ".gnupg", ".aws", ".kube"];
 const PROTECTED_SUFFIXES: &[&str] = &[".photoslibrary", ".sparsebundle", ".sparseimage"];
 const SAFE_DIR_NAMES: &[&str] = &["node_modules", ".next", ".turbo", "DerivedData"];
@@ -301,6 +304,12 @@ impl Policy {
             // a file the Uninstall/Leftovers pages found for one app (its
             // `com.foo.app.plist`) can go with that app. Apple's never can.
             if PROTECTED_LIBRARY_TREE.contains(&second) {
+                // An installer the Installers list found in iCloud Drive's
+                // Downloads: that file and nothing else.
+                let icloud = self.home.join(ICLOUD_DOWNLOADS);
+                if path != icloud && path.starts_with(&icloud) && self.is_temp_entry(path) {
+                    return Safety::Caution;
+                }
                 return if comps.len() >= 3 && self.found_for_an_app(path) {
                     Safety::Caution
                 } else {
@@ -429,6 +438,21 @@ mod tests {
             holding,
             policy,
         }
+    }
+
+    #[test]
+    fn only_a_listed_file_in_icloud_downloads_is_offered() {
+        let home = Path::new("/Users/x");
+        let policy = Policy::new(home, Path::new("/Users/x/held"));
+        let dir = home.join(ICLOUD_DOWNLOADS);
+        let listed = dir.join("a.dmg");
+        let elsewhere = home.join("Library/Mobile Documents/other/b.dmg");
+        policy.allow_temp(vec![listed.clone(), elsewhere.clone(), dir.clone()]);
+        assert_eq!(policy.classify(&listed), Safety::Caution);
+        assert_eq!(policy.classify(&elsewhere), Safety::Protected);
+        assert_eq!(policy.classify(&dir), Safety::Protected);
+        policy.allow_temp(Vec::new());
+        assert_eq!(policy.classify(&listed), Safety::Protected);
     }
 
     #[test]

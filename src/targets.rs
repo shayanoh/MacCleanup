@@ -25,6 +25,7 @@ use crate::session::{SortBy, cmp_rows};
 pub enum SectionKind {
     Projects,
     Tools,
+    Installers,
     DeviceSupport,
     AgentVersions,
     NodeVersions,
@@ -61,9 +62,11 @@ pub enum Page {
 impl SectionKind {
     pub fn page(self) -> Page {
         match self {
-            SectionKind::Projects | SectionKind::Tools | SectionKind::Temp | SectionKind::Logs => {
-                Page::Caches
-            }
+            SectionKind::Projects
+            | SectionKind::Tools
+            | SectionKind::Installers
+            | SectionKind::Temp
+            | SectionKind::Logs => Page::Caches,
             SectionKind::Apps => Page::Uninstall,
             SectionKind::Leftovers => Page::Leftovers,
             _ => Page::Runtimes,
@@ -75,6 +78,7 @@ impl SectionKind {
         match self {
             SectionKind::Projects => "PROJECTS",
             SectionKind::Tools => "TOOLS & CACHES",
+            SectionKind::Installers => "INSTALLERS",
             SectionKind::DeviceSupport => "XCODE DEVICE SUPPORT",
             SectionKind::AgentVersions => "OLD AGENT VERSIONS",
             SectionKind::NodeVersions => "NODE VERSIONS",
@@ -100,6 +104,7 @@ impl SectionKind {
         match self {
             SectionKind::Projects => "projects",
             SectionKind::Tools => "tools",
+            SectionKind::Installers => "installers",
             SectionKind::DeviceSupport => "device_support",
             SectionKind::AgentVersions => "agent_versions",
             SectionKind::NodeVersions => "node_versions",
@@ -121,9 +126,10 @@ impl SectionKind {
     }
 
     /// Sections in the order they are listed.
-    pub const ALL: [SectionKind; 19] = [
+    pub const ALL: [SectionKind; 20] = [
         SectionKind::Projects,
         SectionKind::Tools,
+        SectionKind::Installers,
         SectionKind::DeviceSupport,
         SectionKind::AgentVersions,
         SectionKind::NodeVersions,

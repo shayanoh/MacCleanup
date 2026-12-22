@@ -30,9 +30,10 @@ pub struct TabView {
 }
 
 /// Caches & Projects is shown one section at a time.
-const CACHES_TABS: [(SectionKind, &str); 4] = [
+const CACHES_TABS: [(SectionKind, &str); 5] = [
     (SectionKind::Projects, "Projects"),
     (SectionKind::Tools, "Tools & caches"),
+    (SectionKind::Installers, "Installers"),
     (SectionKind::Temp, "Temporary files"),
     (SectionKind::Logs, "Logs & reports"),
 ];
@@ -911,6 +912,7 @@ mod tests {
             [
                 ("projects", "Projects", 1),
                 ("tools", "Tools & caches", 1),
+                ("installers", "Installers", 0),
                 ("temp", "Temporary files", 0),
                 ("logs", "Logs & reports", 0)
             ]
@@ -937,7 +939,7 @@ mod tests {
         let v = view(&mut b);
         assert_eq!(
             v.tabs.iter().map(|t| t.marked).collect::<Vec<_>>(),
-            [1, 0, 0, 0]
+            [1, 0, 0, 0, 0]
         );
     }
 
@@ -950,7 +952,7 @@ mod tests {
         assert_eq!(v.empty.as_deref(), Some("(nothing matches the filter)"));
         assert_eq!(
             v.tabs.iter().map(|t| t.items).collect::<Vec<_>>(),
-            [0, 1, 0, 0]
+            [0, 1, 0, 0, 0]
         );
     }
 

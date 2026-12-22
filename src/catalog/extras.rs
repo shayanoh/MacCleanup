@@ -6,6 +6,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::command::{CommandRunner, CommandSpec};
+use super::openfiles::read_open_files;
+use super::tempfiles::{CHECK_FAILED, in_use_text};
+use crate::safety::ICLOUD_DOWNLOADS;
 use crate::scan::file_space;
 use crate::targets::SectionKind;
 
@@ -74,6 +77,7 @@ pub fn discover_extras(ctx: &ExtraCtx) -> Vec<Extra> {
     let mut out = old_browser_versions(ctx);
     out.extend(device_support(ctx));
     out.extend(agent_versions(ctx));
+    out.extend(installers(ctx));
     out
 }
 
@@ -186,6 +190,114 @@ pub fn old_browser_versions(ctx: &ExtraCtx) -> Vec<Extra> {
 const DEVICE_KEPT: usize = 2;
 /// Agent versions kept besides the one in use.
 const AGENT_KEPT: usize = 1;
+
+const INSTALLER_EXTENSIONS: &[&str] = &["dmg", "pkg", "mpkg", "iso", "xip", "zip"];
+/// An installer this new may not have been used yet.
+const INSTALLER_RECENT_SECS: i64 = 7 * 24 * 60 * 60;
+/// `SF_DATALESS`: iCloud holds the bytes, this Mac does not.
+const DATALESS: u32 = 0x4000_0000;
+const MAIL_DOWNLOADS: &str = "Library/Containers/com.apple.mail/Data/Library/Mail Downloads";
+
+/// Installers directly in `dir` or one folder down.
+fn installer_files(dir: &Path, deeper: bool, out: &mut Vec<PathBuf>) {
+    use std::os::macos::fs::MetadataExt;
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let Ok(md) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if md.is_symlink() || entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let extension = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase);
+        let wanted = extension.as_deref().is_some_and(|e| {
+            // A folder is an installer only as a package bundle.
+            INSTALLER_EXTENSIONS.contains(&e) && (md.is_file() || matches!(e, "pkg" | "mpkg"))
+        });
+        if wanted && md.st_flags() & DATALESS == 0 {
+            out.push(path);
+        } else if md.is_dir() && deeper {
+            installer_files(&path, false, out);
+        }
+    }
+}
+
+/// Does this archive hold an app or a package at its top? Its listing only.
+fn zip_holds_app(runner: &dyn CommandRunner, zip: &Path) -> bool {
+    let Some(zip) = zip.to_str() else {
+        return false;
+    };
+    let spec = CommandSpec::new("/usr/bin/unzip", &["-Z1", zip])
+        .with_timeout(std::time::Duration::from_secs(10));
+    runner.query(&spec).is_some_and(|listing| {
+        listing.lines().any(|line| match line.split_once('/') {
+            Some((top, _)) => top.ends_with(".app") || top.ends_with(".pkg"),
+            None => line.ends_with(".pkg"),
+        })
+    })
+}
+
+/// Disk images, packages and archived apps left where they were downloaded.
+pub fn installers(ctx: &ExtraCtx) -> Vec<Extra> {
+    let places = [
+        ("Downloads", ctx.home.join("Downloads"), true),
+        (
+            "iCloud Drive Downloads",
+            ctx.home.join(ICLOUD_DOWNLOADS),
+            true,
+        ),
+        // Mail files each attachment in its own folder.
+        ("Mail Downloads", ctx.home.join(MAIL_DOWNLOADS), true),
+    ];
+    let mut out = Vec::new();
+    for (group, dir, deeper) in &places {
+        let mut files = Vec::new();
+        installer_files(dir, *deeper, &mut files);
+        files.sort();
+        for path in files {
+            let is_zip = path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+            if is_zip && !zip_holds_app(ctx.runner, &path) {
+                continue;
+            }
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let mut e = Extra::new(
+                SectionKind::Installers,
+                group,
+                name.into_owned(),
+                path.clone(),
+                "download it again if you need it",
+            );
+            let m = measure(&e.path);
+            e.measured = Some(m);
+            if ctx.now.saturating_sub(m.mtime) < INSTALLER_RECENT_SECS {
+                e.kept = true;
+                e.note = Some("changed in the last 7 days".into());
+            }
+            if *group == "iCloud Drive Downloads" {
+                e.kept = true;
+                e.warn =
+                    Some("In iCloud Drive: removing it removes it from all your devices".into());
+            }
+            out.push(e);
+        }
+    }
+    if !out.is_empty() {
+        let dirs: Vec<PathBuf> = places.iter().map(|(_, d, _)| d.clone()).collect();
+        let open = read_open_files(ctx.runner, &dirs);
+        for e in &mut out {
+            e.lock = match &open {
+                Some(o) => o.holder_of(&e.path).map(|who| in_use_text(&who)),
+                None => Some(CHECK_FAILED.to_string()),
+            };
+        }
+    }
+    out
+}
 
 /// Every number in a name, so `2.1.9` sorts before `2.1.10`.
 fn numbers(text: &str) -> Vec<u64> {
@@ -433,5 +545,87 @@ mod tests {
         let b = sandbox();
         agent(&b, None);
         assert!(run(&b, &[], agent_versions).is_empty());
+    }
+
+    fn downloads(b: &Box_, answers: &[(&str, &str)]) -> Vec<Extra> {
+        let runner = FakeRunner::new(&[]).answering(answers);
+        installers(&ExtraCtx {
+            home: &b.home,
+            apps_dirs: &[],
+            running: &[],
+            runner: &runner,
+            now: 4_000_000_000,
+        })
+    }
+
+    #[test]
+    fn finds_each_extension_one_folder_down_not_two() {
+        let b = sandbox();
+        for f in [
+            "a.dmg",
+            "b.PKG",
+            "c.iso",
+            "d.xip",
+            "sub/e.mpkg",
+            "sub/deep/f.dmg",
+            "g.txt",
+        ] {
+            write(&b.home.join("Downloads").join(f), b"x");
+        }
+        write(&b.home.join(MAIL_DOWNLOADS).join("123/h.dmg"), b"x");
+        let rows = downloads(&b, &[("lsof", "")]);
+        assert_eq!(
+            names(&rows),
+            ["a.dmg", "b.PKG", "c.iso", "d.xip", "e.mpkg", "h.dmg"]
+        );
+        assert!(rows.iter().all(|e| !e.kept && e.lock.is_none()));
+    }
+
+    #[test]
+    fn zip_without_app_not_offered() {
+        let b = sandbox();
+        write(&b.home.join("Downloads/a.zip"), b"x");
+        assert!(downloads(&b, &[("unzip", "docs/read.me\nphoto.jpg"), ("lsof", "")]).is_empty());
+        for listing in ["Foo.app/Contents/x", "Setup.pkg"] {
+            let rows = downloads(&b, &[("unzip", listing), ("lsof", "")]);
+            assert_eq!(names(&rows), ["a.zip"], "{listing}");
+        }
+    }
+
+    #[test]
+    fn recent_is_kept() {
+        let b = sandbox();
+        write(&b.home.join("Downloads/a.dmg"), b"x");
+        let runner = FakeRunner::new(&[]).answering(&[("lsof", "")]);
+        let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() as i64;
+        let rows = installers(&ExtraCtx {
+            home: &b.home,
+            apps_dirs: &[],
+            running: &[],
+            runner: &runner,
+            now,
+        });
+        assert!(rows[0].kept);
+    }
+
+    #[test]
+    fn open_file_is_locked() {
+        let b = sandbox();
+        let file = b.home.join("Downloads/a.dmg");
+        write(&file, b"x");
+        write(&b.home.join("Downloads/b.dmg"), b"x");
+        let held = format!("p1\ncFinder\nn{}\n", file.display());
+        let rows = downloads(&b, &[("lsof", &held)]);
+        assert!(rows[0].lock.is_some() && rows[1].lock.is_none());
+        // The check failing locks everything.
+        assert!(downloads(&b, &[]).iter().all(|e| e.lock.is_some()));
+    }
+
+    #[test]
+    fn icloud_is_kept_and_warned() {
+        let b = sandbox();
+        write(&b.home.join(ICLOUD_DOWNLOADS).join("a.dmg"), b"x");
+        let rows = downloads(&b, &[("lsof", "")]);
+        assert!(rows[0].kept && rows[0].warn.as_deref().unwrap().contains("iCloud"));
     }
 }
