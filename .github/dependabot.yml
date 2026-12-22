@@ -1,0 +1,19 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    assignees:
+      - shayanoh
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    assignees:
+      - shayanoh
+    ignore:
+      # Its tag is the compiler version: the crate job stays on the oldest Rust
+      # that Cargo.toml allows (`rust-version`).
+      - dependency-name: dtolnay/rust-toolchain

@@ -4,6 +4,7 @@
 # `cargo package` (--allow-dirty while working). RUSTUP_TOOLCHAIN picks the
 # compiler; CI uses the oldest one Cargo.toml allows.
 #   RUSTUP_TOOLCHAIN=1.100 scripts/check-crate.sh
+# CHECK_CRATE_TARGET=/some/dir keeps the build folder (absolute path).
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -31,13 +32,18 @@ crate="${CARGO_TARGET_DIR:-target}/package/maccleanup-$version.crate"
 [ -f "$crate" ] || fail "$crate was not made"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# CI keeps this between runs, so only what changed is compiled again.
+target="${CHECK_CRATE_TARGET:-$tmp/target}"
 tar -xzf "$crate" -C "$tmp"
 # As a user's first install: no lock file, nothing already built.
 rm "$tmp/maccleanup-$version/Cargo.lock"
+# A .crate dates every file 2006, so a kept build folder would look current and
+# nothing of ours would be compiled.
+find "$tmp/maccleanup-$version" -type f -exec touch {} +
 for features in "" "--features gui"; do
   rm -rf "$tmp/root"
   # shellcheck disable=SC2086
-  CARGO_TARGET_DIR="$tmp/target" cargo install \
+  CARGO_TARGET_DIR="$target" cargo install \
     --path "$tmp/maccleanup-$version" $features --root "$tmp/root"
   [ -x "$tmp/root/bin/maccleanup" ] || fail "maccleanup was not installed ($features)"
   "$tmp/root/bin/maccleanup" --version

@@ -32,7 +32,7 @@ cargo fmt                                   # always format Rust code
 cargo clippy --all-targets -- -D warnings   # must be clean
 cargo test                                  # unit + integration tests (use `cargo test <name>` for one)
 cargo build && python3 -I scripts/smoke_pty.py target/debug/maccleanup   # end-to-end run in a pty (DUMP=1 prints screens)
-scripts/check-crate.sh --allow-dirty        # what `cargo install` gets, both ways (CI: Rust 1.95; locally RUSTUP_TOOLCHAIN=1.95)
+scripts/check-crate.sh --allow-dirty        # what `cargo install` gets, both ways (CI: Rust 1.100, with its build folder cached through CHECK_CRATE_TARGET; locally RUSTUP_TOOLCHAIN=1.100)
 scripts/package.sh x86_64-apple-darwin v0.0.0-local /tmp/some-new-folder   # one target's release files
 ```
 

@@ -1213,7 +1213,8 @@ mod tests {
         .unwrap();
         for _ in 0..4000 {
             b.snapshot();
-            if !b.session.apps_looking() && !b.session.targets_building() {
+            // Synced too: a list built mid-scan may not have the app yet.
+            if !b.session.apps_looking() && b.session.targets_synced {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));

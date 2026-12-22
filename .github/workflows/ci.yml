@@ -43,4 +43,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.100
-      - run: scripts/check-crate.sh
+      # The install's build folder, kept between runs. Not `cache-targets`:
+      # its cleanup drops what is not in Cargo.lock, and the install has none.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: "false"
+          cache-directories: target/check-crate
+          cache-on-failure: "true"
+      - run: CHECK_CRATE_TARGET="$PWD/target/check-crate" scripts/check-crate.sh
