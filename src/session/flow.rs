@@ -251,6 +251,10 @@ impl Session {
             }
         }
         self.dialog = None;
+        // What was moved by hand is gone from the lists too: the marks of
+        // paths that no longer exist go and the scan forgets them.
+        self.moves_done(Usage::default(), Usage::default());
+        self.config_hints.clear();
         self.refresh_held();
         true
     }
@@ -642,12 +646,16 @@ impl Session {
         let failed = std::mem::take(&mut self.job_failed);
         let user = crate::elevate::current_user().unwrap_or_default();
         let (mut slots, mut lines) = (Vec::new(), Vec::new());
+        let daemons = crate::elevate::Elevator::daemons_dir(&self.elevator());
         for path in failed {
             if std::fs::symlink_metadata(&path).is_err() {
                 continue;
             }
             let usage = self.job_usage.get(&path).copied().unwrap_or_default();
             if let Ok(r) = self.holding.reserve(&self.policy, &path, usage) {
+                // A launch daemon is stopped first, as the password step does:
+                // moving its file alone would leave it running without one.
+                lines.extend(daemon_stop_line(&path, &daemons));
                 lines.push(format!(
                     "sudo /bin/mv -- {} {}",
                     shell_quote(&path.to_string_lossy()),
@@ -1243,6 +1251,17 @@ impl Session {
     }
 }
 
+/// `sudo launchctl bootout system/<label>` for a plist of the daemons folder.
+fn daemon_stop_line(path: &Path, daemons: &Path) -> Option<String> {
+    match crate::elevate::bootout_op(path, daemons)? {
+        crate::elevate::ElevatedOp::Bootout { target } => Some(format!(
+            "sudo /bin/launchctl bootout {}",
+            shell_quote(&target)
+        )),
+        _ => None,
+    }
+}
+
 /// `'text'` for a POSIX shell, whatever the text holds.
 pub(crate) fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
@@ -1488,6 +1507,27 @@ mod tests {
     }
 
     #[test]
+    fn the_manual_lines_for_a_daemon_stop_it_before_the_move() {
+        let d = tempfile::tempdir().unwrap();
+        let plist = d.path().join("dev.x.stubborn.plist");
+        std::fs::write(
+            &plist,
+            r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>dev.x.stubborn</string></dict></plist>"#,
+        )
+        .unwrap();
+        assert_eq!(
+            super::daemon_stop_line(&plist, d.path()).as_deref(),
+            Some("sudo /bin/launchctl bootout 'system/dev.x.stubborn'")
+        );
+        // Anything else gets no such line.
+        assert_eq!(super::daemon_stop_line(&d.path().join("x"), d.path()), None);
+        assert_eq!(
+            super::daemon_stop_line(&plist, Path::new("/elsewhere")),
+            None
+        );
+    }
+
+    #[test]
     fn killall_dock_is_listed_in_the_review_commands() {
         let (_dir, home, mut s) = session(&["Foo.app/Contents/x"]);
         let app = home.join("Foo.app");
@@ -1646,6 +1686,28 @@ mod tests {
         s.restore(&held.id);
         assert_eq!(s.dialog_id, review);
         assert!(!home.join("c").exists());
+    }
+
+    #[test]
+    fn running_the_manual_commands_by_hand_drops_the_item_from_the_list() {
+        let (_dir, home, mut s) = session(&["stuck/f"]);
+        let stuck = home.join("stuck");
+        assert!(s.toggle_path(stuck.clone(), Usage::new(4096, 4096), "stuck"));
+        s.job_usage.insert(stuck.clone(), Usage::new(4096, 4096));
+        s.job_failed.push(stuck.clone());
+        s.open_manual("test".into());
+        let Some(Dialog::Manual(m)) = &s.dialog else {
+            panic!("no manual dialog")
+        };
+        // The person runs the `mv` by hand.
+        std::fs::rename(&stuck, &m.slots[0].payload).unwrap();
+        assert!(s.manual_ran());
+        assert!(
+            s.marks.is_empty(),
+            "{:?}",
+            s.marks.keys().collect::<Vec<_>>()
+        );
+        assert!(s.config_hints.is_empty());
     }
 
     #[test]
