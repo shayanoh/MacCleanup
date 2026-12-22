@@ -25,6 +25,16 @@ pub struct Managers {
 }
 
 impl Managers {
+    /// The casks Homebrew has installed, by their Caskroom folder names.
+    pub fn cask_tokens(&self) -> std::collections::BTreeSet<String> {
+        self.caskrooms
+            .iter()
+            .filter_map(|d| std::fs::read_dir(d).ok())
+            .flat_map(|rd| rd.flatten())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect()
+    }
+
     pub fn system() -> Managers {
         Managers {
             caskrooms: vec![

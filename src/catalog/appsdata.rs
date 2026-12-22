@@ -219,6 +219,7 @@ pub fn discover_apps(
             &receipts,
             &roots,
             &running,
+            &managers.cask_tokens(),
             now,
         );
     }

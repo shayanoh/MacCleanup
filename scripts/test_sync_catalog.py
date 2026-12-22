@@ -98,6 +98,9 @@ class Paths(unittest.TestCase):
             "~/.ab",
             "~/.ssh",
             "~/.aws/credentials",
+            "~/Library/Mobile Documents/iCloud~com~x",
+            "~/Library/CloudStorage/Dropbox",
+            "~/Library/Keychains/x",
         ]:
             self.assertFalse(sync.allowed(p), p)
 

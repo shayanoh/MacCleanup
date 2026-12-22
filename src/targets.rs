@@ -567,11 +567,13 @@ fn add_app_groups(
                         .map(|p| PartSpec {
                             path: p.path.clone(),
                             label: p.label.clone(),
-                            why: match &g.note {
-                                Some(n) => format!("{}; {n}", g.reason),
-                                None => g.reason.clone(),
-                            },
-                            bulk_skip: p.outside_home || g.note.is_some(),
+                            why: std::iter::once(&g.reason)
+                                .chain(&g.note)
+                                .chain(&p.warn)
+                                .map(String::as_str)
+                                .collect::<Vec<_>>()
+                                .join("; "),
+                            bulk_skip: p.outside_home || p.kept() || g.note.is_some(),
                             tier: p.tier,
                             lock: None,
                             shared_with: Vec::new(),
@@ -2245,6 +2247,37 @@ mod tests {
             leftovers: LeftoversState::Ready(Vec::new()),
             running: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_likely_leftover_is_kept_out_of_bulk_marks_and_says_its_warning() {
+        let s = sandbox(|h| write(&h.join("Library/Application Support/Gone/x"), 100));
+        let mut p = part(
+            s.home.join("Library/Application Support/Gone"),
+            "listed by Homebrew cask `gone`",
+        );
+        p.tier = Tier::Likely;
+        p.warn = Some("Profile data: careful".into());
+        let t = with_apps(
+            &s,
+            AppsInput {
+                leftovers: LeftoversState::Ready(vec![LeftoverGroup {
+                    id: "gone".into(),
+                    reason: "gone is not installed".into(),
+                    note: None,
+                    parts: vec![p],
+                }]),
+                ..no_apps()
+            },
+        );
+        let row = &t
+            .groups
+            .iter()
+            .find(|g| g.section == SectionKind::Leftovers)
+            .unwrap()
+            .rows[0];
+        assert!(row.kept, "a header mark must not take it");
+        assert!(row.note.as_deref().unwrap().contains("Profile data"));
     }
 
     #[test]

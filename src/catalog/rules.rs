@@ -2,7 +2,7 @@
 //! Homebrew's cask data and Kudu's cache rules, compiled in. The data only
 //! names candidates; the path rules here, `Policy` and the usual checks decide.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -17,7 +17,11 @@ use super::leftovers::{
     LeftoverGroup, MIN_IDLE_DAYS, id_of, newest_mtime, plist_program, program_gone,
 };
 use super::receipts::ReceiptSet;
+use super::sdkids::{
+    PROTECTED_VENDOR_NOTE, SHARED_SDK_NOTE, brew_service, shared_sdk, vendor_protected,
+};
 use super::tools::{Mode, ToolEntry};
+use crate::safety::keeps_offline_data;
 
 const CASKS: &str = include_str!("../../data/catalog/casks.jsonl");
 
@@ -106,6 +110,8 @@ fn left_to_others(path: &Path) -> bool {
         c.starts_with("com.apple.")
             || c.ends_with("DeviceSupport")
             || c.ends_with("Software Updates")
+            // The Logs section lists these, keeping recent and open ones.
+            || c == "Logs"
     })
 }
 
@@ -117,6 +123,11 @@ fn kudu_entries_from(rules: &[KuduRule], home: &Path, have: &[ToolEntry]) -> Vec
     };
     let mut out: Vec<ToolEntry> = Vec::new();
     for rule in rules {
+        // Apps that keep downloads or media in their caches are left to the
+        // app-cache rows, which warn about it.
+        if keeps_offline_data(&rule.id) || keeps_offline_data(&rule.name) {
+            continue;
+        }
         for path in rule
             .paths
             .iter()
@@ -170,6 +181,18 @@ const SYSTEM_LIBRARY: &[&str] = &[
     "PreferencePanes",
     "Logs",
 ];
+/// Trees of `~/Library` the data may never name: synced folders (a move there
+/// removes the file from every device) and credentials or messages.
+const NEVER_LIBRARY: &[&str] = &[
+    "Accounts",
+    "Calendars",
+    "CloudStorage",
+    "Keychains",
+    "Mail",
+    "Messages",
+    "Mobile Documents",
+    "Safari",
+];
 const SECRET_DIRS: &[&str] = &[".ssh", ".gnupg", ".aws", ".kube"];
 const MIN_DOT_NAME: usize = 5;
 const MIN_GLOB_PREFIX: usize = 5;
@@ -196,7 +219,7 @@ fn shape<'a, 'p>(pattern: &'p str, roots: &Roots<'a>) -> Option<(&'a Path, Vec<&
         parts.len() >= 2 && SYSTEM_LIBRARY.contains(&first)
     } else {
         match first {
-            "Library" => parts.len() >= 3,
+            "Library" => parts.len() >= 3 && !NEVER_LIBRARY.contains(&parts[1]),
             ".config" | ".cache" => parts.len() >= 2,
             ".local" => parts.len() >= 3 && parts[1] == "share",
             ".Trash" => false,
@@ -301,6 +324,14 @@ const PROFILE_WORDS: &[&str] = &[
     "lastpass",
     "dashlane",
     "keepass",
+    "wallet",
+    "keychain",
+    "bitcoin",
+    "monero",
+    "wasabi",
+    "electrum",
+    "exodus",
+    "ethereum",
 ];
 /// Library folders that hold nothing of the user's own.
 const DISPOSABLE: &[&str] = &["Caches", "Logs", "Saved Application State", "HTTPStorages"];
@@ -337,10 +368,10 @@ pub fn cask_matches<'a>(
     token: Option<&str>,
     bundle_file: &str,
 ) -> Vec<&'a Cask> {
-    if let Some(t) = token
-        && let Some(own) = casks.iter().find(|c| c.token == t)
-    {
-        return vec![own];
+    // A cask we know by its Caskroom entry wins; one we do not ship says
+    // nothing, and no sibling stands in for it.
+    if let Some(t) = token {
+        return casks.iter().filter(|c| c.token == t).collect();
     }
     let found: Vec<&Cask> = casks
         .iter()
@@ -354,7 +385,11 @@ pub fn cask_matches<'a>(
         .copied()
         .filter(|c| c.apps.iter().any(|a| a.eq_ignore_ascii_case(bundle_file)))
         .collect();
-    if named.is_empty() { found } else { named }
+    match named.len() {
+        0 if found.len() > 1 => Vec::new(),
+        0 => found,
+        _ => named,
+    }
 }
 
 /// What a cask's zap paths and launch labels name on this disk. Apple's names
@@ -450,22 +485,92 @@ pub fn add_catalog_parts(
     for c in matches.iter().flatten() {
         *uses.entry(c.token.as_str()).or_default() += 1;
     }
-    for (group, found) in installed.iter_mut().zip(&matches) {
-        for cask in found.iter().filter(|c| uses[c.token.as_str()] == 1) {
-            for path in cask_paths(cask, roots) {
-                if !group.parts.iter().any(|p| path.starts_with(&p.path)) {
-                    group.parts.push(catalog_part(path, &cask.token, roots));
-                }
+    let found: Vec<Vec<(PathBuf, &str)>> = matches
+        .iter()
+        .map(|m| {
+            m.iter()
+                .filter(|c| uses[c.token.as_str()] == 1)
+                .flat_map(|c| {
+                    cask_paths(c, roots)
+                        .into_iter()
+                        .map(|p| (p, c.token.as_str()))
+                })
+                .collect()
+        })
+        .collect();
+    let mut wanted: HashMap<&Path, usize> = HashMap::new();
+    for (path, _) in found.iter().flatten() {
+        *wanted.entry(path.as_path()).or_default() += 1;
+    }
+    let theirs: Vec<Vec<PathBuf>> = installed
+        .iter()
+        .map(|g| g.parts.iter().map(|p| p.path.clone()).collect())
+        .collect();
+    for (i, (group, paths)) in installed.iter_mut().zip(&found).enumerate() {
+        for (path, token) in paths {
+            let shared = wanted[path.as_path()] > 1
+                || theirs
+                    .iter()
+                    .enumerate()
+                    .any(|(j, other)| j != i && overlaps(path, other))
+                || of_another_app(path, &group.app, siblings);
+            if !shared && !group.parts.iter().any(|p| path.starts_with(&p.path)) {
+                group.parts.push(catalog_part(path.clone(), token, roots));
             }
         }
     }
 }
 
-/// Is anything the cask describes on this Mac? By its ids, its receipts or
-/// the names of its bundles.
-fn cask_installed(c: &Cask, index: &InstalledIndex, receipt_ids: &HashSet<&str>) -> bool {
-    c.quit.iter().any(|q| index.has_id(q))
-        || c.pkgutil.iter().any(|p| receipt_ids.contains(p.as_str()))
+/// Is this path named for another installed app: its id, or a folder called
+/// after its vendor (`Application Support/Microsoft`)?
+fn of_another_app(path: &Path, own: &AppBundle, all: &[AppBundle]) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return true;
+    };
+    let id = id_of(name).map(|i| i.to_ascii_lowercase());
+    let child_of =
+        |child: &str, parent: &str| child == parent || child.starts_with(&format!("{parent}."));
+    let own_id = own.id.to_ascii_lowercase();
+    if id.as_deref().is_some_and(|i| child_of(i, &own_id)) {
+        return false;
+    }
+    all.iter().filter(|a| a.path != own.path).any(|a| {
+        let other = a.id.to_ascii_lowercase();
+        id.as_deref().is_some_and(|i| child_of(i, &other))
+            || other
+                .split('.')
+                .nth(1)
+                .is_some_and(|v| v.eq_ignore_ascii_case(name))
+    })
+}
+
+/// Could a cask's id stand for something here? Homebrew writes patterns
+/// (`org.virtualbox.pkg.*`); one we cannot evaluate counts as present, because
+/// only a proven absence may call something a leftover.
+fn may_be_present(pattern: &str, known: &[String]) -> bool {
+    let pattern = pattern.to_ascii_lowercase();
+    if pattern.contains(['(', '|', '/', '[', '?', '+', '^', '$', '\\']) {
+        return true;
+    }
+    let Some((prefix, _)) = pattern.split_once('*') else {
+        return known.contains(&pattern);
+    };
+    prefix.len() < MIN_GLOB_PREFIX || known.iter().any(|id| id.starts_with(prefix))
+}
+
+/// Is anything the cask describes on this Mac? By its Caskroom entry, its ids,
+/// its receipts or the names of its bundles.
+fn cask_installed(
+    c: &Cask,
+    index: &InstalledIndex,
+    known: &[String],
+    tokens: &BTreeSet<String>,
+) -> bool {
+    tokens.contains(&c.token)
+        || c.quit
+            .iter()
+            .chain(&c.pkgutil)
+            .any(|id| may_be_present(id, known) || index.has_id(id))
         || c.apps.iter().any(|name| {
             index.apps.iter().any(|a| {
                 a.path
@@ -513,15 +618,30 @@ pub fn add_catalog_leftovers(
     receipts: &ReceiptSet,
     roots: &Roots,
     running: &[PathBuf],
+    tokens: &BTreeSet<String>,
     now: i64,
 ) {
     if !index.spotlight_ok {
         return;
     }
-    let receipt_ids: HashSet<&str> = receipts.receipts.iter().map(|r| r.id.as_str()).collect();
+    let known: Vec<String> = receipts
+        .receipts
+        .iter()
+        .map(|r| &r.id)
+        .chain(index.apps.iter().map(|a| &a.id))
+        .chain(&index.nested_ids)
+        .map(|id| id.to_ascii_lowercase())
+        .collect();
     let (here, gone): (Vec<&Cask>, Vec<&Cask>) = casks
         .iter()
-        .partition(|c| cask_installed(c, index, &receipt_ids));
+        .partition(|c| cask_installed(c, index, &known, tokens));
+    // Our own leftovers' rule: dot-folders, `~/.config` and SDKs are often
+    // used without the app (command-line tools), so only per-app places count.
+    let sdk = roots.home.join("Library/Android");
+    let per_app = |p: &Path| {
+        (p.starts_with(roots.home.join("Library")) || p.starts_with(roots.lib))
+            && !p.starts_with(&sdk)
+    };
     let mut taken: Vec<PathBuf> = here.iter().flat_map(|c| cask_paths(c, roots)).collect();
     taken.extend(listed.iter().cloned());
     taken.extend(
@@ -548,9 +668,24 @@ pub fn add_catalog_leftovers(
         }
         let parts: Vec<AppPart> = cask_paths(cask, roots)
             .into_iter()
-            .filter(|p| !overlaps(p, &taken) && !still_used(p, index))
+            .filter(|p| per_app(p) && !overlaps(p, &taken) && !still_used(p, index))
             .map(|p| catalog_part(p, &cask.token, roots))
             .collect();
+        let ids: Vec<String> = cask
+            .quit
+            .iter()
+            .chain(&cask.pkgutil)
+            .chain(&cask.launchctl)
+            .cloned()
+            .chain(
+                parts
+                    .iter()
+                    .filter_map(|p| id_of(p.path.file_name()?.to_str()?)),
+            )
+            .collect();
+        if ids.iter().any(|i| brew_service(i)) {
+            continue;
+        }
         if parts.is_empty()
             || newest_mtime(&parts) >= idle_before
             || running
@@ -566,7 +701,16 @@ pub fn add_catalog_leftovers(
                 "Homebrew's data lists these as {}'s; {} is not installed",
                 cask.token, cask.token
             ),
-            note: None,
+            note: ids
+                .iter()
+                .find_map(|i| {
+                    if shared_sdk(i) {
+                        Some(SHARED_SDK_NOTE)
+                    } else {
+                        vendor_protected(i).then_some(PROTECTED_VENDOR_NOTE)
+                    }
+                })
+                .map(str::to_string),
             parts,
         });
     }
@@ -969,7 +1113,17 @@ mod match_tests {
             receipts: vec![receipt("com.here.pkg")],
             ok: true,
         };
-        add_catalog_leftovers(&mut found, casks, idx, &[], &receipts, &e.roots(), &[], now);
+        add_catalog_leftovers(
+            &mut found,
+            casks,
+            idx,
+            &[],
+            &receipts,
+            &e.roots(),
+            &[],
+            &set(&[]),
+            now,
+        );
         found.into_iter().map(|g| g.id).collect()
     }
 
@@ -1026,6 +1180,7 @@ mod match_tests {
             &receipts,
             &e.roots(),
             &[],
+            &set(&[]),
             LATER,
         );
         let names: Vec<_> = found[0]
@@ -1046,6 +1201,155 @@ mod match_tests {
         )];
         let idx = index(&[("/Applications/V.app", "com.vendor.app")]);
         assert!(leftovers(&e, &c, &idx, LATER).is_empty());
+    }
+
+    #[test]
+    fn a_wildcard_id_that_something_installed_fits_means_installed() {
+        let e = env(&["Library/Application Support/VirtualBox/x"]);
+        let mut c = cask(
+            "virtualbox",
+            &[],
+            &["/Library/Application Support/VirtualBox"],
+        );
+        for id in ["com.here.*", "org.x.(a|b).pkg", "co*"] {
+            c.pkgutil = vec![id.into()];
+            assert!(
+                leftovers(&e, &[c.clone()], &index(&[]), LATER).is_empty(),
+                "{id}"
+            );
+        }
+        c.pkgutil = vec!["org.gone.pkg.*".into()];
+        assert_eq!(leftovers(&e, &[c], &index(&[]), LATER), ["virtualbox"]);
+    }
+
+    #[test]
+    fn caskroom_running_and_a_partial_receipt_list_suppress_a_leftover() {
+        let e = env(&["home/Library/Caches/com.foo.x/y"]);
+        let c = [cask("foo", &["com.foo"], &["~/Library/Caches/com.foo.x"])];
+        let run = |tokens: &[&str], running: &[PathBuf], c: &[Cask], ok: bool| {
+            let mut found = Vec::new();
+            let receipts = ReceiptSet {
+                receipts: Vec::new(),
+                ok,
+            };
+            let (idx, roots) = (index(&[]), e.roots());
+            add_catalog_leftovers(
+                &mut found,
+                c,
+                &idx,
+                &[],
+                &receipts,
+                &roots,
+                running,
+                &set(tokens),
+                LATER,
+            );
+            found.len()
+        };
+        assert_eq!(run(&[], &[], &c, true), 1);
+        assert_eq!(run(&["foo"], &[], &c, true), 0);
+        assert_eq!(
+            run(&[], &[e.home.join("Library/Caches/com.foo.x/y")], &c, true),
+            0
+        );
+        let mut pkg = c[0].clone();
+        pkg.pkgutil = vec!["com.gone.pkg".into()];
+        assert_eq!(run(&[], &[], &[pkg], false), 0);
+    }
+
+    #[test]
+    fn leftovers_take_library_places_only_and_say_who_needs_care() {
+        let e = env(&[
+            "home/Library/Android/sdk/x",
+            "home/.android/x",
+            "home/Library/Caches/com.malwarebytes.x/y",
+        ]);
+        let c = [cask(
+            "malwarebytes",
+            &["com.malwarebytes.mbam"],
+            &[
+                "~/Library/Android/sdk",
+                "~/.android",
+                "~/Library/Caches/com.malwarebytes.x",
+            ],
+        )];
+        let mut found = Vec::new();
+        let receipts = ReceiptSet::default();
+        add_catalog_leftovers(
+            &mut found,
+            &c,
+            &index(&[]),
+            &[],
+            &receipts,
+            &e.roots(),
+            &[],
+            &set(&[]),
+            LATER,
+        );
+        assert_eq!(found[0].parts.len(), 1, "{:?}", found[0].parts);
+        assert!(found[0].note.is_some(), "the vendor's own uninstaller");
+    }
+
+    #[test]
+    fn synced_and_credential_folders_are_never_taken() {
+        let e = env(&[
+            "home/Library/Mobile Documents/iCloud~com~x/y",
+            "home/Library/CloudStorage/Dropbox/y",
+            "home/Library/Keychains/login/y",
+        ]);
+        for p in [
+            "~/Library/Mobile Documents/iCloud~com~x",
+            "~/Library/CloudStorage/Dropbox",
+            "~/Library/Keychains/login",
+        ] {
+            assert!(expand(p, &e.roots()).is_empty(), "{p}");
+        }
+    }
+
+    #[test]
+    fn uninstall_drops_paths_another_installed_app_uses() {
+        let e = env(&[
+            "Library/LaunchDaemons/com.ms.licensing.plist",
+            "home/Library/Application Support/Microsoft/x",
+            "home/Library/Preferences/com.other.app.plist",
+            "home/Library/Caches/com.ms.word.extra/x",
+        ]);
+        let mut word = cask(
+            "word",
+            &["com.ms.word"],
+            &[
+                "~/Library/Application Support/Microsoft",
+                "~/Library/Preferences/com.other.app.plist",
+                "~/Library/Caches/com.ms.word.extra",
+            ],
+        );
+        word.launchctl = vec!["com.ms.licensing".into()];
+        let mut excel = cask("excel", &["com.ms.excel"], &[]);
+        excel.launchctl = vec!["com.ms.licensing".into()];
+        let mut installed = [
+            group("/Applications/Word.app", "com.ms.word"),
+            group("/Applications/Excel.app", "com.microsoft.excel"),
+        ];
+        installed[1].app.id = "com.ms.excel".into();
+        let siblings = [
+            app("/Applications/Word.app", "com.ms.word"),
+            app("/Applications/Excel.app", "com.ms.excel"),
+            app("/Applications/Other.app", "com.other.app"),
+            app("/Applications/Teams.app", "com.microsoft.teams"),
+        ];
+        add_catalog_parts(
+            &mut installed,
+            &[word, excel],
+            &siblings,
+            &ReceiptSet::default(),
+            &e.roots(),
+        );
+        let names: Vec<_> = installed[0]
+            .parts
+            .iter()
+            .map(|p| p.path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["com.ms.word.extra"]);
     }
 
     #[test]

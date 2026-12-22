@@ -37,6 +37,17 @@ SYSTEM_LIBRARY = {
     "PreferencePanes",
     "Logs",
 }
+# Synced trees, credentials and messages: never named by the data.
+NEVER_LIBRARY = {
+    "Accounts",
+    "Calendars",
+    "CloudStorage",
+    "Keychains",
+    "Mail",
+    "Messages",
+    "Mobile Documents",
+    "Safari",
+}
 SECRET_DIRS = {".ssh", ".gnupg", ".aws", ".kube"}
 MIN_DOT_NAME = 5
 MIN_GLOB_PREFIX = 5
@@ -64,7 +75,7 @@ def allowed(path):
         return len(parts) >= 2 and parts[0] in SYSTEM_LIBRARY
     first = parts[0]
     if first == "Library":
-        return len(parts) >= 3
+        return len(parts) >= 3 and parts[1] not in NEVER_LIBRARY
     if first in (".config", ".cache"):
         return len(parts) >= 2
     if first == ".local":
