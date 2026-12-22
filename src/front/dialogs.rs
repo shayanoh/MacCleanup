@@ -45,6 +45,7 @@ pub fn kind(ctx: Ctx) -> &'static str {
             DialogBody::Review(_) => "review",
             DialogBody::Irreversible(_) => "irreversible",
             DialogBody::ConfirmForever { .. } => "confirm_forever",
+            DialogBody::CheckUpdates { .. } => "check_updates",
             DialogBody::ConfirmRestore { .. } => "confirm_restore",
             DialogBody::Deleting { .. } => "deleting",
             DialogBody::Finish { .. } => "finish",
@@ -1205,6 +1206,35 @@ fn confirm_forever(ctx: Ctx) -> impl IntoElement {
     )
 }
 
+fn check_updates(ctx: Ctx) -> impl IntoElement {
+    simple(
+        ctx,
+        "Check for updates?",
+        move || {
+            dlg(ctx, String::new(), |b| match b {
+                DialogBody::CheckUpdates { text } => Some(text.clone()),
+                _ => None,
+            })
+        },
+        vec![
+            button(
+                ctx,
+                || "Cancel".into(),
+                || Look::Plain,
+                always,
+                move || cancel(ctx),
+            ),
+            button(
+                ctx,
+                || "Check".into(),
+                || Look::Primary,
+                always,
+                move || confirm(ctx, false),
+            ),
+        ],
+    )
+}
+
 fn confirm_restore(ctx: Ctx) -> impl IntoElement {
     simple(
         ctx,
@@ -1402,6 +1432,9 @@ pub fn overlay(ctx: Ctx) -> View {
         }))
         .child(when(when_kind(&["deleting"]), move || deleting(ctx)))
         .child(when(when_kind(&["finish"]), move || finish(ctx)))
+        .child(when(when_kind(&["check_updates"]), move || {
+            check_updates(ctx)
+        }))
         .child(when(when_kind(&["confirm_forever"]), move || {
             confirm_forever(ctx)
         }))

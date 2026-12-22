@@ -527,6 +527,7 @@ impl Session {
                 Some(
                     Dialog::Irreversible(_)
                     | Dialog::ConfirmForever(_)
+                    | Dialog::CheckUpdates { .. }
                     | Dialog::ConfirmRestore(_)
                     | Dialog::QuitWarning(_),
                 ) => true,
@@ -563,6 +564,7 @@ impl Session {
             Some(Dialog::Review(r)) => self.run_delete(r, DeleteMode::SoftOnly),
             Some(Dialog::Irreversible(r)) => self.run_delete(r, DeleteMode::SoftThenEmpty),
             Some(Dialog::ConfirmForever(t)) => self.run_forever(t),
+            Some(Dialog::CheckUpdates { .. }) => self.consent_to_updates(),
             Some(Dialog::ConfirmRestore(t)) => self.run_restore(t),
             Some(Dialog::Deleting(p)) => {
                 self.dialog = Some(Dialog::Deleting(p));
@@ -1200,6 +1202,7 @@ impl Session {
         let mut models_ran = false;
         for (id, _) in std::mem::take(&mut self.pending_commands) {
             models_ran |= id.starts_with("ollama:");
+            self.forget_update(&id);
             self.ran_commands.insert(id.clone());
             docker_ran |= is_docker_id(&id);
             snapshots_ran |= is_snapshot_id(&id);

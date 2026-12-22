@@ -637,11 +637,15 @@ pub fn bind_all(ctx: Ctx) {
     bind(ctx, "u", move || {
         if screen(ctx) == "explorer" {
             send(Command::FindDuplicates);
+        } else if super::list::on_updates(ctx) {
+            send(Command::CheckUpdates);
         }
     });
     bind(ctx, "o", move || {
         if screen(ctx) == "duplicates" {
             super::list::keep_cursor(ctx);
+        } else if super::list::on_updates(ctx) {
+            super::list::open_cursor(ctx);
         }
     });
     // `r` rescans the folder shown; on To Be Deleted it restores the line.

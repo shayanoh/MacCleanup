@@ -1,10 +1,11 @@
 # Rule catalog, more cleanup targets, duplicates and an app updater (milestone 9)
 
-Status: **draft 2026-12-21**. The owner picked these from a read of six other tools
-(CleanMyMac and AppCleaner from their web pages only; Kudu, Mole, Pearcleaner and
+Status: **built 2026-12-22** (plan: `../plans/2026-12-22-catalog-targets-duplicates-updates.md`;
+deferred items are in section "Order of work", step 5). The owner picked these from a read of six
+other tools (CleanMyMac and AppCleaner from their web pages only; Kudu, Mole, Pearcleaner and
 MacOSCleaner from their source). The uninstall and leftovers evidence from the same read is in
 `2026-12-21-uninstall-leftovers-evidence-design.md` (called "the evidence design" below, work
-item G). Nothing here is built. A plan comes after this draft is approved.
+item G).
 
 ## What the owner chose
 
@@ -325,7 +326,7 @@ right after the reader.
 - Duplicates: equal size different content (not a group), equal content (a group), a clone pair
   (`cp -c`, APFS only) saves nothing, a hard link saves nothing, a group cannot be emptied,
   the size threshold (`MIN_DUPLICATE_BYTES`), protected and package folders skipped.
-- Updater: feeds and lookups come from fixtures through `FakeRunner`; HTTP-only feed "not
+- Updater: feeds and lookups come from fixtures through a fake `Fetcher`; HTTP-only feed "not
   checked"; a beta-channel item ignored; an offline switch makes no call.
 - `session_is_ui_free` stays green.
 

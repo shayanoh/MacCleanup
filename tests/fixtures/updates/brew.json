@@ -1,0 +1,4 @@
+{"formulae": [], "casks": [
+  {"name": "rectangle", "installed_versions": ["0.80"], "current_version": "0.84"},
+  {"name": "bad name;rm", "installed_versions": ["1"], "current_version": "2"}
+]}

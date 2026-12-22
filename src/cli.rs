@@ -32,6 +32,10 @@ pub struct Cli {
     #[arg(long)]
     pub gui: bool,
 
+    /// Never use the network: the Updates tab is turned off.
+    #[arg(long)]
+    pub offline: bool,
+
     /// Turn off animations.
     #[arg(long)]
     pub no_animation: bool,

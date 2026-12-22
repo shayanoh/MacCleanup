@@ -417,6 +417,7 @@ impl Session {
             extras: Arc::clone(&self.extras),
             dups: Arc::new(self.dups.groups.clone()),
             dups_root: self.dups.root.clone(),
+            updates: Arc::clone(&self.updates.rows),
         };
         let work = Arc::clone(&self.build_work);
         work.begin("starting", 3);

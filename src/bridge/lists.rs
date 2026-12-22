@@ -30,6 +30,11 @@ pub struct TabView {
 }
 
 /// Caches & Projects is shown one section at a time.
+const UNINSTALL_TABS: [(SectionKind, &str); 2] = [
+    (SectionKind::Apps, "Apps"),
+    (SectionKind::Updates, "Updates"),
+];
+
 const CACHES_TABS: [(SectionKind, &str); 5] = [
     (SectionKind::Projects, "Projects"),
     (SectionKind::Tools, "Tools & caches"),
@@ -234,12 +239,13 @@ impl Bridge {
         if self.reversed {
             lines = reversed(lines);
         }
-        let (tabs, tab) = if page == Page::Caches {
-            let tabs = self.tab_views(&lines, !query.is_empty());
+        let part = self.part_of(page);
+        let (tabs, tab) = if let Some((all, part)) = part {
+            let tabs = self.tab_views(all, &lines, !query.is_empty());
             let on_page = !lines.is_empty();
             let targets = &self.session.targets;
-            lines.retain(|l| targets.section_of(*l) == Some(self.tab));
-            (tabs, Some((self.tab.key(), on_page)))
+            lines.retain(|l| targets.section_of(*l) == Some(part));
+            (tabs, Some((part.key(), on_page)))
         } else {
             (Vec::new(), None)
         };
@@ -269,6 +275,9 @@ impl Bridge {
         }
         self.line_table = table;
         let empty = views.is_empty().then(|| match tab {
+            _ if part.is_some_and(|p| p.1 == SectionKind::Updates) && query.is_empty() => {
+                self.updates_words()
+            }
             // The page has something, just not in this tab.
             Some((_, true)) if query.is_empty() => "(nothing here: see the other tab)".into(),
             Some((_, true)) => "(nothing matches the filter)".into(),
@@ -277,7 +286,7 @@ impl Bridge {
         let detail = self.detail_view(page);
         let on_page = || {
             self.groups_of(page)
-                .filter(|g| tab.is_none() || g.section == self.tab)
+                .filter(|g| part.is_none_or(|p| g.section == p.1))
         };
         Some(ListView {
             sort: self.sort.name(),
@@ -297,10 +306,37 @@ impl Bridge {
         })
     }
 
-    fn tab_views(&self, lines: &[Line], filtering: bool) -> Vec<TabView> {
+    /// The tabs of a page that has them, and the one shown.
+    fn part_of(&self, page: Page) -> Option<(&'static [(SectionKind, &'static str)], SectionKind)> {
+        match page {
+            Page::Caches => Some((&CACHES_TABS, self.tab)),
+            Page::Uninstall => Some((&UNINSTALL_TABS, self.uninstall_tab)),
+            _ => None,
+        }
+    }
+
+    fn updates_words(&self) -> String {
+        let u = &self.session.updates;
+        if u.offline() {
+            "(--offline: update checks are turned off)"
+        } else if u.checking() {
+            "(checking)"
+        } else if u.checked {
+            "(everything that could be checked is up to date)"
+        } else {
+            "press u to check for updates"
+        }
+        .into()
+    }
+
+    fn tab_views(
+        &self,
+        all: &[(SectionKind, &'static str)],
+        lines: &[Line],
+        filtering: bool,
+    ) -> Vec<TabView> {
         let targets = &self.session.targets;
-        CACHES_TABS
-            .iter()
+        all.iter()
             .map(|&(kind, title)| {
                 let groups = || targets.groups.iter().filter(move |g| g.section == kind);
                 let items = if filtering {
@@ -324,13 +360,17 @@ impl Bridge {
     }
 
     pub(super) fn set_tab(&mut self, key: &str) -> Result<(), CommandError> {
-        if self.page != PageName::Caches {
+        let Some((all, _)) = self.page.list().and_then(|p| self.part_of(p)) else {
             return Err(CommandError::WrongPage);
-        }
-        let Some(&(kind, _)) = CACHES_TABS.iter().find(|(k, _)| k.key() == key) else {
+        };
+        let Some(&(kind, _)) = all.iter().find(|(k, _)| k.key() == key) else {
             return Err(CommandError::Refused("there is no such tab".into()));
         };
-        self.tab = kind;
+        if self.page == PageName::Caches {
+            self.tab = kind;
+        } else {
+            self.uninstall_tab = kind;
+        }
         Ok(())
     }
 
@@ -967,6 +1007,33 @@ mod tests {
         let v = view(&mut b);
         assert!(v.tabs.is_empty() && v.tab.is_none());
         assert_eq!(set_tab(&mut b, "tools"), Err(CommandError::WrongPage));
+    }
+
+    #[test]
+    fn uninstall_has_an_updates_tab() {
+        let (_d, _home, mut b) = caches();
+        b.handle(Command::Show {
+            page: PageName::Uninstall,
+        })
+        .unwrap();
+        set_tab(&mut b, "updates").unwrap();
+        let v = view(&mut b);
+        let tabs: Vec<_> = v.tabs.iter().map(|t| t.key).collect();
+        assert_eq!((tabs, v.tab), (vec!["apps", "updates"], Some("updates")));
+        // No fetcher was set, as with --offline.
+        assert!(v.empty.unwrap().contains("--offline"));
+        b.handle(Command::CheckUpdates).unwrap();
+        assert!(b.session.dialog.is_none());
+        // The other page keeps its own tab.
+        b.handle(Command::Show {
+            page: PageName::Caches,
+        })
+        .unwrap();
+        assert_eq!(view(&mut b).tab, Some("projects"));
+        assert_eq!(
+            b.handle(Command::CheckUpdates),
+            Err(CommandError::WrongPage)
+        );
     }
 
     #[test]

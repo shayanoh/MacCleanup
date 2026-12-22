@@ -265,6 +265,11 @@ pub enum Dialog {
     Review(Review),
     Irreversible(Review),
     ConfirmForever(ForeverTarget),
+    /// The first update check of a run: what would be sent, and to whom.
+    CheckUpdates {
+        store: usize,
+        feeds: usize,
+    },
     /// Restoring a root-owned item asks for the password again.
     ConfirmRestore(RestoreTarget),
     Deleting(DeleteProgress),

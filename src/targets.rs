@@ -20,7 +20,8 @@ use crate::dups::DupGroup;
 use crate::filter::Query;
 use crate::safety::{Policy, Safety};
 use crate::scan::{Node, Row, SpaceView, file_space, locate};
-use crate::session::{SortBy, cmp_rows};
+use crate::session::{SortBy, UpdateRow, cmp_rows};
+use crate::updates::{Source, Status};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SectionKind {
@@ -44,6 +45,8 @@ pub enum SectionKind {
     Simulators,
     /// Installed apps and their folders (the Uninstall page).
     Apps,
+    /// Apps with a newer version (a tab of the Uninstall page).
+    Updates,
     /// Folders of apps that are gone (the Leftovers page).
     Leftovers,
     /// Copies of one file, on the Duplicates page.
@@ -72,7 +75,7 @@ impl SectionKind {
             | SectionKind::Installers
             | SectionKind::Temp
             | SectionKind::Logs => Page::Caches,
-            SectionKind::Apps => Page::Uninstall,
+            SectionKind::Apps | SectionKind::Updates => Page::Uninstall,
             SectionKind::Leftovers => Page::Leftovers,
             SectionKind::Duplicates => Page::Duplicates,
             _ => Page::Runtimes,
@@ -100,6 +103,7 @@ impl SectionKind {
             SectionKind::AndroidSdk => "ANDROID SDK",
             SectionKind::Simulators => "IOS SIMULATORS",
             SectionKind::Apps => "INSTALLED APPS",
+            SectionKind::Updates => "UPDATES",
             SectionKind::Leftovers => "LEFT BEHIND BY REMOVED APPS",
             SectionKind::Duplicates => "DUPLICATE FILES",
             SectionKind::Temp => "TEMPORARY FILES",
@@ -128,6 +132,7 @@ impl SectionKind {
             SectionKind::AndroidSdk => "android_sdk",
             SectionKind::Simulators => "simulators",
             SectionKind::Apps => "apps",
+            SectionKind::Updates => "updates",
             SectionKind::Leftovers => "leftovers",
             SectionKind::Duplicates => "duplicates",
             SectionKind::Temp => "temp",
@@ -136,7 +141,7 @@ impl SectionKind {
     }
 
     /// Sections in the order they are listed.
-    pub const ALL: [SectionKind; 22] = [
+    pub const ALL: [SectionKind; 23] = [
         SectionKind::Projects,
         SectionKind::Tools,
         SectionKind::Installers,
@@ -155,6 +160,7 @@ impl SectionKind {
         SectionKind::AndroidSdk,
         SectionKind::Simulators,
         SectionKind::Apps,
+        SectionKind::Updates,
         SectionKind::Leftovers,
         SectionKind::Temp,
         SectionKind::Logs,
@@ -897,6 +903,104 @@ fn expand_split(c: Cand) -> Vec<Cand> {
 /// Why a copy that shares its blocks cannot be marked.
 const SHARES: &str = "already shares disk space: deleting it would free nothing";
 
+/// What the last update check found, grouped by where the answer came from.
+/// A brew row is its upgrade command; every other row is the app itself and
+/// is locked, so no mark can queue the app for removal.
+fn add_update_groups(groups: &mut Vec<Group>, rows: &[UpdateRow], src: &BuildSource) {
+    const TITLES: [&str; 4] = [
+        "Homebrew casks",
+        "Mac App Store",
+        "Apps that update themselves",
+        "Not checked",
+    ];
+    let mut by_kind: [Vec<TRow>; 4] = Default::default();
+    for u in rows {
+        let (kind, words, why) = match &u.status {
+            Status::Update { newest, source } => {
+                let words = format!("{}  {} -> {newest}", u.name, u.from);
+                match source {
+                    Source::Brew { .. } => (0, words, None),
+                    Source::AppStore { .. } => (
+                        1,
+                        words,
+                        Some("update in the App Store: o opens it".to_string()),
+                    ),
+                    Source::Sparkle { notes } => {
+                        let notes = notes
+                            .as_ref()
+                            .map_or(String::new(), |n| format!("; notes: {n}"));
+                        let why = format!("an update may exist: o opens the app{notes}");
+                        (2, words, Some(why))
+                    }
+                }
+            }
+            Status::NotChecked(why) => (
+                3,
+                format!("{}  {}", u.name, u.from),
+                Some(format!("not checked: {why}")),
+            ),
+            Status::Current => continue,
+        };
+        let row = Row {
+            name: words.into(),
+            path: u.path.clone(),
+            is_dir: true,
+            size: 0,
+            disk: 0,
+            files: 0,
+            scanning: false,
+            node: None,
+            space: None,
+            frees: Some(0),
+            mtime: 0,
+        };
+        let kind_of_row = match (&u.status, &u.command) {
+            (
+                Status::Update {
+                    source: Source::Brew { token },
+                    ..
+                },
+                Some(spec),
+            ) => RowKind::Command {
+                id: format!("brew-up:{token}"),
+                spec: spec.clone(),
+                notes: Box::new(CommandNotes {
+                    warn: None,
+                    refuse: None,
+                }),
+            },
+            _ => RowKind::Folder,
+        };
+        by_kind[kind].push(TRow {
+            row,
+            kind: kind_of_row,
+            safety: Safety::Caution,
+            regen: String::new(),
+            note: None,
+            kept: false,
+            tier: Tier::Certain,
+            locked: why,
+            shared_with: Vec::new(),
+        });
+    }
+    for (title, rows) in TITLES.into_iter().zip(by_kind) {
+        if rows.is_empty() {
+            continue;
+        }
+        groups.push(Group {
+            title: title.into(),
+            label: title.into(),
+            subtitle: String::new(),
+            section: SectionKind::Updates,
+            rows,
+            open: !src.closed.contains(title),
+            bundles: Vec::new(),
+            running: false,
+            apple: false,
+        });
+    }
+}
+
 /// One group per set of equal files. The kept copy and the ones sharing its
 /// blocks are `kept`, so a header mark takes every other copy.
 fn add_duplicate_groups(
@@ -1104,6 +1208,7 @@ pub struct BuildSource {
     /// The duplicate groups found, and the folder searched.
     pub dups: Arc<Vec<DupGroup>>,
     pub dups_root: Option<PathBuf>,
+    pub updates: Arc<Vec<UpdateRow>>,
 }
 
 impl Targets {
@@ -1123,6 +1228,7 @@ impl Targets {
             extras,
             dups,
             dups_root,
+            updates,
         } = src;
         let (home, scan_idle) = (home.as_path(), *scan_idle);
         work.stage(0, 3, "listing tool caches");
@@ -1364,6 +1470,7 @@ impl Targets {
         }
         add_extra_groups(&mut groups, extras, src);
         add_duplicate_groups(&mut groups, dups, dups_root.as_deref(), src);
+        add_update_groups(&mut groups, updates, src);
         let mut t = Targets {
             groups,
             leftovers_note,
@@ -1580,6 +1687,7 @@ mod tests {
             extras: Default::default(),
             dups: Default::default(),
             dups_root: None,
+            updates: Default::default(),
         }
     }
 
@@ -2956,6 +3064,7 @@ mod stress {
             extras: Default::default(),
             dups: Default::default(),
             dups_root: None,
+            updates: Default::default(),
         };
         let work = Work::new();
         let t = Instant::now();
@@ -3005,6 +3114,7 @@ mod stress {
                 extras: Default::default(),
                 dups: Default::default(),
                 dups_root: None,
+                updates: Default::default(),
             };
             let t = Instant::now();
             let built = Targets::build(&src, &Work::new());

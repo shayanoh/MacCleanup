@@ -104,6 +104,12 @@ pub enum Command {
     Quit,
     /// Search the folder the Explorer shows for duplicates and open the page.
     FindDuplicates,
+    /// Ask about newer versions (the Updates tab).
+    CheckUpdates,
+    /// Open what an update row points at.
+    OpenUpdate {
+        id: String,
+    },
     /// Make this copy the one that stays.
     KeepCopy {
         id: String,
@@ -342,6 +348,8 @@ pub struct Bridge {
     looked: Option<PathBuf>,
     /// The part of Caches & Projects shown.
     tab: SectionKind,
+    /// The part of Uninstall shown.
+    uninstall_tab: SectionKind,
     /// The filter and inspected line of each list page left, by page name.
     places: HashMap<&'static str, (String, Option<LineKey>)>,
     /// The list page the Explorer was opened from, while that way is open.
@@ -394,6 +402,7 @@ impl Bridge {
             inspected: None,
             looked: None,
             tab: SectionKind::Projects,
+            uninstall_tab: SectionKind::Apps,
             places: HashMap::new(),
             back: None,
             focus: None,
@@ -603,6 +612,11 @@ impl Bridge {
                 .dups
                 .searching()
                 .then(|| WorkView::of(&s.dups.work, "comparing files"))
+                .or_else(|| {
+                    s.updates
+                        .checking()
+                        .then(|| WorkView::of(&s.updates.work, "checking for updates"))
+                })
                 .or_else(|| {
                     s.targets_building()
                         .then(|| WorkView::of(&s.build_work, "building the list"))
@@ -844,6 +858,11 @@ impl Bridge {
                     format!("all {count}"),
                 ),
             },
+            Dialog::CheckUpdates { store, feeds } => (
+                "Check for updates?".to_string(),
+                crate::bridge::dialogs::update_question(*store, *feeds),
+                format!("updates {store} {feeds}"),
+            ),
             Dialog::ConfirmRestore(t) => (
                 "Restore with your password?".to_string(),
                 format!(
@@ -954,6 +973,24 @@ impl Bridge {
                     return Err(CommandError::UnknownRow);
                 };
                 self.session.keep_duplicate(&path);
+                Ok(())
+            }
+            Command::CheckUpdates => {
+                if self.page != PageName::Uninstall {
+                    return Err(CommandError::WrongPage);
+                }
+                self.not_blocked()?;
+                self.session.check_updates();
+                Ok(())
+            }
+            Command::OpenUpdate { id } => {
+                if self.page != PageName::Uninstall {
+                    return Err(CommandError::WrongPage);
+                }
+                let LineKey::Row { path, .. } = self.resolve_line(&id)? else {
+                    return Err(CommandError::UnknownRow);
+                };
+                self.session.open_update(&path);
                 Ok(())
             }
             Command::CancelDuplicates => {

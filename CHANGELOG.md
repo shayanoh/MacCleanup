@@ -6,6 +6,7 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Added
 
+- An Updates tab on the Uninstall page: outdated Homebrew casks (upgraded through the review), App Store apps and apps with their own update feed. The network is used only when you press `u` and agree; `--offline` turns it off.
 - A catalog of cleanup data (Homebrew casks and Kudu cache rules) ships inside the program, with its licence notices in `THIRD_PARTY_NOTICES.md`.
 - Uninstall lists the files an app's Homebrew cask names (its `zap` paths and launch items), also for apps Homebrew installed, whose command stays `brew uninstall --cask` without `--zap`. They are never bulk-marked and the review needs `y`.
 - Leftovers lists the files of casks whose app is not installed.

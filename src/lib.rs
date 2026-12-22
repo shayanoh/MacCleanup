@@ -26,5 +26,6 @@ pub mod startup;
 pub mod targets;
 #[cfg(test)]
 pub(crate) mod testutil;
+pub mod updates;
 pub mod usage;
 pub mod volume;

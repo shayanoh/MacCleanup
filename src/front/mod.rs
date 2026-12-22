@@ -53,6 +53,9 @@ fn open(cli: &Cli, paths: startup::Paths) -> Result<Bridge> {
     let mut session = Session::new(scanner, root, policy, holding, Accounting::new(free));
     session.set_temp_roots(crate::catalog::tempfiles::temp_roots(&paths.home));
     session.set_browser_dirs(crate::catalog::appsdata::default_roots(&paths.home));
+    if !cli.offline {
+        session.set_fetcher(crate::updates::fetch::HttpFetcher::new());
+    }
     let mut bridge = Bridge::new(session);
     bridge
         .handle(Command::Show {

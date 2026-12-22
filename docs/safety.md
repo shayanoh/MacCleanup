@@ -30,6 +30,10 @@ How MacCleanup keeps you from deleting something you need.
 
 The rows outside your usual folders (old browser versions) are offered only by exact path, never through a password step, and asked again by `lsof` before the move. One exception reaches into a protected tree: an installer the Installers list found inside iCloud Drive's Downloads can be marked (that file only). It is kept out of bulk marks and the review says it leaves all your devices.
 
+## The network
+
+The app uses the network in one place: the update check, only when you press `u` on the Updates tab, and only after a question that needs an explicit yes (once per run). It sends the bundle ids of your App Store apps and your country code to `itunes.apple.com`, and requests each app's own feed address. HTTPS only (redirects too), no cookies, no account, the `User-Agent` is `maccleanup`, answers over 4 MiB are dropped. `--offline` removes the ability altogether. `brew outdated` is Homebrew's own program; it is run with its auto-update off. The catalog is never downloaded.
+
 ## The rule catalog
 
 Homebrew's cask data and Kudu's cache rules are compiled into the program (never downloaded). They only *name* candidates. A path is used only if it is under `~/Library`, `~/.config`, `~/.cache`, `~/.local/share`, a home dot-folder of 5 characters or more, or one of eight `/Library` folders; has no `..`; has a `*` only in its last part after 5 literal characters; exists; and is not reached through a linked folder. `~/.ssh`, `~/.gnupg`, `~/.aws` and `~/.kube` are never taken, nor anything in the `~/Library` trees `Accounts`, `Calendars`, `CloudStorage`, `Keychains`, `Mail`, `Messages`, `Mobile Documents` and `Safari`. Protected paths, the review and soft delete apply as always.

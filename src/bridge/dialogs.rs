@@ -31,6 +31,9 @@ pub struct DialogView {
 pub enum DialogBody {
     Review(ReviewView),
     Irreversible(ReviewView),
+    CheckUpdates {
+        text: String,
+    },
     ConfirmForever {
         /// One item's name, or `None` for everything in ToBeDeleted.
         name: Option<String>,
@@ -243,10 +246,21 @@ fn review_view(r: &Review, session: &Session) -> ReviewView {
     }
 }
 
+/// What a check sends, said before the first one.
+pub(super) fn update_question(store: usize, feeds: usize) -> String {
+    format!(
+        "This uses the network. The ids of {store} App Store app(s) and your country code go to \
+         Apple's public lookup, and {feeds} app(s) with their own feed are asked at their vendor's \
+         address. Homebrew reports its own casks. No account and nothing that identifies you or \
+         this Mac is sent. Nothing is installed."
+    )
+}
+
 pub(super) fn dialog_view(dialog: &Dialog, session: &Session) -> DialogView {
     let needs_y = match dialog {
         Dialog::Review(r) => r.needs_y(),
         Dialog::Irreversible(_)
+        | Dialog::CheckUpdates { .. }
         | Dialog::ConfirmForever(_)
         | Dialog::ConfirmRestore(_)
         | Dialog::QuitWarning(_) => true,
@@ -255,6 +269,9 @@ pub(super) fn dialog_view(dialog: &Dialog, session: &Session) -> DialogView {
     let body = match dialog {
         Dialog::Review(r) => DialogBody::Review(review_view(r, session)),
         Dialog::Irreversible(r) => DialogBody::Irreversible(review_view(r, session)),
+        Dialog::CheckUpdates { store, feeds } => DialogBody::CheckUpdates {
+            text: update_question(*store, *feeds),
+        },
         Dialog::ConfirmForever(ForeverTarget::Item { name, usage, .. }) => {
             DialogBody::ConfirmForever {
                 name: Some(clean_text(name)),

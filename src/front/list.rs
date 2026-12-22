@@ -114,6 +114,22 @@ pub fn mark_cursor(ctx: Ctx) {
     }
 }
 
+/// Is the Updates tab of the Uninstall page shown?
+pub fn on_updates(ctx: Ctx) -> bool {
+    with_list(ctx, false, |l| l.tab == Some("updates"))
+}
+
+/// `o` on Updates: open the App Store page or the app.
+pub fn open_cursor(ctx: Ctx) {
+    if let Some(line) = line_at(ctx, ctx.cursor.get_untracked())
+        && matches!(line, LineView::Row { .. })
+    {
+        send(Command::OpenUpdate {
+            id: id_of(&line).to_owned(),
+        });
+    }
+}
+
 /// `o` on Duplicates: this copy is the one that stays.
 pub fn keep_cursor(ctx: Ctx) {
     if let Some(line) = line_at(ctx, ctx.cursor.get_untracked())

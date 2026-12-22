@@ -4,6 +4,8 @@
 
 mod docker;
 mod dups;
+mod updates;
+pub use updates::UpdateRow;
 mod flow;
 mod home;
 pub use home::*;
@@ -87,6 +89,7 @@ pub struct Session {
     pub(crate) browser_dirs: Vec<std::path::PathBuf>,
     /// The Duplicates page.
     pub(crate) dups: dups::DupState,
+    pub(crate) updates: updates::UpdatesState,
     pub(crate) extras_rx: Option<mpsc::Receiver<Vec<crate::catalog::extras::Extra>>>,
     pub(crate) extras_started: bool,
     /// Ids of commands that ran this session (see `BuildSource::ran`).
@@ -213,6 +216,7 @@ impl Session {
             extras: Arc::default(),
             browser_dirs: Vec::new(),
             dups: Default::default(),
+            updates: Default::default(),
             extras_rx: None,
             extras_started: false,
             ran_commands: HashSet::new(),

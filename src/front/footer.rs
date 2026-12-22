@@ -91,7 +91,20 @@ fn hints(ctx: Ctx) -> String {
                 "tab menu",
                 "q quit",
             ],
-            "runtimes" | "uninstall" | "leftovers" => &[
+            "uninstall" => &[
+                "j/k move",
+                "h/l fold/open",
+                ", . part",
+                "u check updates",
+                "o open",
+                "space mark",
+                "/ filter",
+                "r rescan",
+                "s sort",
+                "tab menu",
+                "q quit",
+            ],
+            "runtimes" | "leftovers" => &[
                 "j/k move",
                 "h/l fold/open",
                 "H/L fold/open all",

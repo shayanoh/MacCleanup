@@ -25,6 +25,7 @@ Disk numbers on a Mac are misleading: APFS clones (what pnpm uses for `node_modu
 - Deleting *moves* items to `~/ToBeDeleted` first. You can restore them, or empty the folder when you are sure. Moved data counts as "pending", never "freed".
 - Irreversible actions (permanent delete, Docker removals, tool commands) need an explicit `y`; `Enter` never confirms them.
 - System paths, keychains, mail, `.ssh`, Photos libraries and more are protected and cannot be marked.
+- The network is used only when you press `u` on the Uninstall page's Updates tab, after it says what it sends (`--offline` turns it off).
 - Your password is never asked for, read or stored. The only admin step, removing root-owned app files, uses macOS's own prompt.
 
 Details: [docs/safety.md](docs/safety.md).
@@ -100,6 +101,7 @@ maccleanup --help           # all options
 | `--gui` | Open the window instead of the terminal app (only when built with the `gui` feature) |
 | `--ascii` | ASCII-only characters, for terminals without Nerd Font / Unicode support |
 | `--no-animation` | Turn off animations |
+| `--offline` | Never use the network: update checks are turned off |
 
 Move with `j`/`k` and `h`/`l`, mark with `space`, review and delete with `d`, filter with `/`, switch pages with `1` to `9` and `0`, quit with `q`. All keys: [docs/keys.md](docs/keys.md).
 
