@@ -155,30 +155,36 @@ pub fn discover_apps(
     // The per-user temporary folders, read once for every app (one `lsof`).
     // SAFETY: getuid has no preconditions.
     let temp = super::tempfiles::discover_temp(temp_roots, runner, unsafe { libc::getuid() });
-    let installed: Vec<AppGroup> = listed
-        .into_iter()
-        .enumerate()
-        .map(|(i, a)| {
-            work.stage(i, total, &format!("finding the folders of {}", a.name));
-            let mut parts = parts_of(a, &index.apps, home, lib);
-            let alone = !super::appfiles::shares_id(a, &index.apps);
-            if !is_apple_id(&a.id) && alone {
-                parts.extend(receipt_parts(a, &receipts, lib, &parts));
-            }
-            if !is_apple_id(&a.id) && alone && super::apps::plain_component(&a.id) {
-                for p in super::appfiles::temp_parts(&a.id, &temp) {
-                    if !parts.iter().any(|x| x.path == p.path) {
-                        parts.push(p);
+    // One app's folders are independent of the next one's: look at them on
+    // the walk pool, in parallel. The order of `listed` is kept.
+    use rayon::prelude::*;
+    work.begin("finding the folders of the apps", total);
+    let installed: Vec<AppGroup> = crate::bg::walk_pool().install(|| {
+        listed
+            .into_par_iter()
+            .map(|a| {
+                let mut parts = parts_of(a, &index.apps, home, lib);
+                let alone = !super::appfiles::shares_id(a, &index.apps);
+                if !is_apple_id(&a.id) && alone {
+                    parts.extend(receipt_parts(a, &receipts, lib, &parts));
+                }
+                if !is_apple_id(&a.id) && alone && super::apps::plain_component(&a.id) {
+                    for p in super::appfiles::temp_parts(&a.id, &temp) {
+                        if !parts.iter().any(|x| x.path == p.path) {
+                            parts.push(p);
+                        }
                     }
                 }
-            }
-            AppGroup {
-                parts,
-                managed: detect(a, home, managers, runner),
-                app: a.clone(),
-            }
-        })
-        .collect();
+                let group = AppGroup {
+                    parts,
+                    managed: detect(a, home, managers, runner),
+                    app: a.clone(),
+                };
+                work.step();
+                group
+            })
+            .collect()
+    });
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
@@ -200,6 +206,47 @@ mod tests {
             r#"<?xml version="1.0"?><plist version="1.0"><dict><key>install-location</key><string>{loc}</string><key>install-time</key><integer>1</integer><key>pkg-version</key><string>1</string><key>pkgid</key><string>{id}</string><key>volume</key><string>{}</string></dict></plist>"#,
             volume.display()
         )
+    }
+
+    #[test]
+    fn many_apps_are_looked_up_in_parallel_in_their_own_order() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        let (home, lib, apps) = (root.join("home"), root.join("Library"), root.join("Apps"));
+        std::fs::create_dir_all(home.join("Library")).unwrap();
+        for i in 0..40 {
+            let c = apps.join(format!("App{i:02}.app/Contents"));
+            std::fs::create_dir_all(&c).unwrap();
+            std::fs::write(
+                c.join("Info.plist"),
+                format!(
+                    r#"<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.many.app{i:02}</string><key>CFBundleName</key><string>App{i:02}</string></dict></plist>"#
+                ),
+            )
+            .unwrap();
+            let cache = home.join(format!("Library/Caches/com.many.app{i:02}"));
+            std::fs::create_dir_all(&cache).unwrap();
+        }
+        let work = Work::new();
+        let input = discover_apps(
+            &home,
+            &lib,
+            &[apps],
+            &Managers::system(),
+            &[],
+            &FakeRunner::new(&[]),
+            &work,
+        );
+        let ids: Vec<&str> = input.installed.iter().map(|g| g.app.id.as_str()).collect();
+        assert_eq!(ids.len(), 40, "{ids:?}");
+        let mut sorted = ids.clone();
+        sorted.sort_unstable();
+        assert_eq!(ids, sorted, "the order of the index is kept");
+        // Each app got its own cache folder, none another's.
+        for g in &input.installed {
+            let cache = g.parts.iter().find(|p| p.label == "Caches").unwrap();
+            assert!(cache.path.ends_with(&g.app.id), "{:?}", cache.path);
+        }
     }
 
     #[test]
