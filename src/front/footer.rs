@@ -124,6 +124,7 @@ fn hints(ctx: Ctx) -> String {
                 "/ filter",
                 "s sort",
                 "r search again",
+                "u search everything",
                 "esc stop",
                 "tab menu",
                 "q quit",

@@ -393,6 +393,14 @@ fn top_bar(ctx: Ctx) -> View {
         .child(btn(ctx, "Rescan", false, || {
             send(Command::Rescan { all: true })
         }))
+        .child(when(
+            move || screen(ctx) == "duplicates",
+            move || {
+                btn(ctx, "Search everything", false, || {
+                    send(Command::FindDuplicates)
+                })
+            },
+        ))
         .child(btn(ctx, "Fold all", false, || {
             send(Command::FoldAll { open: false })
         }))
@@ -1458,6 +1466,21 @@ pub fn list_page(ctx: Ctx) -> View {
                 .pb(gy(14.0, 1.0))
                 .child(warnings(ctx, || 0))
                 .child(progress(ctx))
+                .child(when(
+                    move || with_list(ctx, false, |l| l.note.is_some()),
+                    move || {
+                        view().pb(gy(10.0, 1.0)).child(txt(
+                            ctx,
+                            move || {
+                                with_list(ctx, String::new(), |l| {
+                                    l.note.clone().unwrap_or_default()
+                                })
+                            },
+                            13.0,
+                            |p| p.caution,
+                        ))
+                    },
+                ))
                 .child(when(
                     move || with_list(ctx, false, |l| !l.tabs.is_empty()),
                     move || tabs(ctx),

@@ -10,6 +10,7 @@ Press `1` to `9`, or `0`, to open a page; `Tab` switches between the menu and th
 | `/` | Filter the list (`Enter` keeps it, `/` edits it, `Esc` clears it). On Caches & Projects it also matches project and tool names |
 | `space` | Mark or unmark the selected item |
 | `u` (Explorer) | Search the folder shown for duplicate files and open the Duplicates page |
+| `u` (Duplicates) | Search everything that was scanned (also the **Search everything** button) |
 | `o` / `Esc` (Duplicates) | Keep the selected copy instead / stop a running search |
 | `,` / `.` (Uninstall) | Switch between the Apps and Updates tabs |
 | `u` / `o` (Uninstall, Updates tab) | Check for updates / open the App Store page or the app |

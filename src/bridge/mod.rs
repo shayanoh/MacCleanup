@@ -102,7 +102,8 @@ pub enum Command {
     ManualRan,
     /// Every way out of the window ends here.
     Quit,
-    /// Search the folder the Explorer shows for duplicates and open the page.
+    /// Search for duplicates and open the page: the folder the Explorer shows,
+    /// or (from the Duplicates page) everything that was scanned.
     FindDuplicates,
     /// Ask about newer versions (the Updates tab).
     CheckUpdates,
@@ -975,10 +976,12 @@ impl Bridge {
                 }
             }
             Command::FindDuplicates => {
-                if self.page != PageName::Explorer {
-                    return Err(CommandError::WrongPage);
-                }
-                let Some(dir) = self.stack.last().map(|n| n.path.clone()) else {
+                let dir = match self.page {
+                    PageName::Explorer => self.stack.last(),
+                    PageName::Duplicates => self.stack.first(),
+                    _ => return Err(CommandError::WrongPage),
+                };
+                let Some(dir) = dir.map(|n| n.path.clone()) else {
                     return Err(CommandError::UnknownRow);
                 };
                 self.session.find_duplicates(dir);

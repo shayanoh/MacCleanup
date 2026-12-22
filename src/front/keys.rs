@@ -635,7 +635,7 @@ pub fn bind_all(ctx: Ctx) {
     });
     // `u` searches the folder shown for duplicates; `o` picks the copy kept.
     bind(ctx, "u", move || {
-        if screen(ctx) == "explorer" {
+        if matches!(screen(ctx).as_str(), "explorer" | "duplicates") {
             send(Command::FindDuplicates);
         } else if super::list::on_updates(ctx) {
             send(Command::CheckUpdates);

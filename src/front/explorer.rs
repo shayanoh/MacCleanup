@@ -913,6 +913,9 @@ fn top_bar(ctx: Ctx) -> View {
         .child(btn(ctx, "Rescan all", false, || {
             send(Command::Rescan { all: true })
         }))
+        .child(btn(ctx, "Find duplicates", false, || {
+            send(Command::FindDuplicates)
+        }))
         .child(filter_box(ctx))
         .child(seg(
             ctx,

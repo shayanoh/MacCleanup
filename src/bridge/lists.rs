@@ -61,6 +61,8 @@ pub struct ListView {
     pub lines: Vec<LineView>,
     /// Lines beyond [`LINE_CAP`].
     pub more: usize,
+    /// What the page covers (Duplicates).
+    pub note: Option<String>,
     /// Why there are no lines, in words.
     pub empty: Option<String>,
     /// The inspected row, while it is among the lines.
@@ -308,6 +310,9 @@ impl Bridge {
             shown,
             lines: views,
             more,
+            note: (page == Page::Duplicates)
+                .then(|| self.duplicates_note())
+                .flatten(),
             empty,
             detail,
             focus: self.list_focus.clone(),
@@ -575,6 +580,23 @@ impl Bridge {
             },
         ));
         Ok(())
+    }
+
+    fn duplicates_note(&self) -> Option<String> {
+        let dups = &self.session.dups;
+        let root = dups.root.as_deref()?;
+        let shown = clean_text(&crate::targets::display_path(
+            self.session.policy.home(),
+            root,
+        ));
+        let what = if root == self.stack[0].path {
+            format!("The whole scan ({shown}) is compared")
+        } else {
+            format!("Only copies inside {shown} are compared: press u here for the whole scan")
+        };
+        Some(format!(
+            "{what}. Never compared: files under 5 MiB, ~/Library, hidden and build folders, packages, other disks, files only in iCloud."
+        ))
     }
 
     fn empty_words(&self, page: Page) -> String {
@@ -1811,6 +1833,36 @@ mod tests {
         assert_eq!(v.graph.len(), 1);
         assert!(v.graph[0].selected && v.detail.is_none());
         assert!(home.join("web/node_modules").exists());
+    }
+
+    #[test]
+    fn the_duplicates_page_says_what_it_covers_and_can_search_everything() {
+        let (_d, home, mut s) = session(&["w/x.txt", "v/y.txt"]);
+        s.runner = Arc::new(FakeRunner::new(&[]));
+        let mut b = Bridge::new(s);
+        b.handle(Command::Show {
+            page: PageName::Explorer,
+        })
+        .unwrap();
+        b.snapshot();
+        let w = b.table.iter().find(|p| p.ends_with("w")).cloned().unwrap();
+        b.handle(Command::OpenFolder {
+            id: super::super::row_id(&w),
+        })
+        .unwrap();
+        b.handle(Command::FindDuplicates).unwrap();
+        settle(&mut b);
+        let note = view(&mut b).note.expect("a note");
+        assert!(
+            note.starts_with("Only copies inside ~/w are compared"),
+            "{note}"
+        );
+        // from the Duplicates page the same command takes the whole scan
+        b.handle(Command::FindDuplicates).unwrap();
+        settle(&mut b);
+        assert_eq!(b.session.dups.root.as_deref(), Some(home.as_path()));
+        let note = view(&mut b).note.expect("a note");
+        assert!(note.starts_with("The whole scan (~) is compared"), "{note}");
     }
 
     #[test]
