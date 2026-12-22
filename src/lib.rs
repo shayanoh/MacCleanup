@@ -10,6 +10,7 @@ pub mod bridge;
 pub mod catalog;
 pub mod cli;
 pub mod docker;
+pub mod dups;
 pub mod elevate;
 pub mod filter;
 pub mod fmt;
