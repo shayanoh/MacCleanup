@@ -21,7 +21,7 @@ Press `1` to `9`, or `0`, to open a page; `Tab` switches between the menu and th
 | `r` / `R` | Rescan the folder you are viewing / rescan everything, which also reads the installed apps again on Uninstall and Leftovers (refused while a scan is running; on the ToBeDeleted screen `r` is restore) |
 | `s` | Cycle sort in header order: name, size, on-disk size (the default), frees, modified. The sorted column is white with an arrow in the header |
 | `j` / `k`, `Enter` or `l`, one click (Home) | Choose a folder or reminder; open it |
-| `J` / `K` | Scroll the details pane (and `j`/`k`, PageUp/PageDown, `g`/`G` scroll an open review) |
+| `J` / `K` | Scroll the details pane (and `j`/`k`, PageUp/PageDown, `g`/`G` scroll an open review, "Commands finished" or "Run these yourself" dialog) |
 | `Tab` | Switch focus between the menu and the list (the menu has focus at startup: `j`/`k` choose a screen, `Enter` opens it) |
 | `1` to `9`, `0` | Open the page at that position in the menu (`9` Duplicates, `0` To Be Deleted) (the number is shown beside each entry; a planned page says it is coming) |
 | `h` / `l` (Caches & Projects, Runtimes, Uninstall, Leftovers, Docker) | Fold / open the group; `l` or `Enter` on a row shows it in the Explorer |

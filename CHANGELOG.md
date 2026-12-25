@@ -4,6 +4,10 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+### Fixed
+
+- A long "Commands finished" or "Run these yourself" dialog ran off the top and bottom of the screen, hiding its buttons. Its list now scrolls (wheel, `j`/`k`, PageUp/PageDown, `g`/`G`) and the title and buttons stay put.
+
 ## [1.0.0] - 2026-12-22
 
 ### Added

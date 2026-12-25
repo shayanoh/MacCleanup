@@ -545,6 +545,42 @@ fn footer(children: Vec<View>) -> View {
     row
 }
 
+/// A dialog body that may be longer than the screen: it scrolls (j/k,
+/// PageUp/PageDown, g/G, the wheel) and the title and buttons stay put. Every
+/// body that lists things goes through here.
+fn scrolling(ctx: Ctx, content: View) -> View {
+    // a new dialog starts at the top
+    let last = std::cell::Cell::new(None);
+    effect(move || {
+        let now = id(ctx);
+        if last.get() != Some(now) {
+            last.set(Some(now));
+            ctx.body_y.set(0.0);
+            ctx.body_scroll.scroll_to(point(px(0.0), px(0.0)), false);
+        }
+    });
+    view().child(
+        scroll()
+            .element_ref(&ctx.body_scroll)
+            .max_h(gy(380.0, 13.0))
+            .on_layout(move |b: &Bounds<Points>| {
+                if ctx.body_view_h.get_untracked() != b.size.height.0 {
+                    ctx.body_view_h.set(b.size.height.0);
+                }
+            })
+            .on_scroll_end(move |o: &Point<Points>| ctx.body_y.set(o.y.0))
+            .on_scroll(move |e: &ScrollEvent| {
+                ctx.body_y.set(e.offset.y.0);
+                ctx.body_view_h.set(e.size.height.0);
+                ctx.body_content_h.set(e.content_size.height.0);
+            })
+            .child(content.on_layout(move |b: &Bounds<Points>| {
+                ctx.body_content_h.set(b.size.height.0);
+                ctx.body_of.set(id(ctx));
+            })),
+    )
+}
+
 // ---------------------------------------------------------------- the review
 
 fn review(ctx: Ctx) -> impl IntoElement {
@@ -559,16 +595,6 @@ fn review(ctx: Ctx) -> impl IntoElement {
         let grown_in = !is_terminal() || ctx.grow.get() >= 1.0;
         if n > 0 && !shown && grown_in && review_at_end(ctx) {
             send(Command::CommandsShown { dialog: id(ctx) });
-        }
-    });
-    // a new review starts at the top
-    let last = std::cell::Cell::new(None);
-    effect(move || {
-        let now = id(ctx);
-        if last.get() != Some(now) {
-            last.set(Some(now));
-            ctx.review_y.set(0.0);
-            ctx.review_scroll.scroll_to(point(px(0.0), px(0.0)), false);
         }
     });
     let is_review = move || kind(ctx) == "review";
@@ -727,29 +753,15 @@ fn review(ctx: Ctx) -> impl IntoElement {
                     }))
             },
         ));
-    let body = scroll()
-        .element_ref(&ctx.review_scroll)
-        .max_h(gy(380.0, 13.0))
-        .on_layout(move |b: &Bounds<Points>| {
-            if ctx.review_view_h.get_untracked() != b.size.height.0 {
-                ctx.review_view_h.set(b.size.height.0);
-            }
-        })
-        .on_scroll_end(move |o: &Point<Points>| ctx.review_y.set(o.y.0))
-        .on_scroll(move |e: &ScrollEvent| {
-            ctx.review_y.set(e.offset.y.0);
-            ctx.review_view_h.set(e.size.height.0);
-            ctx.review_content_h.set(e.content_size.height.0);
-        })
-        .child(
-            view()
-                .gap(gy(10.0, 0.0))
-                .on_layout(move |b: &Bounds<Points>| ctx.review_content_h.set(b.size.height.0))
-                .child(recap)
-                .child(problems)
-                .child(items)
-                .child(commands),
-        );
+    let body = scrolling(
+        ctx,
+        view()
+            .gap(gy(10.0, 0.0))
+            .child(recap)
+            .child(problems)
+            .child(items)
+            .child(commands),
+    );
     let hint = move || {
         if blocked() {
             "Cancel, then mark what it needs"
@@ -775,7 +787,7 @@ fn review(ctx: Ctx) -> impl IntoElement {
                 "This erases everything listed right away. It cannot be undone.".into()
             }
         },
-        Some(view().child(body)),
+        Some(body),
         footer(vec![
             hint_view(ctx, move || hint().to_owned()),
             // only a review that holds a command with a force form shows it
@@ -1123,7 +1135,7 @@ fn finish(ctx: Ctx) -> impl IntoElement {
                 })
             }
         },
-        Some(body),
+        Some(scrolling(ctx, body.gap(gy(10.0, 0.0)))),
         footer(vec![
             hint_view(ctx, String::new),
             // only a finish with a failed forceable command offers a retry
@@ -1351,7 +1363,7 @@ fn manual(ctx: Ctx) -> impl IntoElement {
                 }
             })
         },
-        Some(body),
+        Some(scrolling(ctx, body)),
         footer(vec![
             hint_view(ctx, move || {
                 if dlg(ctx, false, |b| {

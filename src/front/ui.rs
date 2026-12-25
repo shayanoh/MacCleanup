@@ -82,14 +82,60 @@ pub struct Ctx {
     /// when the tray takes room from the list, one that was at its end stays there.
     pub list_at_end: Signal<bool>,
     pub detail_content_h: Signal<f32>,
-    /// The review dialog's scrolling body: the same four things.
-    pub review_scroll: ElementRef,
-    pub review_y: Signal<f32>,
-    pub review_view_h: Signal<f32>,
-    pub review_content_h: Signal<f32>,
+    /// The open dialog's scrolling body: the same four things.
+    pub body_scroll: ElementRef,
+    pub body_y: Signal<f32>,
+    pub body_view_h: Signal<f32>,
+    pub body_content_h: Signal<f32>,
+    /// The id of the dialog `body_content_h` was measured for: all dialogs
+    /// share these, and one must not count as seen by another's height.
+    pub body_of: Signal<u64>,
 }
 
 impl Ctx {
+    /// A context with nothing read yet: every signal at its start.
+    pub fn new() -> Ctx {
+        Ctx {
+            snap: signal(None),
+            rows: signal(Vec::new()),
+            tiles: signal(Vec::new()),
+            map_size: signal((0.0, 0.0)),
+            sel: signal(None),
+            theme: signal(super::theme::load()),
+            cursor: signal(0),
+            filter: signal(String::new()),
+            graph: signal(0),
+            map_h: signal(if is_terminal() { 18.0 * CELL_H } else { 292.0 }),
+            list: element_ref(),
+            filter_box: element_ref(),
+            menu_focus: signal(false),
+            menu_cursor: signal(0),
+            hover: signal(None),
+            toast: signal(None),
+            asking: signal(None),
+            dialog_focus: signal(0),
+            finish_ms: signal(0.0),
+            details: signal(true),
+            filter_editing: signal(false),
+            confetti: signal(Vec::new()),
+            clock: signal(0),
+            grow: signal(0.0),
+            grow_of: signal(""),
+            ask_focus: signal(0),
+            ask_grow: signal(0.0),
+            detail_scroll: element_ref(),
+            detail_y: signal(0.0),
+            detail_view_h: signal(0.0),
+            list_at_end: signal(false),
+            detail_content_h: signal(0.0),
+            body_scroll: element_ref(),
+            body_y: signal(0.0),
+            body_view_h: signal(0.0),
+            body_content_h: signal(0.0),
+            body_of: signal(0),
+        }
+    }
+
     pub fn pal(self) -> Palette {
         self.theme.get().palette()
     }
@@ -529,25 +575,26 @@ pub fn scroll_pane(ctx: Ctx, subject: impl Fn() -> String + 'static, body: View)
         ))
 }
 
-/// How far the review's body can scroll (points).
-pub fn review_room(ctx: Ctx) -> f32 {
-    (ctx.review_content_h.get_untracked() - ctx.review_view_h.get_untracked()).max(0.0)
+/// How far the dialog's body can scroll (points).
+pub fn body_room(ctx: Ctx) -> f32 {
+    (ctx.body_content_h.get_untracked() - ctx.body_view_h.get_untracked()).max(0.0)
 }
 
-/// Has the review's body been scrolled to its end (or does it all fit)?
+/// Has the dialog's body been scrolled to its end (or does it all fit)?
 pub fn review_at_end(ctx: Ctx) -> bool {
     // not measured yet: nothing was drawn, so nothing was seen
-    ctx.review_view_h.get() > 0.0
-        && ctx.review_content_h.get() > 0.0
-        && (ctx.review_content_h.get() - ctx.review_view_h.get() < 1.0
+    ctx.body_of.get() == read(ctx.snap, 0, |s| s.dialog.as_ref().map_or(0, |d| d.id))
+        && ctx.body_view_h.get() > 0.0
+        && ctx.body_content_h.get() > 0.0
+        && (ctx.body_content_h.get() - ctx.body_view_h.get() < 1.0
             // within a line of the end: the window's offset can stop a few points short
-            || ctx.review_y.get() + 12.0 >= ctx.review_content_h.get() - ctx.review_view_h.get())
+            || ctx.body_y.get() + 12.0 >= ctx.body_content_h.get() - ctx.body_view_h.get())
 }
 
-/// Scrolls the review's body by `lines` text lines (negative: up); `lines` of
+/// Scrolls the dialog's body by `lines` text lines (negative: up); `lines` of
 /// 1000 or -1000 go to the end or the start.
-pub fn scroll_review(ctx: Ctx, lines: f32) {
-    let y = (ctx.review_y.get_untracked() + lines * 16.0).clamp(0.0, review_room(ctx));
-    ctx.review_y.set(y);
-    ctx.review_scroll.scroll_to(point(px(0.0), px(y)), true);
+pub fn scroll_body(ctx: Ctx, lines: f32) {
+    let y = (ctx.body_y.get_untracked() + lines * 16.0).clamp(0.0, body_room(ctx));
+    ctx.body_y.set(y);
+    ctx.body_scroll.scroll_to(point(px(0.0), px(y)), true);
 }

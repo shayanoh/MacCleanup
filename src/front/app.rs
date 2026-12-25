@@ -402,44 +402,7 @@ fn no_close() -> WindowAttributes {
 /// twice a second while a scan keeps changing it.
 #[component]
 pub fn App() -> impl IntoElement {
-    let ctx = Ctx {
-        snap: signal(None),
-        rows: signal(Vec::new()),
-        tiles: signal(Vec::new()),
-        map_size: signal((0.0, 0.0)),
-        sel: signal(None),
-        theme: signal(super::theme::load()),
-        cursor: signal(0),
-        filter: signal(String::new()),
-        graph: signal(0),
-        map_h: signal(if is_terminal() { 18.0 * CELL_H } else { 292.0 }),
-        list: element_ref(),
-        filter_box: element_ref(),
-        menu_focus: signal(false),
-        menu_cursor: signal(0),
-        hover: signal(None),
-        toast: signal(None),
-        asking: signal(None),
-        dialog_focus: signal(0),
-        finish_ms: signal(0.0),
-        details: signal(true),
-        filter_editing: signal(false),
-        confetti: signal(Vec::new()),
-        clock: signal(0),
-        grow: signal(0.0),
-        grow_of: signal(""),
-        ask_focus: signal(0),
-        ask_grow: signal(0.0),
-        detail_scroll: element_ref(),
-        detail_y: signal(0.0),
-        detail_view_h: signal(0.0),
-        list_at_end: signal(false),
-        detail_content_h: signal(0.0),
-        review_scroll: element_ref(),
-        review_y: signal(0.0),
-        review_view_h: signal(0.0),
-        review_content_h: signal(0.0),
-    };
+    let ctx = Ctx::new();
     if !is_terminal() {
         super::fonts::register();
     }
