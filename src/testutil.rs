@@ -28,8 +28,20 @@ pub fn session(files: &[&str]) -> (TempDir, PathBuf, crate::session::Session) {
     );
     let policy = Policy::new(&home, &hold);
     let holding = Holding::open(hold).unwrap();
-    let session = crate::session::Session::new(scanner, root, policy, holding, Accounting::new(0));
+    let mut session =
+        crate::session::Session::new(scanner, root, policy, holding, Accounting::new(0));
+    // The defaults are the Mac's own apps: walking those (several Xcodes on a CI
+    // runner) holds the shared walk pool for minutes and starves other tests.
+    session.set_app_roots(vec![base.join("Applications")], base.join("lib"));
     (dir, home, session)
+}
+
+#[test]
+fn the_sandbox_session_reads_no_real_apps() {
+    let (dir, _home, s) = session(&[]);
+    let base = dir.path().canonicalize().unwrap();
+    assert!(s.apps_roots.iter().all(|r| r.starts_with(&base)));
+    assert!(s.apps_lib.starts_with(&base));
 }
 
 pub fn write(path: &Path, bytes: usize) {
