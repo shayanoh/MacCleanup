@@ -492,14 +492,14 @@ pub fn bind_all(ctx: Ctx) {
     for key in ["d", "mod+d"] {
         bind(ctx, key, || send(Command::OpenReview));
     }
-    // In a review the same keys scroll its body, so the last command can be
-    // reached (the review cannot be confirmed before it was drawn).
+    // In a dialog the same keys scroll its body, so the last line can be
+    // reached (a review cannot be confirmed before it was drawn).
     for key in ["j", "down"] {
         bind_repeat_both(
             ctx,
             key,
             move || step(ctx, 1),
-            move || scroll_review(ctx, 1.0),
+            move || scroll_body(ctx, 1.0),
         );
     }
     for key in ["k", "up"] {
@@ -507,7 +507,7 @@ pub fn bind_all(ctx: Ctx) {
             ctx,
             key,
             move || step(ctx, -1),
-            move || scroll_review(ctx, -1.0),
+            move || scroll_body(ctx, -1.0),
         );
     }
     for key in ["g", "home"] {
@@ -515,7 +515,7 @@ pub fn bind_all(ctx: Ctx) {
             ctx,
             key,
             move || go_to(ctx, 0),
-            move || scroll_review(ctx, -100_000.0),
+            move || scroll_body(ctx, -100_000.0),
         );
     }
     for key in ["shift+g", "end"] {
@@ -523,7 +523,7 @@ pub fn bind_all(ctx: Ctx) {
             ctx,
             key,
             move || go_to(ctx, usize::MAX),
-            move || scroll_review(ctx, 100_000.0),
+            move || scroll_body(ctx, 100_000.0),
         );
     }
     for key in ["pagedown", "ctrl+f", "ctrl+d"] {
@@ -531,7 +531,7 @@ pub fn bind_all(ctx: Ctx) {
             ctx,
             key,
             move || step(ctx, page_rows(ctx) as isize),
-            move || scroll_review(ctx, 8.0),
+            move || scroll_body(ctx, 8.0),
         );
     }
     for key in ["pageup", "ctrl+b"] {
@@ -539,7 +539,7 @@ pub fn bind_all(ctx: Ctx) {
             ctx,
             key,
             move || step(ctx, -(page_rows(ctx) as isize)),
-            move || scroll_review(ctx, -8.0),
+            move || scroll_body(ctx, -8.0),
         );
     }
     // In a dialog Enter presses the lit button and the arrows move the light;

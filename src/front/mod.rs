@@ -6,6 +6,8 @@ mod app;
 mod browse;
 mod confetti;
 mod dialogs;
+#[cfg(test)]
+mod dialogs_tests;
 mod docker;
 mod explorer;
 mod fonts;
