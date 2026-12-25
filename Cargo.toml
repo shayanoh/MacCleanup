@@ -1,6 +1,6 @@
 [package]
 name = "maccleanup"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 rust-version = "1.100"
 description = "A colorful terminal app for macOS that shows where your disk space went and cleans it up safely"
