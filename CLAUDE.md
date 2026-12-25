@@ -38,6 +38,8 @@ scripts/package.sh x86_64-apple-darwin v0.0.0-local /tmp/some-new-folder   # one
 
 CI and release jobs run on Intel (`macos-15-intel`) for now.
 
+`rust-toolchain.toml` pins the compiler for development, CI and releases (install it in CI with `rustup toolchain install`, not a `dtolnay/rust-toolchain` channel). CI's `crate` job overrides it with `RUSTUP_TOOLCHAIN` to test `rust-version`; keep the three places in that job in step.
+
 Add dependencies only with `cargo add`. Rust 2024 edition; the front end uses `nsh-core`, `nsh-base`, `nsh-platform-tui` and, with `--features gui`, `nsh-platform-macos`.
 
 ## Code map (`src/`)
