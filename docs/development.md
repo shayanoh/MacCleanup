@@ -36,28 +36,28 @@ small terminal host and `gui.rs` the window. A snapshot is built on its own
 thread (`session.rs`) because a long list takes longer than one tick. The
 terminal draws on an 8x16-point grid: sizes go through `ui::gx` and `ui::gy`
 (points in a window, cells in a terminal). `--ascii` swaps the Nerd Font icons
-for plain letters. Only a real window shows threading, the macOS alert, the
+for plain letters. Only a real window shows threading, the second yes/no question, the
 Dock icon and the quit handling; check those by hand, always with a throwaway
 `HOME`. The earlier terminal app (ratatui) and desktop app (Tauri + Svelte) were
 removed when the nsh front end replaced them; the last commit on `main` that has
 them is `b42ce93` (their code and the web page's `dist` are there).
 
-The page calls the held folder “To Be Deleted”; `~/ToBeDeleted` keeps the one-word name.
+The app calls the held folder “To Be Deleted”; `~/ToBeDeleted` keeps the one-word name.
 
 Rules the front end must keep:
 
-- The page is not trusted. It names things only by ids from the last snapshot.
+- It names things only by ids from the last snapshot, never a path or command
+  text, and never decides what may be marked, confirmed or deleted.
 - Anything that needs an explicit yes (a review with commands, delete for good,
-  the quit warning) is asked in a native dialog from Rust
-  (`Outcome::AskNative`, `Bridge::confirm_after_native`); the page cannot give
-  that consent, and has no dialog permission.
-- Quit goes through `Session::request_quit`. The menu's Quit is our own item.
-  Dock Quit cannot be cancelled, so `RunEvent::Exit` blocks until no job runs
-  (`quit::finish`); nothing there may use `println!`.
+  the quit warning) goes through `Outcome::AskNative` and
+  `Bridge::confirm_after_native`: a second question, worded by the session,
+  answered only by the `y` key or **Yes**.
+- Quit goes through `Session::request_quit` (close button, `Cmd+Q`, the Dock's
+  Quit, `Ctrl+C`, signals).
 
 ## Manual test: the password step (milestone 8)
 
-The real `osascript` prompt, a cancelled prompt and a session with no GUI are tested only with fakes. Before a release that changes `elevate.rs`, run this list on a Mac with a **throwaway app and a throwaway launch daemon** you install for it (an empty `.app` in `/Applications` and a plist in `/Library/LaunchDaemons` that runs `/bin/sleep 3600`, owned by root). Write the result next to each line.
+The automated tests use fakes for the real `osascript` prompt, a cancelled prompt and a session with no GUI. Removing a launch daemon and `port uninstall` were checked by hand for 1.0.0. Before a release that changes `elevate.rs`, run this list on a Mac with a **throwaway app and a throwaway launch daemon** you install for it (an empty `.app` in `/Applications` and a plist in `/Library/LaunchDaemons` that runs `/bin/sleep 3600`, owned by root). Write the result next to each line.
 
 1. **Accept.** Mark the throwaway app, review, confirm with `y`, type the password. The app is gone from `/Applications` and is in ToBeDeleted. Expected: one prompt for everything.
 2. **Cancel.** Same, close the prompt. Expected: nothing moved, the "run it yourself" dialog shows the exact `sudo mv` and `chown` lines, `Esc` gives the slots back (`ToBeDeleted/items` has no empty folders).
@@ -79,8 +79,8 @@ The real `osascript` prompt, a cancelled prompt and a session with no GUI are te
 
 A release is an annotated version tag. Pushing `vX.Y.Z` runs `.github/workflows/release.yml`:
 
-1. **guard** and **verify**: the tag must equal the `Cargo.toml` version, point at a commit on `main` and have a `CHANGELOG.md` entry; then the whole CI workflow (`ci.yml`) runs on it: format, clippy and tests with and without `--features gui`, the smoke script, the web page's build, checks and tests, and the crate check.
-2. **build**: `scripts/package.sh` for `aarch64-apple-darwin` and `x86_64-apple-darwin` (the Apple Silicon one is cross-compiled on the Intel runner, so it is built but never run in CI): the terminal app as a `.tar.gz` and the desktop app as a `.zip`, each with a `.sha256` file. No Node: the web page is committed.
+1. **guard** and **verify**: the tag must equal the `Cargo.toml` version, point at a commit on `main` and have a `CHANGELOG.md` entry; then the whole CI workflow (`ci.yml`) runs on it: the catalog script's tests, format, clippy and tests with and without `--features gui`, the smoke script, a `gui` build, and the crate check.
+2. **build**: `scripts/package.sh` for `aarch64-apple-darwin` and `x86_64-apple-darwin` (the Apple Silicon one is cross-compiled on the Intel runner, so it is built but never run in CI): the terminal app as a `.tar.gz` and the desktop app as a `.zip`, each with a `.sha256` file.
 3. **publish**: `cargo publish` to crates.io. This job uses the `release` environment, so it can wait for your approval. A crates.io version can be yanked but never reused, which is why it comes after everything that can fail.
 4. **release**: a GitHub release whose notes are the version's `CHANGELOG.md` section, with the binaries attached.
 

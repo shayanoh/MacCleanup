@@ -8,28 +8,23 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 
 ### Added
 
-- A **Find duplicates** button in the Explorer; **Search everything** (or `u`) on the Duplicates page searches the whole scan, and the page says which folder its results cover.
-- Update rows have an **Open app** button, and **Show in Uninstall** (details pane, `Enter` or `l`) selects the app on the Apps tab.
 - An Updates tab on the Uninstall page: outdated Homebrew casks (upgraded through the review), App Store apps and apps with their own update feed. The network is used only when you press `u` and agree; `--offline` turns it off.
-- A catalog of cleanup data (Homebrew casks and Kudu cache rules) ships inside the program, with its licence notices in `THIRD_PARTY_NOTICES.md`.
-- Uninstall lists the files an app's Homebrew cask names (its `zap` paths and launch items), also for apps Homebrew installed, whose command stays `brew uninstall --cask` without `--zap`. They are never bulk-marked and the review needs `y`.
-- Leftovers lists the files of casks whose app is not installed.
+- Update rows have an **Open app** button, and **Show in Uninstall** (details pane, `Enter` or `l`) selects the app on the Apps tab.
+- The Updates tab has a **Check for updates** button.
+- A Duplicates page: `u` in the Explorer finds equal files in the folder shown. One copy of each always stays.
+- A **Find duplicates** button in the Explorer; **Search everything** (or `u`) on the Duplicates page searches the whole scan, and the page says which folder its results cover.
 - Caches & Projects lists more application cache folders, from Kudu's rules (including each browser profile's caches).
 - Caches & Projects lists the old versions that Chromium-style browsers keep inside the app, while the app is not running.
 - Caches & Projects has an Installers part: disk images, packages and archived apps in Downloads, iCloud Drive Downloads and Mail Downloads. New ones are kept out of bulk marks, open ones are locked.
-- A Duplicates page: `u` in the Explorer finds equal files in the folder shown. One copy of each always stays. The To Be Deleted page moved from `9` to `0`.
-- Runtimes lists local AI models (Hugging Face, LM Studio, Whisper, and Ollama, removed with `ollama rm`).
 - Caches & Projects lists cached device firmware, UTM and Tart image caches, the Handoff clipboard cache, and iPhone and iPad backups. Backups are never bulk-marked and need `y`.
+- Runtimes lists local AI models (Hugging Face, LM Studio, Whisper, and Ollama, removed with `ollama rm`).
 - Runtimes lists Xcode device support older than the newest two per platform, and old versions of the claude, cursor-agent and copilot command-line agents.
+- A catalog of cleanup data (Homebrew casks and Kudu cache rules) ships inside the program, with its licence notices in `THIRD_PARTY_NOTICES.md`.
+- Uninstall lists the files an app's Homebrew cask names (its `zap` paths and launch items), also for apps Homebrew installed, whose command stays `brew uninstall --cask` without `--zap`. They are never bulk-marked and the review needs `y`.
+- Leftovers lists the files of casks whose app is not installed.
 - Uninstall finds more of an app's files: crash and diagnostic reports (`~/Library/Logs/DiagnosticReports`, `/Library/Logs/DiagnosticReports`, `CrashReporter`), recent-documents lists, background-download and autosave folders, and the per-app folders of crash-reporting SDKs. Only exact ids and exact program names count.
 - Uninstall finds an app's plug-in bundles (preference panes, audio and Internet plug-ins, QuickLook, services, screen savers) by their own bundle id, never by file name.
-- Fixed: with "move, then empty now", a receipt file that moved without its pair is kept in To Be Deleted instead of being emptied; the half-moved check also covers moves that need no password; a receipt id with `+` is offered and can be marked.
-- Added: an app's installer receipt (`<id>.plist` and `<id>.bom` in `/private/var/db/receipts`) can be removed with the app, as one pair through the password step and restorable from To Be Deleted; nothing else in that folder is offered.
-- Fixed: To Be Deleted can be moved through with the keyboard in the terminal (`j`/`k`, arrows, `g`/`G`, PageUp/PageDown); `r` restores the line the cursor is on, `D` deletes it for good.
-- Changed: finding the folders of the installed apps (Uninstall and Leftovers) runs on the walk pool, one app per task, instead of one app after another; the list keeps its order.
-- Fixed: an app that MacPorts installed (in `/Applications/MacPorts`, owned by root) was not recognised, so Uninstall offered a plain folder move instead of `port uninstall`. The bundle's own `Info.plist` is now asked about, and only an answer naming that file counts.
-- Fixed: `/` and `Cmd-F` focus the filter box on every page that has one (Caches & Projects, Runtimes, Uninstall, Leftovers, Docker, the file browser), not only on the Explorer.
-- Fixed: a folder that was swapped for a link between the review and `y` is now refused ("changed since the review, look again"): its identity is read when the review opens, not when the move starts.
+- An app's installer receipt (`<id>.plist` and `<id>.bom` in `/private/var/db/receipts`) can be removed with the app, as one pair through the password step and restorable from To Be Deleted; nothing else in that folder is offered. If only one file of the pair moves (also in a move that needs no password), it is kept in To Be Deleted even with “move, then empty now”. A receipt id with `+` can be marked too.
 - Uninstall tells copies of one app apart: each shows its version and the folder it is in.
 - Removing an app bundle also lists, in the review, `lsregister -u <app>` (drops it from Launch Services) and, when the Dock has a tile of it, one `defaults import com.apple.dock -` that removes only that tile followed by one `killall Dock`. They run as you after the move, only for a bundle that is really gone; a failure is one line and stops nothing. A removed helper tool or kernel/system extension adds a "Restart the Mac" line (a launch daemon was already stopped by `launchctl bootout`, so it adds none).
 - After removing an app, the finish step says how many other things of that app (its known folders) are still on disk; press `R` to see them on the Leftovers page.
@@ -51,27 +46,32 @@ All notable changes to MacCleanup. The format follows [Keep a Changelog](https:/
 - Uninstall uses an app's installer receipt: launch items and helpers it installed, and the shared folders it wrote into (kept, with a warning).
 - Uninstall knows the data folders of Chrome, Edge, VS Code and Spotify: shown as profile data, never bulk-marked, and the review needs `y`.
 - Uninstall lists an app whose `Info.plist` cannot be read when Spotlight knows its bundle id.
-- `r` on the Uninstall and Leftovers pages reads the installed apps again (it used to keep the first list for the whole session).
 - Leftovers: data of known shared SDKs (Crashlytics, install4j, Sentry, Segment, Sparkle, Google updaters) is listed with a note and skipped by bulk marks.
 - Uninstall and Leftovers find UUID-named containers through the id in their metadata plist.
 - Uninstall lists an app's per-user temporary and cache entries (named by its id), locked while a program has them open.
 
-### Fixed
-
-- Leftovers no longer lists data of apps that are still installed: group folders an installed app declares, ids above a resource bundle of an app, DJI Assistant's account file, and anything with a recent file inside. Folders whose id ends in an installed app's name are now listed under that app in Uninstall as "by name".
-- After a delete, folders are no longer rescanned while commands run or the result is on screen; the scan starts when you close it.
-- A message in the window now goes away after five seconds.
-- The Updates tab has a **Check for updates** button.
-- Show in Explorer (from any list page) now selects the item and scrolls to it, also in folders with more than 500 entries.
-- The list pages no longer walk the folders outside the scanned one (apps, their files, temporary files) again for every update of the list, during a scan or after switching pages. They are read again after `r`, a rescan, or a removal that touched them.
-
 ### Changed
 
+- The To Be Deleted page moved from `9` to `0`; `9` is now Duplicates.
 - Restoring something that needed your password to remove (a launch daemon, a root-owned app) now asks for the password again and puts it back owned by its old owner, instead of failing with a permission error. A cancelled prompt shows the exact `sudo` commands.
 - ToBeDeleted now remembers who owned each item (owner, group, permissions) and whether its move needed the password, so a later restore of a root-owned item can give it back to root. Older entries keep working as before.
 - `port uninstall` for a MacPorts app now runs inside the same password prompt as the moves, so it no longer fails for lack of root. It cannot be cancelled once started (the review row says so), and it counts as done only when the app's folder is really gone.
 - Removing a launch daemon or agent now stops it first (`launchctl bootout`: a system daemon inside the same password prompt, an agent as you), so it no longer keeps running after its file is gone. A daemon that is still running afterwards is left where it is and the result says so.
 - The password step now refuses an item that is not the one the review listed (replaced by another file or a link after the review): it stays where it is and the result says "changed since the review, look again". A batch that fails after some items moved no longer reports those items as failed.
+- Finding the folders of the installed apps (Uninstall and Leftovers) runs on the walk pool, one app per task, instead of one app after another; the list keeps its order.
+
+### Fixed
+
+- Leftovers no longer lists data of apps that are still installed: group folders an installed app declares, ids above a resource bundle of an app, DJI Assistant's account file, and anything with a recent file inside. Folders whose id ends in an installed app's name are now listed under that app in Uninstall as "by name".
+- To Be Deleted can be moved through with the keyboard in the terminal (`j`/`k`, arrows, `g`/`G`, PageUp/PageDown); `r` restores the line the cursor is on, `D` deletes it for good.
+- An app that MacPorts installed (in `/Applications/MacPorts`, owned by root) was not recognised, so Uninstall offered a plain folder move instead of `port uninstall`. The bundle's own `Info.plist` is now asked about, and only an answer naming that file counts.
+- `/` and `Cmd-F` focus the filter box on every page that has one (Caches & Projects, Runtimes, Uninstall, Leftovers, Docker, the file browser), not only on the Explorer.
+- A folder that was swapped for a link between the review and `y` is now refused ("changed since the review, look again"): its identity is read when the review opens, not when the move starts.
+- `r` on the Uninstall and Leftovers pages reads the installed apps again (it used to keep the first list for the whole session).
+- Show in Explorer (from any list page) now selects the item and scrolls to it, also in folders with more than 500 entries.
+- The list pages no longer walk the folders outside the scanned one (apps, their files, temporary files) again for every update of the list, during a scan or after switching pages. They are read again after `r`, a rescan, or a removal that touched them.
+- After a delete, folders are no longer rescanned while commands run or the result is on screen; the scan starts when you close it.
+- A message in the window now goes away after five seconds.
 
 ## [0.13.1] - 2026-12-20
 

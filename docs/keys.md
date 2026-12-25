@@ -42,7 +42,7 @@ In the review dialog the list is one scrolling list: the folders first, then the
 
 ## Desktop app
 
-The mouse does everything; these keys are there too. None of them marks, confirms or deletes by itself, and while a dialog is open only `Esc` acts.
+The mouse does everything, and the keys above work in the window too. These are also there:
 
 | Key | Action |
 |---|---|
@@ -51,11 +51,6 @@ The mouse does everything; these keys are there too. None of them marks, confirm
 | `Cmd+F` | Go to the filter box (`Esc` in it clears it) |
 | `Cmd+R` / `Shift+Cmd+R` | Rescan the folder shown (the Explorer and Docker's file browser; elsewhere everything) / rescan everything |
 | `Cmd+Q` | Quit, as every other way out does |
-| Up / Down | Move between rows |
-| `Space`, `Enter` (Explorer) | Mark the row, open the folder |
-| `i` (Explorer, lists, Docker) | Show or hide the details |
-| `Space`, left / right (lists) | Mark, fold / open |
-| `Backspace` (Explorer, file browser) | Up a folder |
-| `Cmd`+click (Explorer) | Mark |
-| `Esc` in a dialog | Cancel; a running command is cancelled |
+| `Backspace` | Up a folder (Explorer, file browser) or fold a group (lists, Docker) |
 
+In a dialog the arrows light a button and `Enter` presses it. The second question, asked before anything that needs an explicit yes, starts on **No**; `y` or a click on **Yes** gives the yes, and `n` or `Esc` says no.
