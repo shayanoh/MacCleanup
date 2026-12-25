@@ -171,7 +171,9 @@ pub fn reading(ctx: Ctx, work: impl Fn() -> Option<WorkView> + Copy + 'static) -
                         }
                     })
                 },
-                move || work().and_then(|w| (w.total > 0).then(|| w.done as f64 / w.total as f64)),
+                move || {
+                    work().and_then(|w| (w.total > 0).then_some(w.done as f64 / w.total as f64))
+                },
             )
         },
     ))
