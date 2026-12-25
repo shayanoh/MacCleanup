@@ -4,6 +4,8 @@ For contributors. Project rules and the code map are in [`CLAUDE.md`](../CLAUDE.
 
 ## Checks
 
+`rust-toolchain.toml` pins the Rust that development, CI and releases use (rustup installs it on first use; `rustup toolchain install` does it by hand). To move to a newer Rust, change the version there and fix what its clippy reports. The oldest supported Rust is separate: `rust-version` in `Cargo.toml`, checked by CI's `crate` job.
+
 ```bash
 cargo fmt                                   # format
 cargo clippy --all-targets -- -D warnings   # lint
