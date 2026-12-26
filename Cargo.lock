@@ -1513,7 +1513,7 @@ dependencies = [
  "libc",
  "log",
  "nsh-base",
- "nsh-core",
+ "nsh-core 0.11.0",
  "nsh-platform-macos",
  "nsh-platform-tui",
  "plist",
@@ -1668,7 +1668,7 @@ dependencies = [
  "log",
  "markdown",
  "markup5ever_rcdom",
- "nsh-core",
+ "nsh-core 0.10.1",
  "regex",
  "regex-cursor",
  "regex-syntax",
@@ -1698,7 +1698,7 @@ dependencies = [
  "imagesize",
  "libc",
  "log",
- "nsh-macros",
+ "nsh-macros 0.10.1",
  "ordered-float",
  "percent-encoding",
  "resvg",
@@ -1709,7 +1709,37 @@ dependencies = [
  "sha2",
  "simplecss",
  "skrifa",
- "taffy",
+ "taffy 0.16.1",
+ "tokio",
+ "unicode-linebreak",
+ "unicode-properties",
+ "url",
+ "windows-sys 0.61.2",
+ "wuff",
+]
+
+[[package]]
+name = "nsh-core"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b98c4d93718f23d64b8c4a3908b897fb934ea8ed2e8dc61f51c6f325888b0e0a"
+dependencies = [
+ "cap-std",
+ "crc32fast",
+ "httpdate",
+ "imagesize",
+ "libc",
+ "log",
+ "nsh-macros 0.11.0",
+ "ordered-float",
+ "percent-encoding",
+ "rust-i18n",
+ "rustc-hash",
+ "serde",
+ "serde_json",
+ "sha2",
+ "skrifa",
+ "taffy 0.17.0",
  "tokio",
  "unicode-linebreak",
  "unicode-properties",
@@ -1728,7 +1758,7 @@ dependencies = [
  "env_filter",
  "libc",
  "log",
- "nsh-core",
+ "nsh-core 0.10.1",
  "objc2",
  "objc2-io-surface",
  "rustc-hash",
@@ -1752,6 +1782,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nsh-macros"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "99bdc0b86122c4fdbed6ccf294fe56adbd49051c89b998c1e1c34ce6ad6dacef"
+dependencies = [
+ "imagesize",
+ "proc-macro2",
+ "quote",
+ "skrifa",
+ "syn 2.0.119",
+ "wuff",
+]
+
+[[package]]
 name = "nsh-platform-apple"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1762,7 +1806,7 @@ dependencies = [
  "dispatch2",
  "libc",
  "log",
- "nsh-core",
+ "nsh-core 0.10.1",
  "nsh-engine",
  "objc2",
  "objc2-app-kit",
@@ -1790,7 +1834,7 @@ dependencies = [
  "libc",
  "log",
  "nsh-base",
- "nsh-core",
+ "nsh-core 0.10.1",
  "nsh-engine",
  "nsh-platform-apple",
  "objc2",
@@ -1819,7 +1863,7 @@ dependencies = [
  "image",
  "log",
  "nsh-base",
- "nsh-core",
+ "nsh-core 0.10.1",
  "nsh-engine",
  "ratatui-core",
  "ratatui-widgets",
@@ -3001,6 +3045,17 @@ name = "taffy"
 version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0540afe6467b1fe9ac55f748212d517f3ae349e77c00aaafb3e57095576c2c8b"
+dependencies = [
+ "serde",
+ "slotmap",
+ "smallvec",
+]
+
+[[package]]
+name = "taffy"
+version = "0.17.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "53d148f24fdaab91dc43a46c92c0f7e5723ed36d5a6b1f3c7bda93203420a574"
 dependencies = [
  "serde",
  "slotmap",
