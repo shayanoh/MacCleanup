@@ -2,6 +2,11 @@ version: 2
 updates:
   - package-ecosystem: cargo
     directory: /
+    # One PR for everything: the nsh crates only build when they move together.
+    groups:
+      cargo:
+        patterns:
+          - "*"
     schedule:
       interval: weekly
     assignees:
@@ -9,6 +14,10 @@ updates:
 
   - package-ecosystem: github-actions
     directory: /
+    groups:
+      actions:
+        patterns:
+          - "*"
     schedule:
       interval: weekly
     assignees:
