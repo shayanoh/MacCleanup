@@ -29,7 +29,7 @@ log = "0.4"
 nsh-base = { version = "0.10.1", default-features = false }
 nsh-core = "0.10.1"
 nsh-platform-macos = { version = "0.10.1", default-features = false, features = ["svg"], optional = true }
-nsh-platform-tui = { version = "0.10.1", default-features = false, features = ["run-app", "svg"] }
+nsh-platform-tui = { version = "0.11.0", default-features = false, features = ["run-app", "svg"] }
 plist = "1.10.3"
 quick-xml = "0.43.0"
 ratatui-core = { version = "0.1.2", features = ["std", "layout-cache", "underline-color"] }
