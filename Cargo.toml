@@ -26,7 +26,7 @@ core-foundation = "0.10.1"
 env_logger = { version = "0.11", default-features = false }
 libc = "0.2.191"
 log = "0.4"
-nsh-base = { version = "0.10.1", default-features = false }
+nsh-base = { version = "0.11.0", default-features = false }
 nsh-core = "0.10.1"
 nsh-platform-macos = { version = "0.10.1", default-features = false, features = ["svg"], optional = true }
 nsh-platform-tui = { version = "0.10.1", default-features = false, features = ["run-app", "svg"] }
